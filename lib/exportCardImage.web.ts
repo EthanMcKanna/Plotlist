@@ -75,14 +75,25 @@ export async function exportCardToPngDataUri(
   const scale = rect.width > 0 ? options.width / rect.width : 2;
   // ~200KB and only needed at share time, so it loads as its own chunk.
   const { default: html2canvas } = await import("html2canvas");
-  const rendered = await withBlobImages(element, () =>
-    html2canvas(element, {
-      useCORS: true,
-      backgroundColor: "#0D0F14",
-      scale,
-      logging: false,
-    }),
-  );
+  const rendered = await withBlobImages(element, async () => {
+    // html2canvas measures type against a 1px baseline image in the live
+    // document. Tailwind's block image reset pushes that probe to a new
+    // line, clipping the bottom of every line-clamped label in the PNG.
+    const probeStyle = document.createElement("style");
+    probeStyle.textContent =
+      'body > div[style*="visibility: hidden"] > img[width="1"][height="1"] { display: inline; }';
+    document.head.appendChild(probeStyle);
+    try {
+      return await html2canvas(element, {
+        useCORS: true,
+        backgroundColor: "#0D0F14",
+        scale,
+        logging: false,
+      });
+    } finally {
+      probeStyle.remove();
+    }
+  });
 
   // Normalize to the exact export dimensions regardless of rounding.
   const canvas = document.createElement("canvas");

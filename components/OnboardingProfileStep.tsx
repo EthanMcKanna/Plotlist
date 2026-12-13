@@ -143,13 +143,12 @@ export function OnboardingProfileStep({
       <View className="gap-3 px-6 pt-2">
         <PageHeading>Set up your profile</PageHeading>
         <Text className="text-[15px] leading-[22px] text-text-secondary">
-          Add a display name and username so friends can find you. You can change
-          everything later in Settings.
+          Choose a name your friends will recognize. You can edit it later.
         </Text>
       </View>
 
       {/* Avatar */}
-      <View className="items-center gap-1.5 pt-8">
+      <View className="mx-6 flex-row items-center gap-4 pt-7">
         <Pressable
           onPress={() => {
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -158,18 +157,18 @@ export function OnboardingProfileStep({
           disabled={uploading}
           accessibilityRole="button"
           accessibilityLabel="Choose a profile photo"
-          className="relative"
+          className="relative flex-row items-center gap-4"
         >
           {avatarUrl ? (
             <Image
               source={{ uri: avatarUrl }}
-              style={{ width: 96, height: 96, borderRadius: 48 }}
+              style={{ width: 76, height: 76, borderRadius: 38 }}
               contentFit="cover"
             />
           ) : (
             <View
               className="items-center justify-center rounded-full bg-brand-500/10"
-              style={{ width: 96, height: 96 }}
+              style={{ width: 76, height: 76 }}
             >
               <Text className="text-2xl font-semibold text-text-secondary">
                 {(displayName || me?.displayName || me?.name || "?")[0]?.toUpperCase()}
@@ -178,7 +177,7 @@ export function OnboardingProfileStep({
           )}
           <View
             className="absolute items-center justify-center rounded-full border-2 border-dark-bg bg-brand-500"
-            style={{ width: 30, height: 30, bottom: 0, right: 0 }}
+            style={{ width: 30, height: 30, bottom: 0, left: 50 }}
           >
             {uploading ? (
               <ActivityIndicator size={12} color="#fff" />
@@ -186,10 +185,11 @@ export function OnboardingProfileStep({
               <Ionicons name="camera" size={15} color="#fff" />
             )}
           </View>
+          <View className="shrink">
+            <Text className="text-base font-semibold text-brand-300">{uploading ? "Uploading…" : avatarUrl ? "Change photo" : "Add a photo"}</Text>
+            <Text className="mt-1 text-sm text-text-secondary">Optional</Text>
+          </View>
         </Pressable>
-        <Text className="text-xs text-text-tertiary">
-          {uploading ? "Uploading..." : "Tap to add a photo"}
-        </Text>
       </View>
 
       <View className="px-6 pt-8">

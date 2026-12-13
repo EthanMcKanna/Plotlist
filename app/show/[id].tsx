@@ -1,3 +1,5 @@
+import { SheetFrame } from "../../components/SheetFrame";
+import { PrimaryButton } from "../../components/PrimaryButton";
 import {
   useCallback,
   useEffect,
@@ -7,10 +9,7 @@ import {
 } from "react";
 import {
   Alert,
-  Keyboard,
-  KeyboardAvoidingView,
   Linking,
-  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -37,7 +36,6 @@ import {
   useIsDesktopWeb,
   useIsWideLayout,
   useWebPageStyle,
-  useWebSheetStyle,
 } from "../../lib/webLayout";
 import { FlashList } from "../../components/FlashList";
 import { RailArrowsBox } from "../../components/HorizontalRail";
@@ -68,7 +66,7 @@ import { useProStatus } from "../../lib/useProStatus";
 import { useRefetchWhenStale } from "../../lib/useRefetchWhenStale";
 import type { Id } from "../../lib/plotlist/types";
 import { EmptyState } from "../../components/EmptyState";
-import { GlassPressable, GlassSurface } from "../../components/NativeGlass";
+import { GlassPressable } from "../../components/NativeGlass";
 import { WhereToWatchSection } from "../../components/WhereToWatchSection";
 import { ReviewRowCompact } from "../../components/ReviewRow";
 import { CommentContextMenu } from "../../components/CommentContextMenu";
@@ -591,7 +589,6 @@ export default function ShowScreen() {
   const isDesktopWeb = useIsDesktopWeb();
   const isWideLayout = useIsWideLayout();
   const webPageStyle = useWebPageStyle(WEB_SHOW_DETAIL_MAX_WIDTH);
-  const webSheetStyle = useWebSheetStyle(560);
   // Episode sheet width: full-bleed on phones, centered panel on desktop
   // web and wide iPad windows.
   const episodeSheetSideInset = isWideLayout
@@ -2840,181 +2837,50 @@ export default function ShowScreen() {
       </ScrollView>
 
       {/* List picker sheet */}
-      <Modal
-        visible={listPickerVisible}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setListPickerVisible(false)}
-      >
-        <KeyboardAvoidingView
-          className="flex-1 justify-end bg-black/50"
-          behavior={Platform.OS === "ios" ? "padding" : undefined}
-        >
-          <Pressable
-            onPress={() => {
-              Keyboard.dismiss();
-              setListPickerVisible(false);
-            }}
-            className="absolute inset-0"
-          />
-          <GlassSurface
-            radius={28}
-            variant="sheet"
-            style={[
-              {
-                borderBottomLeftRadius: isWideLayout ? 28 : 0,
-                borderBottomRightRadius: isWideLayout ? 28 : 0,
-              },
-              webSheetStyle,
-              isWideLayout && { marginBottom: 24 },
-            ]}
-            contentStyle={{
-              paddingTop: 16,
-              paddingBottom: isWideLayout ? 24 : insets.bottom + 24,
-            }}
-          >
-            {isWideLayout ? null : (
-              <View className="mb-4 items-center">
-                <View className="h-1 w-10 rounded-full bg-dark-border" />
+      <SheetFrame title="Add to list" visible={listPickerVisible} onClose={() => setListPickerVisible(false)} busy={creatingList}>
+        <Text className="mb-3 text-[15px] text-text-secondary">{show.title}</Text>
+        {newListMode ? (
+          <View className="gap-4 pt-2">
+            <TextInput
+              accessibilityLabel="List name" placeholder="List name" placeholderTextColor="#8993A6"
+              value={newListTitle} onChangeText={setNewListTitle} autoFocus maxLength={100}
+              returnKeyType="done" onSubmitEditing={handleCreateListFromPicker} editable={!creatingList}
+              className="border-b border-white/15 py-3 text-[16px] font-semibold text-text-primary"
+            />
+            <PrimaryButton label="Create & add" onPress={handleCreateListFromPicker} disabled={!newListTitle.trim()} loading={creatingList} />
+            <Pressable accessibilityRole="button" onPress={() => {
+              setNewListMode(false);
+              setNewListTitle("");
+            }} disabled={creatingList} className="min-h-[44px] items-center justify-center">
+              <Text className="text-base font-semibold text-text-secondary">Cancel</Text>
+            </Pressable>
+          </View>
+        ) : (
+          <>
+            <Pressable onPress={() => setNewListMode(true)} accessibilityRole="button" accessibilityLabel="Create a new list"
+              className="min-h-[56px] flex-row items-center gap-3 border-t border-white/10 active:opacity-70">
+              <Ionicons name="add" size={24} color={accent.ramp[300]} />
+              <Text className="text-base font-semibold text-brand-300">New list</Text>
+            </Pressable>
+            {listsLoading ? (
+              <View className="gap-4 py-2">
+                {[0, 1, 2].map((index) => <ShimmerBlock key={index} width="80%" height={28} radius={6} />)}
               </View>
-            )}
-            <Text className="mb-4 px-6 text-lg font-semibold text-text-primary">
-              Add to list
-            </Text>
-            <View className="px-4">
-              {listsLoading ? (
-                <View className="gap-2">
-                  {[0, 1, 2].map((index) => (
-                    <ShimmerBlock key={index} width="100%" height={52} radius={14} />
-                  ))}
-                </View>
-              ) : lists.length > 0 ? (
-                <ScrollView
-                  style={{ maxHeight: 320 }}
-                  keyboardShouldPersistTaps="handled"
-                  showsVerticalScrollIndicator={false}
-                >
-                  <View className="gap-2">
-                    {lists.map((list) => {
-                      const isIn = memberSet.has(list._id);
-                      return (
-                        <GlassPressable
-                          key={list._id}
-                          onPress={() => handleToggleList(list._id)}
-                          radius={14}
-                          variant={isIn ? "accent" : "tinted"}
-                          fallbackColor={
-                            isIn ? accent.rgba(500, 0.12) : "rgba(255,255,255,0.03)"
-                          }
-                          borderColor={isIn ? accent.rgba(500, 0.24) : "transparent"}
-                          contentStyle={{
-                            alignItems: "center",
-                            flexDirection: "row",
-                            gap: 12,
-                            paddingHorizontal: 16,
-                            paddingVertical: 14,
-                          }}
-                        >
-                          <View
-                            className={`h-6 w-6 items-center justify-center rounded-full ${
-                              isIn ? "bg-brand-500" : "border-2 border-dark-border"
-                            }`}
-                          >
-                            {isIn ? (
-                              <Ionicons name="checkmark" size={14} color="#fff" />
-                            ) : null}
-                          </View>
-                          <Text
-                            className={`flex-1 text-base font-medium ${
-                              isIn ? "text-text-primary" : "text-text-secondary"
-                            }`}
-                            numberOfLines={1}
-                          >
-                            {list.title}
-                          </Text>
-                          {isIn ? (
-                            <Text className="text-xs text-brand-400">Added</Text>
-                          ) : null}
-                        </GlassPressable>
-                      );
-                    })}
-                  </View>
-                </ScrollView>
-              ) : !newListMode ? (
-                <View className="items-center py-4">
-                  <Ionicons name="list-outline" size={28} color="#8993A6" />
-                  <Text className="mt-2 text-sm text-text-tertiary">
-                    No lists yet — create your first below
-                  </Text>
-                </View>
-              ) : null}
-
-              {/* ── New list (inline create) ── */}
-              {newListMode ? (
-                <View className="mt-3 rounded-2xl border border-dark-border bg-dark-bg p-3">
-                  <TextInput
-                    value={newListTitle}
-                    onChangeText={setNewListTitle}
-                    placeholder="List name"
-                    placeholderTextColor="#8993A6"
-                    autoFocus
-                    maxLength={100}
-                    returnKeyType="done"
-                    onSubmitEditing={handleCreateListFromPicker}
-                    className="rounded-xl border border-dark-border bg-dark-card px-4 py-3 text-base text-text-primary"
-                  />
-                  <View className="mt-3 flex-row items-center justify-end gap-2">
-                    <Pressable
-                      onPress={() => {
-                        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                        setNewListMode(false);
-                        setNewListTitle("");
-                      }}
-                      className="rounded-full px-4 py-2.5 active:bg-dark-hover"
-                    >
-                      <Text className="text-sm font-medium text-text-tertiary">Cancel</Text>
-                    </Pressable>
-                    <Pressable
-                      onPress={handleCreateListFromPicker}
-                      disabled={!newListTitle.trim() || creatingList}
-                      className={`rounded-full px-5 py-2.5 ${
-                        newListTitle.trim() && !creatingList
-                          ? "bg-brand-500 active:bg-brand-600"
-                          : "bg-dark-elevated"
-                      }`}
-                    >
-                      <Text
-                        className={`text-sm font-semibold ${
-                          newListTitle.trim() && !creatingList
-                            ? "text-white"
-                            : "text-text-tertiary"
-                        }`}
-                      >
-                        {creatingList ? "Creating..." : "Create & add"}
-                      </Text>
-                    </Pressable>
-                  </View>
-                </View>
-              ) : (
-                <Pressable
-                  onPress={() => {
-                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                    setNewListMode(true);
-                  }}
-                  accessibilityRole="button"
-                  accessibilityLabel="Create a new list"
-                  className="mt-3 flex-row items-center gap-3 rounded-2xl border border-dashed border-dark-border px-4 py-3.5 active:bg-dark-hover"
-                >
-                  <View className="h-6 w-6 items-center justify-center rounded-full bg-brand-500/15">
-                    <Ionicons name="add" size={16} color={accent.ramp[500]} />
-                  </View>
-                  <Text className="text-base font-medium text-brand-400">New list</Text>
+            ) : lists.map(list => {
+              const added = memberSet.has(list._id);
+              return (
+                <Pressable key={list._id} accessibilityRole="checkbox" accessibilityLabel={list.title}
+                  accessibilityState={{ checked: added }} onPress={() => handleToggleList(list._id)}
+                  className="min-h-[56px] flex-row items-center gap-3 border-t border-white/10 py-3 active:opacity-70">
+                  <Ionicons name={added ? "checkmark-circle" : "ellipse-outline"} size={24}
+                    color={added ? accent.ramp[300] : "#8993A6"} />
+                  <Text className="flex-1 text-base font-medium text-text-primary">{list.title}</Text>
                 </Pressable>
-              )}
-            </View>
-          </GlassSurface>
-        </KeyboardAvoidingView>
-      </Modal>
+              );
+            })}
+          </>
+        )}
+      </SheetFrame>
 
       <ReviewComposer
         key={`${showId}:${me?._id}`}
@@ -3743,13 +3609,7 @@ export default function ShowScreen() {
                     <Text className="text-xs font-semibold uppercase text-text-tertiary" style={{ letterSpacing: 1.2 }}>
                       Friends
                     </Text>
-                    <GlassSurface
-                      radius={18}
-                      variant="surface"
-                      fallbackColor="rgba(22,26,34,0.66)"
-                      style={{ marginTop: 12 }}
-                      contentStyle={{ paddingHorizontal: 16, paddingVertical: 6 }}
-                    >
+                    <View className="mt-3 border-t border-dark-border/70 py-3">
                       {sheetFriendWatchers.map((watcher: any, index: number) => {
                         const watcherName =
                           watcher.user?.displayName ??
@@ -3806,7 +3666,7 @@ export default function ShowScreen() {
                           follow
                         </Text>
                       ) : null}
-                    </GlassSurface>
+                    </View>
                   </View>
                 )}
 
@@ -3817,13 +3677,7 @@ export default function ShowScreen() {
                       Community
                     </Text>
                     {hasEpisodeRatingStats && sheetHistogram && (
-                      <GlassSurface
-                        radius={18}
-                        variant="surface"
-                        fallbackColor="rgba(22,26,34,0.66)"
-                        style={{ marginTop: 12 }}
-                        contentStyle={{ padding: 16 }}
-                      >
+                      <View className="mt-3 border-t border-dark-border/70 py-3">
                         <View className="flex-row items-center gap-5">
                           <View className="items-center">
                             <Text className="text-3xl font-bold tabular-nums text-text-primary">
@@ -3856,7 +3710,7 @@ export default function ShowScreen() {
                             <RatingHistogram histogram={sheetHistogram} compact />
                           </View>
                         </View>
-                      </GlassSurface>
+                      </View>
                     )}
                     {episodeCommunityReviewItems.length > 0 && (
                       <View className="mt-1">
@@ -4038,12 +3892,8 @@ export default function ShowScreen() {
         onClose={() => setReportReviewId(null)}
         onSubmit={async (reason) => {
           if (!reportReviewId) return;
-          try {
-            await reportReview({ targetType: "review", targetId: reportReviewId, reason });
-            notify("Report submitted", "Thanks — we'll take a look.");
-          } catch {
-            notifyError("Couldn't submit report", "Check your connection and try again.");
-          }
+          await reportReview({ targetType: "review", targetId: reportReviewId, reason });
+          notify("Report submitted", "Thanks — we'll take a look.");
         }}
       />
     </View>

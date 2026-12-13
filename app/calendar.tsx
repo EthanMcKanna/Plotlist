@@ -1,3 +1,4 @@
+import { ReadingHeader } from "../components/ReadingHeader";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import {
   ActivityIndicator,
@@ -7,7 +8,6 @@ import {
   Text,
   View,
 } from "react-native";
-import { PageHeading } from "../components/PageHeading";
 import { useAction, useAuth, useQuery } from "../lib/plotlist/react";
 import { getPrimaryWatchProvider } from "../lib/watchProviders";
 import { router } from "expo-router";
@@ -27,7 +27,6 @@ import { RELEASE_CALENDAR_MAX_ITEMS } from "../lib/releaseCalendar";
 import { queryClient } from "../lib/queryClient";
 import { useLocalToday } from "../lib/useLocalToday";
 import { useRefetchWhenStale } from "../lib/useRefetchWhenStale";
-import { SHOW_BACK_BUTTON } from "../lib/webLayout";
 import {
   buildReleaseDiaryRows,
   getReleaseDiaryCounts,
@@ -145,13 +144,13 @@ function DayRail({ label }: { label: ReleaseDiaryDayLabel | null }) {
       {label ? (
         <>
           <Text
-            className="text-[17px] font-bold"
+            className="text-[21px] font-bold tracking-tight"
             style={{ color: label.isToday ? accent.ramp[400] : "#F1F3F7" }}
           >
             {label.day}
           </Text>
           <Text
-            className="text-[10px] font-semibold tracking-widest"
+            className="text-[11px] font-semibold"
             style={{ color: label.isToday ? accent.rgba(400, 0.75) : "#8993A6" }}
           >
             {label.isToday ? "TODAY" : label.weekday}
@@ -166,7 +165,7 @@ function MonthHeader({ row }: { row: ReleaseDiaryMonthRow }) {
   return (
     <View className="mb-1 mt-6 px-6">
       <View className="flex-row items-baseline justify-between border-b border-dark-border/70 pb-2">
-        <Text className="text-[13px] font-bold uppercase tracking-[2px] text-text-secondary">
+        <Text className="text-[21px] font-bold tracking-tight text-text-primary">
           {row.label}
         </Text>
         <Text className="text-[12px] font-medium text-text-tertiary">
@@ -185,18 +184,12 @@ function EventBadge({
   tone: "primary" | "accent" | "neutral";
 }) {
   const accent = useAccent();
-  const bg =
-    tone === "primary"
-      ? accent.rgba(500, 0.12)
-      : tone === "accent"
-        ? "rgba(34, 197, 94, 0.12)"
-        : "rgba(90, 96, 112, 0.14)";
   const fg =
     tone === "primary" ? accent.ramp[300] : tone === "accent" ? "#4ade80" : "#9BA1B0";
 
   return (
-    <View className="rounded-full px-2 py-0.5" style={{ backgroundColor: bg }}>
-      <Text className="font-bold" style={{ fontSize: 10, color: fg }}>
+    <View className="shrink py-0.5">
+      <Text className="font-bold" style={{ fontSize: 12, color: fg }}>
         {label}
       </Text>
     </View>
@@ -245,7 +238,7 @@ function ReleaseRow({ row }: { row: ReleaseDiaryEventRow }) {
         <View className="min-w-0 flex-1 justify-center">
           <View className="flex-row items-center justify-between gap-3">
             <Text
-              className="flex-1 text-[15px] font-semibold text-text-primary"
+              className="flex-1 text-[16px] font-semibold text-text-primary"
               numberOfLines={1}
             >
               {item.show?.title}
@@ -326,33 +319,13 @@ function ReleasesHeader({
 }) {
   const accent = useAccent();
   return (
-    <View className="px-6 pb-2 pt-1">
-      {SHOW_BACK_BUTTON ? (
-        <Pressable
-        onPress={() => {
-          lightHaptic();
-          router.back();
-        }}
-        hitSlop={12}
-        accessibilityRole="button"
-        accessibilityLabel="Go back"
-        style={styles.backButton}
-        className="active:opacity-70"
-      >
-        <Ionicons name="chevron-back" size={26} color="#E8EAED" />
-      </Pressable>
-      ) : null}
-      <View className="mt-2 flex-row items-end justify-between">
-        <PageHeading>Releases</PageHeading>
-        <View className="pb-2">
-          <WeekAheadPulse days={days} />
-        </View>
-      </View>
-      <Text className="mt-1 text-[14px] leading-5 text-text-tertiary">
+    <View className="pb-2">
+      <ReadingHeader title="Releases" onBack={() => { lightHaptic(); router.back(); }} action={<WeekAheadPulse days={days} />} />
+      <Text className="mt-1 px-6 text-[15px] leading-[22px] text-text-secondary">
         {headline}
       </Text>
       {refreshing ? (
-        <View className="mt-3 flex-row items-center gap-2">
+        <View className="mt-3 flex-row items-center gap-2 px-6">
           <ActivityIndicator size="small" color={accent.ramp[400]} />
           <Text className="text-[12px] font-semibold text-text-tertiary">
             Checking latest episode dates
@@ -526,12 +499,6 @@ export default function CalendarScreen() {
 }
 
 const styles = StyleSheet.create({
-  backButton: {
-    alignItems: "flex-start",
-    justifyContent: "center",
-    minHeight: 40,
-    width: 44,
-  },
   dayRail: {
     alignItems: "flex-start",
     paddingTop: 14,

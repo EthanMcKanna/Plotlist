@@ -1,26 +1,21 @@
+import { SegmentedControl } from "../../components/SegmentedControl";
+import { ReadingHeader } from "../../components/ReadingHeader";
 import { useCallback, useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { PageHeading } from "../../components/PageHeading";
 import { FlashList } from "../../components/FlashList";
 import { Image } from "expo-image";
 import { Ionicons } from "@expo/vector-icons";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useLocalSearchParams } from "expo-router";
 import * as Haptics from "expo-haptics";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { GlassPressable } from "../../components/NativeGlass";
 import { PageTitle } from "../../components/PageTitle";
 import { Poster } from "../../components/Poster";
 import { notifyError } from "../../lib/dialogs";
 import { guardedPush } from "../../lib/navigation";
 import { api } from "../../lib/plotlist/api";
 import { useAction, useActionQuery } from "../../lib/plotlist/react";
-import {
-  SHOW_BACK_BUTTON,
-  usePosterGridLayout,
-  useWebPageStyle,
-  WEB_PAGE_MAX_WIDTH,
-} from "../../lib/webLayout";
+import { usePosterGridLayout, useWebPageStyle, WEB_PAGE_MAX_WIDTH } from "../../lib/webLayout";
 
 const GAP = 12;
 const BIO_PREVIEW_LINES = 5;
@@ -61,13 +56,7 @@ function formatLifeline(person: PersonDetails): string | null {
   return parts.length > 0 ? parts.join(" · ") : null;
 }
 
-function GridSkeleton({
-  numColumns,
-  itemWidth,
-}: {
-  numColumns: number;
-  itemWidth: number;
-}) {
+function GridSkeleton({ numColumns, itemWidth }: { numColumns: number; itemWidth: number }) {
   return (
     <View className="flex-row flex-wrap px-6 pt-6">
       {Array.from({ length: 6 }, (_, index) => (
@@ -79,10 +68,7 @@ function GridSkeleton({
             marginBottom: GAP + 8,
           }}
         >
-          <View
-            className="rounded-xl bg-dark-elevated"
-            style={{ height: itemWidth * 1.5 }}
-          />
+          <View className="rounded-xl bg-dark-elevated" style={{ height: itemWidth * 1.5 }} />
           <View className="mt-2 h-3 w-4/5 rounded bg-dark-elevated" />
         </View>
       ))}
@@ -92,7 +78,6 @@ function GridSkeleton({
 
 export default function PersonScreen() {
   const params = useLocalSearchParams();
-  const router = useRouter();
   const insets = useSafeAreaInsets();
   const pageStyle = useWebPageStyle(WEB_PAGE_MAX_WIDTH);
   const { numColumns, itemWidth } = usePosterGridLayout({
@@ -106,18 +91,13 @@ export default function PersonScreen() {
   // Passed along from the cast rail so the header paints before the fetch.
   const seedName = typeof params.name === "string" ? params.name : "";
   const seedProfilePath =
-    typeof params.profilePath === "string" && params.profilePath.length > 0
-      ? params.profilePath
-      : null;
+    typeof params.profilePath === "string" && params.profilePath.length > 0 ? params.profilePath : null;
 
   const ingestShow = useAction(api.shows.ingestFromCatalog);
   const hasValidPersonId = Number.isFinite(personId) && personId > 0;
   // Cached: coming back from a show to the same person paints from cache
   // instead of refetching the full filmography.
-  const personQuery = useActionQuery(
-    api.people.getDetails,
-    hasValidPersonId ? { personId } : "skip",
-  );
+  const personQuery = useActionQuery(api.people.getDetails, hasValidPersonId ? { personId } : "skip");
   const person = (personQuery.data ?? null) as PersonDetails | null;
   const isLoading = hasValidPersonId && personQuery.isLoading;
   const loadFailed = !hasValidPersonId || personQuery.isError || (!isLoading && !person);
@@ -166,7 +146,7 @@ export default function PersonScreen() {
   const renderItem = useCallback(
     ({ item, index }: { item: PersonCredit; index: number }) => {
       const isLastInRow = index % numColumns === numColumns - 1;
-      const roleLine = item.roles.join(", ");
+      const roleLine = item.roles?.join(", ");
       const metaParts: string[] = [];
       if (item.year) metaParts.push(String(item.year));
       if (item.episodeCount > 0) {
@@ -214,15 +194,16 @@ export default function PersonScreen() {
   const displayProfilePath = person?.profilePath ?? seedProfilePath;
   const lifeline = person ? formatLifeline(person) : null;
   const biography = person?.biography?.trim() ?? "";
+  const hasLongBio = biography.length > 140 || biography.split("\n").length > BIO_PREVIEW_LINES;
 
   const listHeader = useMemo(
     () => (
-      <View className="pb-4 pt-6">
+      <View className="pb-4 pt-3">
         <View className="flex-row items-center gap-5">
           {displayProfilePath ? (
             <Image
               source={{ uri: displayProfilePath }}
-              style={{ width: 112, height: 112, borderRadius: 56 }}
+              style={{ width: 102, height: 144, borderRadius: 10 }}
               contentFit="cover"
               cachePolicy="memory-disk"
               transition={220}
@@ -230,7 +211,7 @@ export default function PersonScreen() {
           ) : (
             <View
               className="items-center justify-center bg-dark-elevated"
-              style={{ width: 112, height: 112, borderRadius: 56 }}
+              style={{ width: 102, height: 144, borderRadius: 10 }}
             >
               <Ionicons
                 name="person"
@@ -244,14 +225,14 @@ export default function PersonScreen() {
             </View>
           )}
           <View className="flex-1">
-            <PageHeading>{displayName}</PageHeading>
+            <Text className="text-[20px] font-bold tracking-tight text-text-primary">About</Text>
             {person?.knownForDepartment ? (
-              <Text className="mt-1 text-[13px] font-semibold text-brand-400">
+              <Text className="mt-1 text-base font-semibold text-brand-300">
                 {person.knownForDepartment}
               </Text>
             ) : null}
             {lifeline ? (
-              <Text className="mt-1 text-xs text-text-tertiary">{lifeline}</Text>
+              <Text className="mt-1 text-sm leading-5 text-text-secondary">{lifeline}</Text>
             ) : null}
           </View>
         </View>
@@ -259,71 +240,51 @@ export default function PersonScreen() {
         {biography ? (
           <View className="mt-5">
             <Text
-              className="text-[15px] leading-[23px] text-text-secondary"
-              numberOfLines={bioExpanded ? undefined : BIO_PREVIEW_LINES}
+              className="text-[16px] leading-6 text-text-secondary"
+              numberOfLines={bioExpanded || !hasLongBio ? undefined : BIO_PREVIEW_LINES}
             >
               {biography}
             </Text>
-            <Pressable
-              onPress={() => setBioExpanded((current) => !current)}
-              accessibilityRole="button"
-              accessibilityLabel={bioExpanded ? "Show less" : "Read more"}
-              className="mt-1 active:opacity-70"
-            >
-              <Text className="text-[13px] font-semibold text-brand-400">
-                {bioExpanded ? "Show less" : "Read more"}
-              </Text>
-            </Pressable>
+            {hasLongBio && (
+              <Pressable
+                onPress={() => setBioExpanded((current) => !current)}
+                accessibilityRole="button"
+                accessibilityLabel={bioExpanded ? "Show less" : "Read more"}
+                className="min-h-[44px] justify-center active:opacity-70"
+              >
+                <Text className="text-[13px] font-semibold text-brand-400">
+                  {bioExpanded ? "Show less" : "Read more"}
+                </Text>
+              </Pressable>
+            )}
           </View>
         ) : null}
 
-        <View className="mt-6 mb-1 flex-row items-center gap-2">
-          {castCredits.length > 0 && crewCredits.length > 0 ? (
-            <View className="flex-row gap-2">
-              {(["cast", "crew"] as const).map((key) => {
-                const selected = activeSection === key;
-                const label =
-                  key === "cast"
-                    ? `Acting (${castCredits.length})`
-                    : `Crew (${crewCredits.length})`;
-                return (
-                  <Pressable
-                    key={key}
-                    onPress={() => {
-                      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                      setSection(key);
-                    }}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected }}
-                    className={`min-h-[42px] justify-center rounded-full border px-4 py-2 ${
-                      selected
-                        ? "border-brand-400 bg-brand-400/15"
-                        : "border-dark-border bg-dark-elevated"
-                    }`}
-                  >
-                    <Text
-                      className={`text-[13px] font-bold ${
-                        selected ? "text-brand-400" : "text-text-tertiary"
-                      }`}
-                    >
-                      {label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
+        <View className="mt-6">
+          {castCredits.length && crewCredits.length ? (
+            <SegmentedControl
+              options={[
+                { value: "cast", label: `Acting (${castCredits.length})` },
+                { value: "crew", label: `Crew (${crewCredits.length})` },
+              ]}
+              value={activeSection}
+              onChange={(next) => setSection(next as "cast" | "crew")}
+            />
           ) : (
-            <Text className="text-[11px] font-bold uppercase text-text-tertiary">
+            <Text
+              accessibilityRole="header"
+              className="text-[22px] font-bold tracking-tight text-text-primary"
+            >
               Shows
             </Text>
           )}
-          <View className="h-px flex-1 bg-dark-border" />
         </View>
       </View>
     ),
     [
       activeSection,
       bioExpanded,
+      hasLongBio,
       biography,
       castCredits.length,
       crewCredits.length,
@@ -337,41 +298,11 @@ export default function PersonScreen() {
   return (
     <View className="flex-1 bg-dark-bg">
       <PageTitle title={displayName} />
-      {SHOW_BACK_BUTTON ? (
-        <View
-          className="pb-4 border-b border-dark-border"
-          style={{ paddingTop: insets.top + 8 }}
-        >
-          <View className="px-6" style={pageStyle}>
-            <View className="flex-row items-center gap-3">
-              <GlassPressable
-                onPress={() => {
-                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                  router.back();
-                }}
-                accessibilityRole="button"
-                accessibilityLabel="Go back"
-                radius={22}
-                variant="control"
-                contentStyle={{
-                  alignItems: "center",
-                  height: 44,
-                  justifyContent: "center",
-                  width: 44,
-                }}
-              >
-                <Ionicons name="chevron-back" size={20} color="#F1F3F7" />
-              </GlassPressable>
-              <Text
-                className="flex-1 text-xl font-black text-text-primary"
-                numberOfLines={1}
-              >
-                {displayName}
-              </Text>
-            </View>
-          </View>
+      <View style={{ paddingTop: insets.top }}>
+        <View style={pageStyle}>
+          <ReadingHeader title={displayName} />
         </View>
-      ) : null}
+      </View>
       {isLoading ? (
         <View style={pageStyle}>
           <GridSkeleton numColumns={numColumns} itemWidth={itemWidth} />

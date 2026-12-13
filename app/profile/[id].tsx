@@ -40,7 +40,6 @@ import { PrimaryButton } from "../../components/PrimaryButton";
 import { SecondaryButton } from "../../components/SecondaryButton";
 import { Avatar } from "../../components/Avatar";
 import { PageTitle } from "../../components/PageTitle";
-import { GlassSurface } from "../../components/NativeGlass";
 import { ShimmerBlock } from "../../components/ShowDetailSkeleton";
 import { TasteMatchSummary, TasteMatchSummarySkeleton } from "../../components/TasteMatchSummary";
 
@@ -439,12 +438,8 @@ export default function ProfileScreen() {
 
   const handleSubmitReport = useCallback(
     async (reason?: string) => {
-      try {
-        await createReport({ targetType: "user", targetId: userIdValue, reason });
-        notify("Report submitted", "Thanks — we'll take a look.");
-      } catch (error) {
-        notifyError("Could not submit report", String(error));
-      }
+      await createReport({ targetType: "user", targetId: userIdValue, reason });
+      notify("Report submitted", "Thanks — we'll take a look.");
     },
     [createReport, userIdValue],
   );
@@ -726,11 +721,7 @@ export default function ProfileScreen() {
 
         <View className="px-6" style={webPageStyle}>
           {/* ── Stats Bar ── */}
-          <GlassSurface
-            radius={16}
-            variant="surface"
-            contentStyle={{ alignItems: "center", flexDirection: "row" }}
-          >
+          <View className="flex-row items-center border-y border-dark-border/70 py-2">
             <MiniStat
               label="Followers"
               value={profile?.counts.followers ?? 0}
@@ -758,12 +749,12 @@ export default function ProfileScreen() {
             ) : (
               <MiniStat label="Reviews" value={profile?.counts.reviews ?? 0} />
             )}
-          </GlassSurface>
+          </View>
 
           {/* ── Blocked banner ── */}
           {isBlockedByViewer ? (
             <View className="mt-4">
-              <GlassSurface radius={16} variant="surface" contentStyle={{ padding: 16 }}>
+              <View className="border-b border-dark-border py-4">
                 <View className="flex-row items-center gap-2">
                   <Ionicons name="remove-circle" size={18} color="#EF4444" />
                   <Text className="flex-1 text-sm font-semibold text-text-primary">
@@ -775,7 +766,7 @@ export default function ProfileScreen() {
                   from you.
                 </Text>
                 <SecondaryButton label="Unblock" onPress={handleUnblock} className="mt-3" />
-              </GlassSurface>
+              </View>
             </View>
           ) : null}
 
@@ -799,7 +790,7 @@ export default function ProfileScreen() {
           {/* ── Private account lock ── */}
           {contentLocked ? (
             <View className="mt-4">
-              <GlassSurface radius={16} variant="surface" contentStyle={{ padding: 20 }}>
+              <View className="border-y border-dark-border py-8">
                 <View className="items-center">
                   <View className="h-12 w-12 items-center justify-center rounded-full bg-dark-elevated">
                     <Ionicons name="lock-closed" size={22} color="#9BA1B0" />
@@ -813,7 +804,7 @@ export default function ProfileScreen() {
                       : "Follow this account to see their shows, reviews, and lists."}
                   </Text>
                 </View>
-              </GlassSurface>
+              </View>
             </View>
           ) : null}
 
@@ -838,14 +829,10 @@ export default function ProfileScreen() {
               {/* Blend: shared picks neither of you has watched. Only shown
                   when a taste match exists — that's the proof both sides
                   have a usable taste profile. */}
-              <Pressable
-                onPress={() => {
-                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                  guardedPush(`/profile/${userIdValue}/blend`);
-                }}
+              <LinkPressable href={`/profile/${userIdValue}/blend`} onPress={() => void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)}
                 accessibilityRole="button"
                 accessibilityLabel="Make a blend — shared picks for you two"
-                className="mt-2.5 flex-row items-center gap-3 rounded-2xl border border-dark-border bg-dark-card px-4 py-3 active:opacity-80"
+                className="mt-2.5 flex-row items-center gap-3 border-b border-dark-border py-3 active:opacity-80"
               >
                 <Ionicons name="people" size={18} color={accent.ramp[400]} />
                 <View className="flex-1">
@@ -857,7 +844,7 @@ export default function ProfileScreen() {
                   </Text>
                 </View>
                 <Ionicons name="chevron-forward" size={16} color="#6B7280" />
-              </Pressable>
+              </LinkPressable>
             </View>
           ) : null}
 
@@ -868,18 +855,14 @@ export default function ProfileScreen() {
                 title="Favorite Shows"
                 action={
                   isOwnProfile ? (
-                    <Pressable
-                      onPress={() => {
-                        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                        router.push("/me/favorites");
-                      }}
-                      className="flex-row items-center gap-1.5 rounded-full border border-dark-border bg-dark-card px-3 py-1.5 active:bg-dark-hover"
+                    <LinkPressable href={"/me/favorites"} onPress={() => void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)}
+                      className="flex-row items-center gap-1.5 min-h-[44px] px-3 py-1.5 active:bg-dark-hover"
                     >
                       <Ionicons name="pencil" size={14} color="#9BA1B0" />
                       <Text className="text-xs font-semibold text-text-secondary">
                         Edit
                       </Text>
-                    </Pressable>
+                    </LinkPressable>
                   ) : null
                 }
               />

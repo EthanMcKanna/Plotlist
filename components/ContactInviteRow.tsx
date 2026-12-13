@@ -39,9 +39,9 @@ export function ContactInviteRow({
   const inviteDisabled = disabled || isCoolingDown;
 
   return (
-    <View className="flex-row items-center justify-between rounded-2xl border border-dark-border bg-dark-card px-4 py-3">
+    <View className="flex-row items-center justify-between border-b border-dark-border/70 py-3">
       <View className="flex-1 flex-row items-center gap-3 pr-3">
-        <Avatar label={displayName} size={44} />
+        <Avatar label={displayName} size={48} />
         <View className="flex-1">
           <Text className="text-base font-semibold text-text-primary" numberOfLines={1}>
             {displayName}
@@ -54,13 +54,13 @@ export function ContactInviteRow({
       <Pressable
         onPress={onInvite}
         disabled={inviteDisabled}
-        className={`rounded-full px-4 py-2 ${
-          inviteDisabled ? "border border-dark-border bg-dark-card" : "bg-brand-500"
+        className={`min-h-[44px] justify-center rounded-full px-4 py-2 ${
+          inviteDisabled ? "bg-white/10" : "bg-white"
         }`}
       >
         <Text
           className={`text-xs font-semibold ${
-            inviteDisabled ? "text-text-secondary" : "text-white"
+            inviteDisabled ? "text-text-secondary" : "text-dark-bg"
           }`}
         >
           {formatInviteState(invitedAt)}

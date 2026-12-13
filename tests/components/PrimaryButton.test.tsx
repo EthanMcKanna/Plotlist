@@ -1,10 +1,7 @@
 import { describe, expect, it, jest } from "@jest/globals";
 import { fireEvent, render, screen } from "@testing-library/react-native";
 
-import {
-  PrimaryButton,
-  getPrimaryButtonSurfaceShadowStyle,
-} from "../../components/PrimaryButton";
+import { PrimaryButton } from "../../components/PrimaryButton";
 
 const Haptics = jest.requireMock("expo-haptics") as {
   impactAsync: jest.Mock;
@@ -20,17 +17,13 @@ describe("PrimaryButton", () => {
     fireEvent.press(screen.getByText("Save"));
 
     expect(onPress).toHaveBeenCalledTimes(1);
-    expect(Haptics.impactAsync).toHaveBeenCalledWith(
-      Haptics.ImpactFeedbackStyle.Light
-    );
+    expect(Haptics.impactAsync).toHaveBeenCalledWith(Haptics.ImpactFeedbackStyle.Light);
   });
 
   it("blocks presses when disabled or loading", () => {
     const onPress = jest.fn();
 
-    const { rerender } = render(
-      <PrimaryButton label="Save" onPress={onPress} disabled />
-    );
+    const { rerender } = render(<PrimaryButton label="Save" onPress={onPress} disabled />);
 
     fireEvent.press(screen.getByText("Save"));
 
@@ -41,14 +34,12 @@ describe("PrimaryButton", () => {
     expect(Haptics.impactAsync).not.toHaveBeenCalled();
   });
 
-  it("uses boxShadow on web so homepage QA stays free of shadow prop warnings", () => {
-    const webStyle = getPrimaryButtonSurfaceShadowStyle("web");
-    const nativeStyle = getPrimaryButtonSurfaceShadowStyle("ios");
-
-    expect((webStyle as Record<string, unknown>).boxShadow).toBe(
-      "0 0 14px rgba(56, 189, 248, 0.2)",
+  it("announces the pending action and keeps its accessible name", () => {
+    render(
+      <PrimaryButton label="Save" onPress={jest.fn()} loading accessibilityLabel="Save profile" />,
     );
-    expect((webStyle as Record<string, unknown>).shadowColor).toBeUndefined();
-    expect((nativeStyle as Record<string, unknown>).shadowColor).toBe("#38bdf8");
+    expect(
+      screen.getByRole("button", { name: "Save profile", busy: true, disabled: true }),
+    ).toBeTruthy();
   });
 });

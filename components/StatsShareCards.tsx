@@ -25,7 +25,7 @@ type CardProps = {
 };
 
 function hoursLabel(minutes: number) {
-  return `${Math.max(1, Math.round(minutes / 60)).toLocaleString()}h`;
+  return minutes < 60 ? `${minutes}m` : `${Math.round(minutes / 60).toLocaleString()}h`;
 }
 
 function CardShell({
@@ -56,7 +56,7 @@ function CardShell({
 function CardHeader({ u, eyebrow }: { u: number; eyebrow: string }) {
   const accent = useAccent();
   return (
-    <View style={{ alignItems: "center", gap: 10 * u, marginTop: 8 * u }}>
+    <View style={{ alignItems: "center", flexDirection: "row", gap: 10 * u, marginTop: 4 * u }}>
       <Image
         source={require("../assets/brand-logo.png")}
         style={{ width: 34 * u, height: 34 * u, borderRadius: 8 * u }}
@@ -66,10 +66,9 @@ function CardHeader({ u, eyebrow }: { u: number; eyebrow: string }) {
       <Text
         style={{
           color: accent.rgba(300, 0.9),
-          fontSize: 11 * u,
+          fontSize: 16 * u,
           fontWeight: "800",
-          letterSpacing: 3 * u,
-          textTransform: "uppercase",
+          letterSpacing: -0.3 * u,
         }}
       >
         {eyebrow}
@@ -96,9 +95,7 @@ function CardFooter({ u, username }: { u: number; username?: string | null }) {
           <Text style={{ color: TEXT_TERTIARY, fontSize: 12 * u }}>·</Text>
         </>
       ) : null}
-      <Text style={{ color: TEXT_SECONDARY, fontSize: 12 * u, fontWeight: "700" }}>
-        plotlist.app
-      </Text>
+      <Text style={{ color: TEXT_SECONDARY, fontSize: 12 * u, fontWeight: "700" }}>plotlist.app</Text>
     </View>
   );
 }
@@ -149,7 +146,7 @@ function PosterArt({
 
 function StatBlock({ u, value, label }: { u: number; value: string; label: string }) {
   return (
-    <View style={{ alignItems: "center", flex: 1, gap: 2 * u }}>
+    <View style={{ alignItems: "flex-start", flex: 1, gap: 4 * u }}>
       <Text
         style={{
           color: TEXT_PRIMARY,
@@ -160,59 +157,65 @@ function StatBlock({ u, value, label }: { u: number; value: string; label: strin
       >
         {value}
       </Text>
-      <Text style={{ color: TEXT_TERTIARY, fontSize: 10.5 * u, fontWeight: "600" }}>{label}</Text>
+      <Text style={{ color: TEXT_TERTIARY, fontSize: 12 * u, fontWeight: "600" }}>{label}</Text>
     </View>
   );
 }
 
-// Card 1 — the year hero: tilted poster collage over a gradient, one giant
-// episode count, and a compact stat row.
+// Fixed story canvas. The artwork stays inside the capture bounds even
+// with just one show.
 export function YearHeroCard({ ytd, width, username }: CardProps) {
   const u = width / STORY_CARD_BASE_WIDTH;
-  const posters = ytd.topShows.slice(0, 3);
-  const collage = [
-    { rotate: "-10deg", translateX: -96 * u, translateY: 26 * u, poster: posters[1] },
-    { rotate: "10deg", translateX: 96 * u, translateY: 26 * u, poster: posters[2] },
-    { rotate: "0deg", translateX: 0, translateY: 0, poster: posters[0] },
-  ].filter((entry) => entry.poster);
-
+  const posters = ytd.topShows.filter((show) => show.posterUrl).slice(0, 3);
+  // html2canvas ignores object-fit. Give the covers their actual aspect
+  // ratio, then crop each one in its own column on every platform.
+  const columns = Math.max(1, posters.length);
+  const coverWidth = Math.max(245 / 1.5, (360 - (columns - 1) * 4) / columns) * u;
   return (
     <CardShell
       width={width}
       backdrop={
-        <>
-          <View style={{ alignItems: "center", marginTop: 108 * u }}>
-            {collage.map((entry, index) => (
-              <View
-                key={entry.poster!.showId}
-                style={{
-                  position: index === collage.length - 1 ? "relative" : "absolute",
-                  transform: [
-                    { translateX: entry.translateX },
-                    { translateY: entry.translateY },
-                    { rotate: entry.rotate },
-                  ],
-                }}
-              >
-                <PosterArt uri={entry.poster!.posterUrl} width={128 * u} u={u} />
-              </View>
-            ))}
-          </View>
+        <View
+          style={{
+            position: "absolute",
+            left: 0,
+            right: 0,
+            top: 92 * u,
+            height: 245 * u,
+            flexDirection: "row",
+            gap: 4 * u,
+          }}
+        >
+          {posters.map((show) => (
+            <View
+              key={show.showId}
+              style={{ flex: 1, overflow: "hidden", alignItems: "center", justifyContent: "center" }}
+            >
+              <Image
+                source={{ uri: show.posterUrl! }}
+                style={{ width: coverWidth, height: coverWidth * 1.5 }}
+                contentFit="cover"
+                transition={0}
+              />
+            </View>
+          ))}
           <LinearGradient
-            colors={["rgba(13,15,20,0)", "rgba(13,15,20,0.55)", CARD_BG]}
-            locations={[0.28, 0.48, 0.62]}
             style={StyleSheet.absoluteFill}
+            locations={[0, 0.54, 1]}
+            colors={["transparent", "rgba(13,15,20,0.12)", CARD_BG]}
           />
-        </>
+        </View>
       }
     >
       <CardHeader u={u} eyebrow={`${ytd.year} so far`} />
       <View style={{ flex: 1 }} />
-      <View style={{ alignItems: "center" }}>
+      <View style={{ alignItems: "flex-start" }}>
         <Text
+          adjustsFontSizeToFit
+          numberOfLines={1}
           style={{
             color: TEXT_PRIMARY,
-            fontSize: 88 * u,
+            fontSize: (ytd.episodes > 9999 ? 64 : 88) * u,
             fontWeight: "900",
             fontVariant: ["tabular-nums"],
             letterSpacing: -2 * u,
@@ -228,7 +231,7 @@ export function YearHeroCard({ ytd, width, username }: CardProps) {
             marginTop: -2 * u,
           }}
         >
-          episodes watched
+          {ytd.episodes === 1 ? "episode watched" : "episodes watched"}
         </Text>
       </View>
       <View
@@ -250,8 +253,7 @@ export function YearHeroCard({ ytd, width, username }: CardProps) {
   );
 }
 
-// Card 2 — the obsession: #1 show poster with its own blurred art behind it,
-// plus the biggest binge as the brag line.
+// Full-bleed key art, with space for long titles above the viewing record.
 export function TopShowCard({ ytd, width, username }: CardProps) {
   const accent = useAccent();
   const u = width / STORY_CARD_BASE_WIDTH;
@@ -268,43 +270,33 @@ export function TopShowCard({ ytd, width, username }: CardProps) {
           <>
             <Image
               source={{ uri: show.posterUrl }}
-              style={[StyleSheet.absoluteFill, { opacity: 0.45 }]}
+              style={{ width, height: width * 1.5 }}
               contentFit="cover"
               cachePolicy="memory-disk"
-              blurRadius={26}
               transition={0}
             />
             <LinearGradient
-              colors={["rgba(13,15,20,0.35)", "rgba(13,15,20,0.75)", CARD_BG]}
-              locations={[0, 0.55, 0.85]}
+              colors={["#0D0F14", "transparent", "rgba(13,15,20,0.15)", CARD_BG]}
+              locations={[0, 0.23, 0.4, 0.71]}
               style={StyleSheet.absoluteFill}
             />
           </>
-        ) : null
+        ) : undefined
       }
     >
-      <CardHeader u={u} eyebrow="Most watched" />
-      <View style={{ alignItems: "center", flex: 1, justifyContent: "center" }}>
-        <PosterArt
-          uri={show.posterUrl}
-          width={184 * u}
-          u={u}
-          style={{
-            shadowColor: "#000",
-            shadowOffset: { width: 0, height: 18 * u },
-            shadowOpacity: 0.55,
-            shadowRadius: 28 * u,
-          }}
-        />
+      <CardHeader u={u} eyebrow={`Most watched in ${ytd.year}`} />
+      <View style={{ flex: 1, justifyContent: "flex-end", paddingBottom: 44 * u }}>
         <Text
-          numberOfLines={2}
+          numberOfLines={3}
+          adjustsFontSizeToFit
           style={{
             color: TEXT_PRIMARY,
-            fontSize: 27 * u,
+            fontSize: ((show.title?.length ?? 0) > 32 ? 27 : 34) * u,
+            lineHeight: ((show.title?.length ?? 0) > 32 ? 30 : 37) * u,
             fontWeight: "900",
             letterSpacing: -0.5 * u,
             marginTop: 22 * u,
-            textAlign: "center",
+            textAlign: "left",
           }}
         >
           {show.title ?? "Unknown show"}
@@ -318,28 +310,29 @@ export function TopShowCard({ ytd, width, username }: CardProps) {
             marginTop: 6 * u,
           }}
         >
-          {show.episodes.toLocaleString()} episodes · {hoursLabel(show.minutes)}
+          {show.episodes.toLocaleString()} {show.episodes === 1 ? "episode" : "episodes"} ·{" "}
+          {hoursLabel(show.minutes)}
         </Text>
         {binge ? (
           <View
             style={{
               alignItems: "center",
-              backgroundColor: "rgba(245,158,11,0.12)",
-              borderColor: "rgba(245,158,11,0.3)",
-              borderRadius: 999,
-              borderWidth: StyleSheet.hairlineWidth,
+              borderTopWidth: 1,
+              borderColor: "rgba(255,255,255,0.16)",
               flexDirection: "row",
-              gap: 6 * u,
+              gap: 7 * u,
               marginTop: 18 * u,
-              paddingHorizontal: 14 * u,
-              paddingVertical: 8 * u,
+              paddingTop: 14 * u,
             }}
           >
             <Ionicons name="flame" size={13 * u} color="#F59E0B" />
-            <Text style={{ color: "#FCD34D", fontSize: 12.5 * u, fontWeight: "700" }}>
+            <Text
+              numberOfLines={2}
+              style={{ flex: 1, color: TEXT_SECONDARY, fontSize: 13 * u, fontWeight: "600" }}
+            >
               {binge.showId === show.showId
-                ? `Biggest binge: ${binge.episodes} episodes in ${bingeDays}`
-                : `Biggest binge: ${binge.episodes} episodes of ${binge.title ?? "one show"} in ${bingeDays}`}
+                ? `Biggest binge · ${binge.episodes} episodes in ${bingeDays}`
+                : `Biggest binge · ${binge.episodes} episodes of ${binge.title ?? "one show"} in ${bingeDays}`}
             </Text>
           </View>
         ) : null}
@@ -349,41 +342,30 @@ export function TopShowCard({ ytd, width, username }: CardProps) {
   );
 }
 
-// Card 3 — the taste card: top genre in oversized type over a fan of that
-// genre's most-watched posters, runner-up genres below.
+// Genre story with ranked runners-up.
 export function TopGenreCard({ ytd, width, username }: CardProps) {
   const accent = useAccent();
   const u = width / STORY_CARD_BASE_WIDTH;
   const genre = ytd.topGenres[0];
   if (!genre) return null;
   const runnersUp = ytd.topGenres.slice(1);
-  const fan = [
-    { rotate: "-12deg", translateX: -74 * u, translateY: 14 * u, uri: genre.posterUrls[1] ?? null },
-    { rotate: "12deg", translateX: 74 * u, translateY: 14 * u, uri: genre.posterUrls[2] ?? null },
-    { rotate: "0deg", translateX: 0, translateY: 0, uri: genre.posterUrls[0] ?? null },
-  ].filter((entry) => entry.uri !== null || genre.posterUrls.length === 0);
-
+  const covers = genre.posterUrls.slice(0, 3);
   return (
     <CardShell width={width}>
-      <CardHeader u={u} eyebrow="Top genre" />
-      <View style={{ alignItems: "center", flex: 1, justifyContent: "center" }}>
-        <View style={{ alignItems: "center", height: 210 * u, justifyContent: "center" }}>
-          {fan.map((entry, index) => (
-            <View
-              key={`${entry.uri ?? "empty"}-${index}`}
-              style={{
-                position: index === fan.length - 1 ? "relative" : "absolute",
-                transform: [
-                  { translateX: entry.translateX },
-                  { translateY: entry.translateY },
-                  { rotate: entry.rotate },
-                ],
-              }}
-            >
-              <PosterArt uri={entry.uri} width={118 * u} u={u} />
-            </View>
-          ))}
-        </View>
+      <CardHeader u={u} eyebrow={`Top genre in ${ytd.year}`} />
+      <View style={{ flex: 1, justifyContent: "center" }}>
+        {covers.length > 0 && (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 * u }}>
+            {covers.map((uri, index) => (
+              <PosterArt
+                key={index}
+                uri={uri}
+                width={(covers.length === 1 ? 146 : covers.length === 2 ? 132 : 98) * u}
+                u={u}
+              />
+            ))}
+          </View>
+        )}
         <Text
           numberOfLines={2}
           adjustsFontSizeToFit
@@ -394,7 +376,7 @@ export function TopGenreCard({ ytd, width, username }: CardProps) {
             letterSpacing: -1 * u,
             marginTop: 26 * u,
             maxWidth: 300 * u,
-            textAlign: "center",
+            textAlign: "left",
           }}
         >
           {genre.label}
@@ -428,7 +410,7 @@ export function TopGenreCard({ ytd, width, username }: CardProps) {
                 >
                   {index + 2}
                 </Text>
-                <Text style={{ color: TEXT_SECONDARY, fontSize: 13 * u, fontWeight: "600" }}>
+                <Text style={{ flex: 1, color: TEXT_SECONDARY, fontSize: 13 * u, fontWeight: "600" }}>
                   {entry.label}
                 </Text>
                 <Text

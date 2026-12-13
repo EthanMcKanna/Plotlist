@@ -123,14 +123,14 @@ export const UserRow = memo(function UserRow({
   });
 
   return (
-    <View className="rounded-2xl border border-dark-border bg-dark-card px-4 py-3">
+    <View className="border-b border-dark-border/70 py-3">
       <View className="flex-row items-center justify-between">
         <LinkPressable
           href={`/profile/${userId}`}
           onPress={handlePressProfile}
           className="flex-1 flex-row items-center gap-3 pr-3 web:transition-opacity active:opacity-80 hover:opacity-90"
         >
-          <Avatar uri={avatarUrl} label={nameLabel} size={44} />
+          <Avatar uri={avatarUrl} label={nameLabel} size={48} />
           <View className="flex-1">
             <Text className="text-base font-semibold text-text-primary" numberOfLines={1}>
               {nameLabel}
@@ -141,7 +141,7 @@ export const UserRow = memo(function UserRow({
               </Text>
             ) : null}
             {relationshipSubtitle ? (
-              <Text className="mt-1 text-xs leading-4 text-text-tertiary" numberOfLines={2}>
+              <Text className="mt-1 text-[13px] leading-[18px] text-text-secondary" numberOfLines={2}>
                 {relationshipSubtitle}
               </Text>
             ) : null}
@@ -156,8 +156,8 @@ export const UserRow = memo(function UserRow({
             }
             className={`min-h-[44px] items-center justify-center rounded-full px-3.5 py-2 web:transition ${
               isFollowing || isRequested
-                ? "border border-dark-border bg-dark-card hover:bg-dark-hover"
-                : "bg-brand-400 hover:opacity-90"
+                ? "bg-white/10 hover:bg-dark-hover"
+                : "bg-white hover:opacity-90"
             }`}
           >
             <Text

@@ -128,7 +128,7 @@ function FollowBackButton({
       }
       className={`items-center justify-center rounded-full px-3.5 py-2 web:transition ${
         isFollowing || isRequested
-          ? "border border-dark-border bg-dark-card hover:bg-dark-hover"
+          ? "bg-white/10 hover:bg-dark-hover"
           : "bg-brand-500 hover:opacity-90"
       }`}
     >
@@ -244,7 +244,7 @@ export const NotificationRow = memo(function NotificationRow({
   // action + muted inline age); entity rows keep the server title as the
   // headline with the body below.
   const text = item.actor ? (
-    <Text className="text-[14px] leading-[21px] text-text-secondary" numberOfLines={3}>
+    <Text className="text-[15px] leading-[22px] text-text-secondary" numberOfLines={3}>
       {bodySegments.map((segment, index) => (
         <Text
           key={index}
@@ -260,7 +260,7 @@ export const NotificationRow = memo(function NotificationRow({
   ) : (
     <>
       <Text
-        className={`text-[14px] leading-[19px] ${unread ? "font-semibold" : "font-medium"} text-text-primary`}
+        className={`text-[15px] leading-[21px] ${unread ? "font-semibold" : "font-medium"} text-text-primary`}
         numberOfLines={1}
       >
         {item.title}
@@ -303,9 +303,7 @@ export const NotificationRow = memo(function NotificationRow({
 
   // Opaque on native so the swipe actions underneath only show as the row
   // slides away (web has no swipe and a different column background).
-  const rowClassName = `flex-row items-center gap-3 rounded-2xl px-3 py-3 ${
-    unread ? "bg-brand-500/10" : "native:bg-dark-bg"
-  }`;
+  const rowClassName = "flex-row items-center gap-3 border-b border-dark-border/60 px-2 py-4 native:bg-dark-bg";
   const pressClassName =
     "active:opacity-85 hover:bg-white/5 web:transition-colors rounded-xl";
   const accessibilityLabel = `${unread ? "Unread. " : ""}${item.actor ? plainBody : `${item.title}. ${item.body}`}. ${timeLabel} ago`;
@@ -428,7 +426,7 @@ export const NotificationRow = memo(function NotificationRow({
 
 export function NotificationRowSkeleton() {
   return (
-    <View className="flex-row items-center gap-3 rounded-2xl px-3 py-3">
+    <View className="flex-row items-center gap-3 px-2 py-4">
       <ShimmerBlock width={44} height={44} radius={22} />
       <View className="flex-1 gap-2">
         <ShimmerBlock width="70%" height={13} radius={6} />

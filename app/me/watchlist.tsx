@@ -1,7 +1,7 @@
+import { ReadingHeader } from "../../components/ReadingHeader";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { PageHeading } from "../../components/PageHeading";
 import { FlashList } from "../../components/FlashList";
 import { useAuth, usePaginatedQuery, useQuery } from "../../lib/plotlist/react";
 import { useLocalSearchParams } from "expo-router";
@@ -19,14 +19,7 @@ import { usePosterGridLayout, WEB_PAGE_MAX_WIDTH } from "../../lib/webLayout";
 
 const GAP = 12;
 
-type StatusFilter =
-  | "all"
-  | "watchlist"
-  | "watching"
-  | "caught_up"
-  | "finished"
-  | "paused"
-  | "dropped";
+type StatusFilter = "all" | "watchlist" | "watching" | "caught_up" | "finished" | "paused" | "dropped";
 type SortOption = "date" | "title" | "year";
 type WatchlistItem = {
   state: {
@@ -162,10 +155,7 @@ export default function WatchlistScreen() {
   // order; re-sorting only the loaded pages here used to restart A–Z on every
   // page boundary.
   const items = useMemo(
-    () =>
-      rawItems
-        .map(normalizeWatchlistItem)
-        .filter((item): item is WatchlistItem => Boolean(item)),
+    () => rawItems.map(normalizeWatchlistItem).filter((item): item is WatchlistItem => Boolean(item)),
     [rawItems],
   );
 
@@ -187,25 +177,19 @@ export default function WatchlistScreen() {
             }}
             className="active:opacity-80 hover:opacity-80 web:transition-opacity"
           >
-            <Poster
-              uri={item.show.posterUrl}
-              width={itemWidth}
-              alt={item.show.title ?? undefined}
-            />
+            <Poster uri={item.show.posterUrl} width={itemWidth} alt={item.show.title ?? undefined} />
             <Text
               className="mt-2 text-[13px] font-semibold leading-[18px] text-text-primary"
               numberOfLines={2}
             >
               {item.show.title ?? "Unknown"}
             </Text>
-            <Text className="mt-0.5 text-xs text-text-tertiary">
-              {statusLabels[item.state.status]}
-            </Text>
+            <Text className="mt-0.5 text-xs text-text-tertiary">{statusLabels[item.state.status]}</Text>
           </LinkPressable>
         </View>
       );
     },
-    [itemWidth, numColumns]
+    [itemWidth, numColumns],
   );
 
   const getEmptyStateText = () => {
@@ -258,14 +242,9 @@ export default function WatchlistScreen() {
         title="Sort by"
         options={sortSheetOptions}
       />
-      <View className="flex-1 px-6 pt-6">
-        <View className="flex-row items-start justify-between gap-3">
-          <View className="flex-1">
-            <PageHeading>My Shows</PageHeading>
-            <Text className="mt-1 text-sm text-text-tertiary">
-              Track what you're watching
-            </Text>
-          </View>
+      <ReadingHeader
+        title="My shows"
+        action={
           <Pressable
             onPress={() => {
               Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -276,14 +255,14 @@ export default function WatchlistScreen() {
               sortOptions.find((option) => option.value === sortBy)?.label ?? "Recently added"
             }`}
             hitSlop={8}
-            className="h-11 w-11 items-center justify-center rounded-full border border-dark-border bg-dark-card active:bg-dark-hover"
+            className="h-11 w-11 items-center justify-center rounded-full bg-white/10 active:bg-dark-hover"
           >
-            <Ionicons name="swap-vertical" size={17} color="#9BA1B0" />
+            <Ionicons name="swap-vertical" size={21} color="#9BA1B0" />
           </Pressable>
-        </View>
-
-        {/* Filter dropdown */}
-        <View className="mt-4">
+        }
+      />
+      <View className="flex-1 px-6">
+        <View className="mt-1">
           <FilterDropdown
             options={filterOptions}
             value={statusFilter}
@@ -291,7 +270,7 @@ export default function WatchlistScreen() {
           />
         </View>
 
-        <View className="mt-6 flex-1">
+        <View className="mt-4 flex-1">
           {/* A filter or sort change keys a fresh first page; the skeleton
               covers that load so the grid never flashes "Nothing here yet". */}
           {status === "LoadingFirstPage" ? (

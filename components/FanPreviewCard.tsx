@@ -1,12 +1,10 @@
 import { memo, type ComponentProps } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { Image } from "expo-image";
-import { LinearGradient } from "expo-linear-gradient";
 import { Ionicons } from "@expo/vector-icons";
 import type { Href } from "expo-router";
 
 import { LinkPressable } from "./LinkPressable";
-import { withAlpha } from "../lib/genreExplorer";
 
 type IconName = ComponentProps<typeof Ionicons>["name"];
 
@@ -35,11 +33,7 @@ function FanPoster({ uri, style }: { uri: string | null; style: object }) {
   );
 }
 
-// The signature "gradient wash + fanned posters" card introduced by the genre
-// explorer, shared by every surface that previews a collection of shows
-// (facet categories, lists). Purely presentational — callers own navigation
-// (via onPress, or href for link destinations), haptics, and long-press
-// behavior.
+// Use each collection’s actual covers as its identity.
 export const FanPreviewCard = memo(function FanPreviewCard({
   title,
   accent,
@@ -75,7 +69,7 @@ export const FanPreviewCard = memo(function FanPreviewCard({
   onLongPress?: () => void;
 }) {
   const [front, left, right] = [posters[0] ?? null, posters[1] ?? null, posters[2] ?? null];
-  const spread = Math.round(width * FAN_SPREAD_RATIO);
+  const spread = Math.min(44, Math.round((width - FAN_POSTER_WIDTH) / 2), Math.round(width * FAN_SPREAD_RATIO));
   const sideOffset = width / 2 - FAN_POSTER_WIDTH / 2 - spread;
   // With no artwork at all, keep the full three-frame fan as a deliberate
   // placeholder; with partial artwork, drop the unfilled side frames so a
@@ -92,30 +86,24 @@ export const FanPreviewCard = memo(function FanPreviewCard({
 
   const body = (
     <>
-      <LinearGradient
-        colors={[withAlpha(accent, 0.2), withAlpha(accent, 0.04), "transparent"]}
-        start={{ x: 0.5, y: 0 }}
-        end={{ x: 0.5, y: 1 }}
-        style={StyleSheet.absoluteFill}
-      />
       <View style={styles.fanArea}>
         {left || showEmptyFrames ? (
           <FanPoster
             uri={left}
-            style={{ left: sideOffset, top: 14, transform: [{ rotate: "-9deg" }] }}
+            style={{ left: sideOffset, top: 8, transform: [{ rotate: "-5deg" }] }}
           />
         ) : null}
         {right || showEmptyFrames ? (
           <FanPoster
             uri={right}
-            style={{ right: sideOffset, top: 14, transform: [{ rotate: "9deg" }] }}
+            style={{ right: sideOffset, top: 8, transform: [{ rotate: "5deg" }] }}
           />
         ) : null}
         <FanPoster uri={front} style={styles.fanFront} />
       </View>
       <View style={styles.cardFooter}>
         <Text
-          className="text-[15px] font-bold leading-[19px] text-text-primary"
+          className="text-[17px] font-bold leading-[21px] tracking-tight text-text-primary"
           numberOfLines={2}
         >
           {title}
@@ -139,7 +127,7 @@ export const FanPreviewCard = memo(function FanPreviewCard({
             />
           </View>
         ) : meta ? (
-          <Text className="mt-1 text-[12px] font-medium leading-4 text-text-secondary" numberOfLines={2}>
+          <Text className="mt-1 text-[13px] font-medium leading-[18px] text-text-secondary" numberOfLines={2}>
             {meta}
           </Text>
         ) : null}
@@ -176,20 +164,8 @@ export const FanPreviewCard = memo(function FanPreviewCard({
 });
 
 const styles = StyleSheet.create({
-  card: {
-    backgroundColor: "#161A22",
-    borderColor: "rgba(255,255,255,0.08)",
-    borderRadius: 20,
-    borderWidth: StyleSheet.hairlineWidth,
-    overflow: "hidden",
-  },
-  cardFooter: {
-    flex: 1,
-    justifyContent: "flex-end",
-    paddingBottom: 14,
-    paddingTop: 8,
-    paddingHorizontal: 12,
-  },
+  card: { overflow: "hidden" },
+  cardFooter: { paddingBottom: 10, paddingTop: 10 },
   cornerBadge: {
     alignItems: "center",
     backgroundColor: "rgba(13,15,20,0.72)",
@@ -205,12 +181,12 @@ const styles = StyleSheet.create({
   },
   fanArea: {
     alignItems: "center",
-    height: 108,
+    height: 102,
     justifyContent: "flex-start",
-    marginTop: 14,
+    marginTop: 4,
   },
   fanFront: {
-    top: 6,
+    top: 4,
     boxShadow: "0 4px 12px rgba(0,0,0,0.35)",
   },
   fanPoster: {

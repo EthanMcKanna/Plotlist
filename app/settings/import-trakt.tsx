@@ -1,11 +1,9 @@
+import { ReadingHeader } from "../../components/ReadingHeader";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Linking, Platform, Pressable, Switch, Text, View } from "react-native";
 import * as Haptics from "expo-haptics";
 import { Ionicons } from "@expo/vector-icons";
-import { router } from "expo-router";
 
-import { PageHeading } from "../../components/PageHeading";
-import { GlassPressable, GlassSurface } from "../../components/NativeGlass";
 import { PrimaryButton } from "../../components/PrimaryButton";
 import { Screen } from "../../components/Screen";
 import { useAccent } from "../../lib/appearanceStore";
@@ -13,7 +11,6 @@ import { api } from "../../lib/plotlist/api";
 import { getUserFacingApiErrorMessage } from "../../lib/api/client";
 import { confirmAction, notifyError } from "../../lib/dialogs";
 import { callAction, callMutation, callQuery } from "../../lib/plotlist/rpc";
-import { SHOW_BACK_BUTTON } from "../../lib/webLayout";
 
 // The whole flow talks to the resumable server-side import engine: this
 // screen connects a Trakt account (device-code auth), starts a job, then
@@ -82,7 +79,7 @@ function openExternal(url: string) {
 
 function SectionHeader({ title }: { title: string }) {
   return (
-    <Text className="mb-2 text-xs font-bold uppercase tracking-widest text-text-tertiary">
+    <Text className="mb-3 text-[22px] font-bold tracking-tight text-text-primary">
       {title}
     </Text>
   );
@@ -106,7 +103,7 @@ function OptionToggleRow({
   const accent = useAccent();
   return (
     <View
-      className={`flex-row items-center gap-3 px-4 py-3.5 ${
+      className={`flex-row items-center gap-3 py-3.5 ${
         isLast ? "" : "border-b border-dark-border"
       }`}
     >
@@ -131,7 +128,7 @@ function OptionToggleRow({
 function SummaryRow({ label, value, isLast = false }: { label: string; value: string; isLast?: boolean }) {
   return (
     <View
-      className={`flex-row items-center justify-between px-4 py-3 ${
+      className={`flex-row items-center justify-between py-3 ${
         isLast ? "" : "border-b border-dark-border"
       }`}
     >
@@ -143,7 +140,7 @@ function SummaryRow({ label, value, isLast = false }: { label: string; value: st
 
 function ProgressBar({ percent }: { percent: number | null }) {
   return (
-    <View className="h-2 overflow-hidden rounded-full bg-dark-elevated">
+    <View className="h-1.5 overflow-hidden rounded-full bg-dark-elevated">
       {percent === null ? (
         <View className="h-2 w-1/4 rounded-full bg-brand-500 opacity-70" />
       ) : (
@@ -371,35 +368,11 @@ export default function ImportTraktScreen() {
 
   return (
     <Screen scroll>
-      <View className="px-6 pt-2 pb-10">
-        <View className="flex-row items-center gap-3">
-          {SHOW_BACK_BUTTON ? (
-            <GlassPressable
-              onPress={() => {
-                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                router.back();
-              }}
-              accessibilityRole="button"
-              accessibilityLabel="Go back"
-              radius={20}
-              variant="control"
-              contentStyle={{
-                alignItems: "center",
-                height: 40,
-                justifyContent: "center",
-                width: 40,
-              }}
-            >
-              <Ionicons name="chevron-back" size={20} color="#F1F3F7" />
-            </GlassPressable>
-          ) : null}
-          <View className="flex-1">
-            <PageHeading>Import from Trakt</PageHeading>
-            <Text className="mt-0.5 text-[13px] leading-[18px] text-text-secondary">
-              Bring your watched history, diary, ratings, and watchlist into Plotlist.
-            </Text>
-          </View>
-        </View>
+      <ReadingHeader title="Import from Trakt" />
+      <View className="px-6 pb-10 pt-2">
+        <Text className="text-base leading-6 text-text-secondary">
+          Bring your viewing history, diary, ratings and watchlist into Plotlist.
+        </Text>
 
         {!status && !loadError ? (
           <View className="mt-16 items-center">
@@ -418,22 +391,22 @@ export default function ImportTraktScreen() {
 
         {status && !status.configured ? (
           <View className="mt-10">
-            <GlassSurface radius={16} variant="surface">
-              <View className="px-4 py-4">
+            <View className="border-t border-dark-border/80">
+              <View className="py-4">
                 <Text className="text-sm leading-5 text-text-secondary">
                   Trakt import isn't available right now. Check back soon.
                 </Text>
               </View>
-            </GlassSurface>
+            </View>
           </View>
         ) : null}
 
         {/* ── Connect step ── */}
         {status?.configured && !account ? (
           <View className="mt-8">
-            <SectionHeader title="Step 1 · Connect" />
-            <GlassSurface radius={16} variant="surface">
-              <View className="px-4 py-4">
+            <SectionHeader title="Connect Trakt" />
+            <View className="border-t border-dark-border/80">
+              <View className="py-4">
                 {deviceAuth && authState === "waiting" ? (
                   <>
                     <Text className="text-sm leading-5 text-text-secondary">
@@ -441,9 +414,9 @@ export default function ImportTraktScreen() {
                       <Text className="font-semibold text-text-primary">trakt.tv/activate</Text> to
                       approve Plotlist:
                     </Text>
-                    <View className="mt-4 items-center rounded-2xl bg-dark-elevated py-4">
+                    <View className="my-1 items-center py-5">
                       <Text
-                        className="text-3xl font-bold tracking-[6px] text-text-primary"
+                        className="text-3xl font-bold tracking-[4px] text-brand-300"
                         selectable
                       >
                         {deviceAuth.userCode}
@@ -494,7 +467,7 @@ export default function ImportTraktScreen() {
                   </>
                 )}
               </View>
-            </GlassSurface>
+            </View>
             <Text className="mt-2 text-xs leading-4 text-text-tertiary">
               Plotlist is TV-only, so movies on your Trakt account are left out.
             </Text>
@@ -505,8 +478,8 @@ export default function ImportTraktScreen() {
         {account ? (
           <View className="mt-8">
             <SectionHeader title="Connected account" />
-            <GlassSurface radius={16} variant="surface">
-              <View className="flex-row items-center gap-3 px-4 py-3.5">
+            <View className="border-t border-dark-border/80">
+              <View className="flex-row items-center gap-3 py-3.5">
                 <Ionicons name="checkmark-circle" size={22} color="#22C55E" />
                 <View className="flex-1">
                   <Text className="text-base font-medium text-text-primary">
@@ -532,7 +505,7 @@ export default function ImportTraktScreen() {
                   )}
                 </Pressable>
               </View>
-            </GlassSurface>
+            </View>
           </View>
         ) : null}
 
@@ -540,8 +513,8 @@ export default function ImportTraktScreen() {
         {activeImport ? (
           <View className="mt-8">
             <SectionHeader title="Importing" />
-            <GlassSurface radius={16} variant="surface">
-              <View className="px-4 py-4">
+            <View className="border-t border-dark-border/80">
+              <View className="py-4">
                 <View className="flex-row items-center justify-between">
                   <Text className="text-base font-semibold text-text-primary">
                     {PHASE_LABELS[activeImport.phase] ?? "Importing"}
@@ -571,15 +544,15 @@ export default function ImportTraktScreen() {
                   <Text className="text-sm text-status-danger">Stop import</Text>
                 </Pressable>
               </View>
-            </GlassSurface>
+            </View>
           </View>
         ) : null}
 
         {/* ── Options + start ── */}
         {account && !activeImport ? (
           <View className="mt-8">
-            <SectionHeader title={lastImport ? "Import again" : "Step 2 · Import"} />
-            <GlassSurface radius={16} variant="surface">
+            <SectionHeader title={lastImport ? "Import again" : "Choose what to import"} />
+            <View className="border-t border-dark-border/80">
               <OptionToggleRow
                 label="Watch history"
                 description="Watched episodes, your full viewing diary with original dates, and rewatches."
@@ -599,7 +572,7 @@ export default function ImportTraktScreen() {
                 onChange={(value) => setOptions((current) => ({ ...current, watchlist: value }))}
                 isLast
               />
-            </GlassSurface>
+            </View>
             <PrimaryButton
               label={starting ? "Starting…" : "Start import"}
               onPress={handleStartImport}
@@ -626,9 +599,9 @@ export default function ImportTraktScreen() {
                     : "Last import stopped"
               }
             />
-            <GlassSurface radius={16} variant="surface">
+            <View className="border-t border-dark-border/80">
               {lastImport.status === "failed" ? (
-                <View className="border-b border-dark-border px-4 py-3">
+                <View className="border-b border-dark-border py-3">
                   <Text className="text-sm leading-5 text-status-danger">
                     {lastImport.error === "trakt_reconnect_required"
                       ? "Trakt signed Plotlist out. Reconnect and run the import again."
@@ -669,7 +642,7 @@ export default function ImportTraktScreen() {
                 value={formatCount(lastImport.counts.showsUnmatched)}
                 isLast
               />
-            </GlassSurface>
+            </View>
             {(lastImport.counts.historyTruncated ?? 0) > 0 ? (
               <Text className="mt-2 text-xs leading-4 text-text-tertiary">
                 Your Trakt history is enormous — the import covered your most recent 50,000
@@ -693,11 +666,11 @@ export default function ImportTraktScreen() {
                   />
                 </Pressable>
                 {showUnmatched ? (
-                  <GlassSurface radius={16} variant="surface" style={{ marginTop: 8 }}>
+                  <View className="border-t border-dark-border/80">
                     {lastImport.unmatched.map((item, index) => (
                       <View
                         key={`${item.title}-${index}`}
-                        className={`px-4 py-2.5 ${
+                        className={`py-2.5 ${
                           index === lastImport.unmatched.length - 1
                             ? ""
                             : "border-b border-dark-border"
@@ -712,7 +685,7 @@ export default function ImportTraktScreen() {
                         </Text>
                       </View>
                     ))}
-                  </GlassSurface>
+                  </View>
                 ) : null}
               </View>
             ) : null}

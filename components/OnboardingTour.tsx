@@ -1,293 +1,120 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  Pressable,
-  StyleSheet,
-  Text,
-  useWindowDimensions,
-  View,
-} from "react-native";
+import { useRef, useState } from "react";
+import { Pressable, ScrollView, Text, View } from "react-native";
+import { useReducedMotion } from "react-native-reanimated";
 import * as Haptics from "expo-haptics";
-import Animated, {
-  Easing,
-  Extrapolation,
-  interpolate,
-  runOnJS,
-  useAnimatedReaction,
-  useAnimatedRef,
-  useAnimatedScrollHandler,
-  useAnimatedStyle,
-  useReducedMotion,
-  useSharedValue,
-  withRepeat,
-  withTiming,
-  type SharedValue,
-} from "react-native-reanimated";
-
 import { PrimaryButton } from "./PrimaryButton";
-import { WELCOME_SLIDES, WelcomeSlideIllustration } from "./WelcomeTourSlides";
+import { WELCOME_SLIDES, TourStill } from "./WelcomeTourSlides";
 import { useAccent } from "../lib/appearanceStore";
 import { setWelcomeTourSeen } from "../lib/preferences";
 
-const SLIDE_COUNT = WELCOME_SLIDES.length;
-const DOT_SIZE = 8;
-const DOT_GAP = 8;
-const DOT_STRIDE = DOT_SIZE + DOT_GAP;
-
-function SlideText({
-  scrollX,
-  index,
-  width,
-}: {
-  scrollX: SharedValue<number>;
-  index: number;
-  width: number;
-}) {
-  const slide = WELCOME_SLIDES[index];
-  const animatedStyle = useAnimatedStyle(() => {
-    const inputRange = [(index - 1) * width, index * width, (index + 1) * width];
-    return {
-      opacity: interpolate(scrollX.value, inputRange, [0, 1, 0], Extrapolation.CLAMP),
-      transform: [
-        {
-          translateX: interpolate(
-            scrollX.value,
-            inputRange,
-            [width * 0.22, 0, -width * 0.22],
-            Extrapolation.CLAMP,
-          ),
-        },
-      ],
-    };
-  });
-
-  return (
-    <Animated.View style={[styles.slideText, animatedStyle]}>
-      <Text accessibilityRole="header" className="text-center text-3xl font-extrabold tracking-tight text-text-primary">
-        {slide.title}
-      </Text>
-      <Text className="max-w-[420px] text-center text-base leading-6 text-text-secondary">
-        {slide.description}
-      </Text>
-    </Animated.View>
-  );
-}
-
-/**
- * The swipeable feature tour. Marks the device-level "seen" flag before
- * calling onDone, whether the user finished or skipped.
- */
-export function OnboardingTour({
-  ctaLabel,
-  onDone,
-}: {
-  ctaLabel: string;
-  onDone: () => void;
-}) {
+export function OnboardingTour({ ctaLabel, onDone }: { ctaLabel: string; onDone: () => void }) {
   const accent = useAccent();
-  const { width: windowWidth } = useWindowDimensions();
-  // The pager can be narrower than the window (web renders the app in a
-  // phone-width column), so pages size to the measured layout width.
-  const [width, setWidth] = useState(windowWidth);
+  const pager = useRef<ScrollView>(null);
+  const finishing = useRef(false);
   const reduceMotion = useReducedMotion();
-
-  const scrollRef = useAnimatedRef<Animated.ScrollView>();
-  const scrollX = useSharedValue(0);
-  const float = useSharedValue(0);
-  const [activeIndex, setActiveIndex] = useState(0);
-  const finishingRef = useRef(false);
-  const isLastSlide = activeIndex === SLIDE_COUNT - 1;
-
-  useEffect(() => {
-    if (reduceMotion) return;
-    float.value = withRepeat(
-      withTiming(1, { duration: 2600, easing: Easing.inOut(Easing.quad) }),
-      -1,
-      true,
-    );
-  }, [float, reduceMotion]);
-
-  const scrollHandler = useAnimatedScrollHandler((event) => {
-    scrollX.value = event.contentOffset.x;
-  });
-
-  const handlePageChange = useCallback((page: number) => {
-    setActiveIndex(Math.max(0, Math.min(SLIDE_COUNT - 1, page)));
-    void Haptics.selectionAsync();
-  }, []);
-
-  useAnimatedReaction(
-    () => Math.round(scrollX.value / width),
-    (current, previous) => {
-      if (previous !== null && current !== previous) {
-        runOnJS(handlePageChange)(current);
-      }
-    },
-    [width, handlePageChange],
-  );
-
-  const finish = useCallback(() => {
-    if (finishingRef.current) return;
-    finishingRef.current = true;
-    // The in-memory cache updates synchronously, so routing decisions see the
-    // new value even before storage settles.
+  const [width, setWidth] = useState(0);
+  const [active, setActive] = useState(0);
+  const last = active === WELCOME_SLIDES.length - 1;
+  const finish = () => {
+    if (finishing.current) return;
+    finishing.current = true;
     void setWelcomeTourSeen(true);
     onDone();
-  }, [onDone]);
-
-  const handleNext = useCallback(() => {
-    if (isLastSlide) {
-      finish();
-      return;
-    }
-    scrollRef.current?.scrollTo({ x: (activeIndex + 1) * width, animated: true });
-  }, [activeIndex, finish, isLastSlide, scrollRef, width]);
-
-  const floatStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: interpolate(float.value, [0, 1], [-5, 5]) }],
-  }));
-
-  const skipStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(
-      scrollX.value,
-      [(SLIDE_COUNT - 2) * width, (SLIDE_COUNT - 1) * width],
-      [1, 0],
-      Extrapolation.CLAMP,
-    ),
-  }));
-
-  const dotIndicatorStyle = useAnimatedStyle(() => ({
-    transform: [
-      {
-        translateX: interpolate(
-          scrollX.value,
-          [0, (SLIDE_COUNT - 1) * width],
-          [0, (SLIDE_COUNT - 1) * DOT_STRIDE],
-          Extrapolation.CLAMP,
-        ),
-      },
-    ],
-  }));
+  };
+  const jump = (index: number) => {
+    pager.current?.scrollTo({ x: width * index, animated: !reduceMotion });
+  };
 
   return (
-    <View style={styles.root}>
-      {/* Skip — fades out on the last slide */}
-      <Animated.View
-        style={[styles.skipRow, skipStyle]}
-        pointerEvents={isLastSlide ? "none" : "auto"}
-      >
+    <View className="flex-1 bg-[#0D0F14]">
+      <View className="flex-row items-center gap-5 pl-6 pr-3">
+        <View className="flex-1 flex-row gap-1.5">
+          {WELCOME_SLIDES.map((slide, index) => (
+            <Pressable
+              key={slide.key}
+              onPress={() => jump(index)}
+              accessibilityRole="button"
+              accessibilityLabel={`Page ${index + 1} of ${WELCOME_SLIDES.length}, ${slide.label}`}
+              accessibilityState={{ selected: index === active }}
+              className="min-h-[44px] flex-1 justify-center"
+            >
+              <View
+                className="h-[3px] rounded-full"
+                style={{ backgroundColor: index <= active ? accent.ramp[300] : "#343944" }}
+              />
+            </Pressable>
+          ))}
+        </View>
         <Pressable
           onPress={finish}
           accessibilityRole="button"
           accessibilityLabel="Skip the welcome tour"
-          hitSlop={12}
-          className="min-h-[44px] justify-center rounded-full px-4 py-1.5 active:opacity-80"
+          disabled={last}
+          accessible={!last}
+          accessibilityElementsHidden={last}
+          aria-hidden={last}
+          className="min-h-[48px] min-w-[60px] items-center justify-center active:opacity-70"
         >
-          <Text className="text-sm font-semibold text-text-secondary">Skip</Text>
+          <Text className="text-sm font-semibold text-text-secondary">{last ? "" : "Skip"}</Text>
         </Pressable>
-      </Animated.View>
-
-      <Animated.ScrollView
-        ref={scrollRef}
-        onLayout={(event) => {
-          const layoutWidth = event.nativeEvent.layout.width;
-          if (layoutWidth > 0) setWidth(layoutWidth);
-        }}
+      </View>
+      <ScrollView
         horizontal
         pagingEnabled
+        ref={pager}
         bounces={false}
         showsHorizontalScrollIndicator={false}
-        onScroll={scrollHandler}
-        scrollEventThrottle={16}
-        decelerationRate="fast"
-        style={styles.pager}
-        contentContainerStyle={styles.pagerContent}
+        onLayout={(e) => {
+          const next = e.nativeEvent.layout.width;
+          if (next > 0 && next !== width) {
+            setWidth(next);
+            requestAnimationFrame(() => pager.current?.scrollTo({ x: next * active, animated: false }));
+          }
+        }}
+        scrollEventThrottle={32}
+        onScroll={(e) => {
+          if (!width) return;
+          const index = Math.max(
+            0,
+            Math.min(WELCOME_SLIDES.length - 1, Math.round(e.nativeEvent.contentOffset.x / width)),
+          );
+          if (index !== active) {
+            setActive(index);
+            void Haptics.selectionAsync();
+          }
+        }}
       >
-        {WELCOME_SLIDES.map((slide, index) => (
-          <View key={slide.key} style={[styles.page, { width }]}>
-            <Animated.View style={[styles.illustrationArea, floatStyle]}>
-              <WelcomeSlideIllustration index={index} scrollX={scrollX} width={width} />
-            </Animated.View>
-            <View className="pb-4">
-              <SlideText scrollX={scrollX} index={index} width={width} />
-            </View>
-          </View>
-        ))}
-      </Animated.ScrollView>
-
-      {/* Dots + CTA */}
-      <View className="gap-6 px-6 pb-4 pt-2">
-        <View
-          className="items-center"
-          accessibilityLabel={`Page ${activeIndex + 1} of ${SLIDE_COUNT}`}
-        >
-          <View
-            style={{
-              width: SLIDE_COUNT * DOT_SIZE + (SLIDE_COUNT - 1) * DOT_GAP,
-              height: DOT_SIZE,
-            }}
-          >
-            <View className="flex-row" style={{ gap: DOT_GAP }}>
-              {WELCOME_SLIDES.map((slide) => (
-                <View
-                  key={slide.key}
-                  className="rounded-full bg-dark-border"
-                  style={{ width: DOT_SIZE, height: DOT_SIZE }}
-                />
-              ))}
-            </View>
-            <Animated.View
-              style={[
-                styles.dotIndicator,
-                { backgroundColor: accent.ramp[500] },
-                dotIndicatorStyle,
-              ]}
-            />
-          </View>
-        </View>
+        {width > 0 &&
+          WELCOME_SLIDES.map((slide, index) => (
+            <ScrollView
+              key={slide.key}
+              style={{ width }}
+              contentContainerStyle={{ flexGrow: 1 }}
+              accessibilityElementsHidden={index !== active}
+              importantForAccessibility={index === active ? "auto" : "no-hide-descendants"}
+            >
+              <View style={{ flexGrow: 1, minHeight: 144 }}>
+                {Math.abs(active - index) <= 1 && <TourStill index={index} />}
+              </View>
+              <View className="gap-3 px-6 pb-7 pt-3">
+                <Text className="text-sm font-bold text-brand-300">{slide.label}</Text>
+                <Text
+                  accessibilityRole="header"
+                  className="text-[34px] font-extrabold leading-[39px] tracking-tight text-text-primary"
+                >
+                  {slide.title}
+                </Text>
+                <Text className="text-[17px] leading-6 text-text-secondary">{slide.description}</Text>
+              </View>
+            </ScrollView>
+          ))}
+      </ScrollView>
+      <View className="px-6 pb-4 pt-2">
         <PrimaryButton
-          label={isLastSlide ? ctaLabel : "Next"}
-          onPress={handleNext}
+          label={last ? ctaLabel : "Next"}
+          onPress={last ? finish : () => jump(active + 1)}
         />
       </View>
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  dotIndicator: {
-    borderRadius: DOT_SIZE / 2,
-    height: DOT_SIZE,
-    left: 0,
-    position: "absolute",
-    top: 0,
-    width: DOT_SIZE,
-  },
-  illustrationArea: {
-    alignItems: "center",
-    flex: 1,
-    justifyContent: "center",
-  },
-  page: {
-    flex: 1,
-  },
-  pager: {
-    flex: 1,
-  },
-  pagerContent: {
-    flexGrow: 1,
-  },
-  root: {
-    flex: 1,
-  },
-  skipRow: {
-    flexDirection: "row",
-    justifyContent: "flex-end",
-    paddingHorizontal: 24,
-    paddingTop: 8,
-  },
-  slideText: {
-    alignItems: "center",
-    gap: 12,
-    paddingHorizontal: 24,
-  },
-});

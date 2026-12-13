@@ -1,3 +1,4 @@
+import { ReadingHeader } from "../components/ReadingHeader";
 import { useCallback, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -8,13 +9,12 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
-import { router, type Href } from "expo-router";
+import { type Href } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
 import * as Haptics from "expo-haptics";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { PageHeading } from "../components/PageHeading";
 import { CatchUpSheet } from "../components/CatchUpSheet";
 import { EmptyState } from "../components/EmptyState";
 import { Screen } from "../components/Screen";
@@ -36,15 +36,15 @@ import { optimisticMarkEpisodeWatched } from "../lib/episodeProgressOptimistic";
 import { optimisticSetWatchStatus } from "../lib/watchStatusOptimistic";
 import { formatAirDay } from "../lib/format";
 import { getUpNextQueryArgs } from "../lib/upNextQueryArgs";
-import { SHOW_BACK_BUTTON, WEB_PAGE_MAX_WIDTH } from "../lib/webLayout";
+import { WEB_PAGE_MAX_WIDTH } from "../lib/webLayout";
 
 const NEW_ACCENT = "#34D399";
 const RETURNING_ACCENT = "#A78BFA";
 const GAP_ACCENT = "#F59E0B";
 const PAUSED_ACCENT = "#FBBF24";
 const DROPPED_ACCENT = "#EF4444";
-const POSTER_WIDTH = 52;
-const POSTER_HEIGHT = 78;
+const POSTER_WIDTH = 60;
+const POSTER_HEIGHT = 90;
 
 type ContinueEntry = ContinueWatchingItem & {
   status?: string;
@@ -151,11 +151,11 @@ function ShowRow({
           </View>
         )}
         <View className="flex-1 ml-3">
-          <Text className="text-[15px] font-bold text-text-primary" numberOfLines={1}>
+          <Text className="text-[17px] font-bold tracking-tight text-text-primary" numberOfLines={2}>
             {entry.show.title}
           </Text>
           <Text
-            className="text-[12px] font-semibold mt-1"
+            className="text-[14px] font-medium mt-1"
             style={{ color: subtitleColor ?? "#9BA1B0" }}
             numberOfLines={1}
           >
@@ -361,27 +361,7 @@ export default function ContinueScreen() {
   return (
     <Screen scroll webMaxWidth={WEB_PAGE_MAX_WIDTH}>
       <View style={{ paddingBottom: insets.bottom + 48 }}>
-        <View className="px-6 pb-1 pt-1">
-          {SHOW_BACK_BUTTON ? (
-            <Pressable
-              onPress={() => {
-                lightHaptic();
-                router.back();
-              }}
-              hitSlop={12}
-              accessibilityRole="button"
-              accessibilityLabel="Go back"
-              style={styles.backButton}
-              className="active:opacity-70"
-            >
-              <Ionicons name="chevron-back" size={26} color="#E8EAED" />
-            </Pressable>
-          ) : null}
-          <View className="mt-2"><PageHeading>Continue</PageHeading></View>
-          <Text className="mt-1 text-[14px] leading-5 text-text-tertiary">
-            Everything you're watching, waiting on, or set aside.
-          </Text>
-        </View>
+        <ReadingHeader title="Continue" />
 
         {!surface ? (
           <View className="mt-16 items-center">
@@ -481,7 +461,7 @@ export default function ContinueScreen() {
                             : null)}
                           hitSlop={6}
                         >
-                          <Ionicons name="checkmark" size={17} color="#FFFFFF" />
+                          <Ionicons name="checkmark" size={20} color="#0D0F14" />
                         </Pressable>
                       }
                     />
@@ -584,27 +564,16 @@ export default function ContinueScreen() {
 }
 
 const styles = StyleSheet.create({
-  backButton: {
-    alignItems: "center",
-    height: 44,
-    justifyContent: "center",
-    marginLeft: -10,
-    width: 44,
-  },
   rail: {
     paddingHorizontal: 24,
     paddingTop: 14,
   },
   row: {
     alignItems: "center",
-    backgroundColor: "#141821",
-    borderColor: "rgba(255,255,255,0.06)",
-    borderRadius: 14,
-    borderWidth: 1,
+    borderBottomColor: "rgba(255,255,255,0.10)",
+    borderBottomWidth: StyleSheet.hairlineWidth,
     flexDirection: "row",
-    marginBottom: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+    paddingVertical: 14,
   },
   rowPress: {
     alignItems: "center",
@@ -623,12 +592,12 @@ const styles = StyleSheet.create({
   },
   rowAction: {
     alignItems: "center",
-    backgroundColor: "rgba(245,158,11,0.9)",
+    backgroundColor: "#F1F3F7",
     borderRadius: 999,
-    height: 32,
+    height: 44,
     justifyContent: "center",
     marginLeft: 10,
-    width: 32,
+    width: 44,
   },
   catchupAction: {
     alignItems: "center",
@@ -636,10 +605,10 @@ const styles = StyleSheet.create({
     borderColor: "rgba(251,191,36,0.35)",
     borderRadius: 999,
     borderWidth: 1,
-    height: 32,
+    height: 44,
     justifyContent: "center",
     marginLeft: 10,
-    width: 32,
+    width: 44,
   },
   resumeAction: {
     alignItems: "center",

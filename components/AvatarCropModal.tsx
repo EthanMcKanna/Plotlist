@@ -18,8 +18,8 @@ import Animated, {
 import { manipulateAsync, SaveFormat } from "expo-image-manipulator";
 import * as Haptics from "expo-haptics";
 
-import { useAccent } from "../lib/appearanceStore";
-import { useIsDesktopWeb } from "../lib/webLayout";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useIsWideLayout } from "../lib/webLayout";
 
 // Crop box tracks the viewport but is capped so desktop web (and resizes)
 // keep a sensible circle; phone sizes are unchanged (width - 80 < 400).
@@ -47,14 +47,14 @@ export function AvatarCropModal({
   onCrop,
   onCancel,
 }: Props) {
-  const accent = useAccent();
+  const insets = useSafeAreaInsets();
   const [cropping, setCropping] = useState(false);
   const { width: screenW, height: screenH } = useWindowDimensions();
   // Centered dialog on desktop web and wide iPad windows; phones keep the
   // fullscreen slide-up takeover.
-  const isWideLayout = useIsDesktopWeb();
+  const isWideLayout = useIsWideLayout();
   const containerW = isWideLayout ? Math.min(screenW - 48, 560) : screenW;
-  const CROP_SIZE = Math.min(containerW - 80, MAX_CROP_SIZE);
+  const CROP_SIZE = Math.min(containerW - 64, Math.max(96, screenH - 238 - insets.top - insets.bottom), MAX_CROP_SIZE);
   const OVERLAY_BORDER = Math.max(screenW, screenH);
   const cropAreaRef = useRef<View>(null);
 
@@ -75,16 +75,15 @@ export function AvatarCropModal({
   const savedTX = useSharedValue(0);
   const savedTY = useSharedValue(0);
 
+  const reset = useCallback(() => {
+    scale.value = savedScale.value = 1;
+    translateX.value = savedTX.value = 0;
+    translateY.value = savedTY.value = 0;
+  }, [scale, savedScale, translateX, translateY, savedTX, savedTY]);
+
   useEffect(() => {
-    if (visible) {
-      scale.value = 1;
-      savedScale.value = 1;
-      translateX.value = 0;
-      translateY.value = 0;
-      savedTX.value = 0;
-      savedTY.value = 0;
-    }
-  }, [visible, imageUri, scale, savedScale, translateX, translateY, savedTX, savedTY]);
+    if (visible) reset();
+  }, [visible, imageUri, reset, cropSz]);
 
   // Web-only wheel-to-zoom: mice have no pinch gesture. Drives the same
   // shared values as the pinch, with the same >=1 floor and pan clamping.
@@ -220,12 +219,8 @@ export function AvatarCropModal({
   if (!imageUri) return null;
 
   const overlayTotal = CROP_SIZE + OVERLAY_BORDER * 2;
-  // Dialog crop area is a fixed box with the circle centered; fullscreen
-  // keeps the original screen-derived circle position.
+  // The image transform and crop mask must have the exact same center.
   const cropAreaH = CROP_SIZE + 48;
-  const circleLeft = (containerW - CROP_SIZE) / 2;
-  const circleTop = isWideLayout ? (cropAreaH - CROP_SIZE) / 2 : screenH * 0.42 - CROP_SIZE / 2;
-
   const body = (
     <View
       style={
@@ -233,7 +228,7 @@ export function AvatarCropModal({
       }
     >
       {/* Header */}
-      <View style={[styles.header, isWideLayout ? styles.headerDialog : null]}>
+      <View style={[styles.header, { paddingTop: isWideLayout ? 16 : insets.top + 8 }]}>
         <Pressable
           onPress={() => {
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -246,7 +241,7 @@ export function AvatarCropModal({
         >
           <Text style={styles.headerButton}>Cancel</Text>
         </Pressable>
-        <Text style={styles.headerTitle}>Crop Photo</Text>
+        <Text style={styles.headerTitle}>Profile photo</Text>
         <Pressable
           onPress={handleCrop}
           hitSlop={12}
@@ -255,13 +250,13 @@ export function AvatarCropModal({
           accessibilityLabel="Crop and use photo"
         >
           {cropping ? (
-            <ActivityIndicator color={accent.ramp[500]} size="small" />
+            <ActivityIndicator color="#F1F3F7" size="small" />
           ) : (
             <Text
               style={[
                 styles.headerButton,
                 styles.headerDone,
-                { color: accent.ramp[500] },
+                { color: "#0D0F14" },
               ]}
             >
               Done
@@ -287,7 +282,7 @@ export function AvatarCropModal({
         </GestureDetector>
 
         {/* Circular mask overlay */}
-        <View style={[StyleSheet.absoluteFill, styles.pointerNone]}>
+        <View style={[StyleSheet.absoluteFill, styles.pointerNone, { alignItems: "center", justifyContent: "center" }]}>
           <View
             style={[
               styles.maskOverlay,
@@ -296,8 +291,7 @@ export function AvatarCropModal({
                 height: overlayTotal,
                 borderRadius: overlayTotal / 2,
                 borderWidth: OVERLAY_BORDER,
-                left: circleLeft - OVERLAY_BORDER,
-                top: circleTop - OVERLAY_BORDER,
+
               },
             ]}
           />
@@ -309,8 +303,7 @@ export function AvatarCropModal({
                 width: CROP_SIZE,
                 height: CROP_SIZE,
                 borderRadius: CROP_SIZE / 2,
-                left: circleLeft,
-                top: circleTop,
+
               },
             ]}
           />
@@ -318,12 +311,15 @@ export function AvatarCropModal({
       </View>
 
       {/* Footer hint */}
-      <View style={[styles.footer, isWideLayout ? styles.footerDialog : null]}>
+      <View style={[styles.footer, { paddingBottom: isWideLayout ? 16 : insets.bottom + 8 }]}>
         <Text style={styles.footerText}>
           {Platform.OS === "web"
             ? "Scroll to zoom, drag to reposition"
             : "Pinch to zoom, drag to reposition"}
         </Text>
+        <Pressable accessibilityRole="button" onPress={reset} disabled={cropping} className="min-h-[44px] justify-center">
+          <Text className="text-[15px] font-semibold text-brand-300">Reset position</Text>
+        </Pressable>
       </View>
     </View>
   );
@@ -334,7 +330,7 @@ export function AvatarCropModal({
       animationType={isWideLayout ? "fade" : "slide"}
       transparent={isWideLayout}
       presentationStyle={isWideLayout ? "overFullScreen" : "fullScreen"}
-      onRequestClose={onCancel}
+      onRequestClose={() => { if (!cropping) onCancel(); }}
     >
       {isWideLayout ? <View style={styles.dialogBackdrop}>{body}</View> : body}
     </Modal>
@@ -367,16 +363,18 @@ const styles = StyleSheet.create({
     paddingTop: 60,
     paddingBottom: 16,
   },
-  headerDialog: {
-    paddingTop: 20,
-  },
   headerButton: {
     fontSize: 17,
     color: "#9BA1B0",
     fontWeight: "500",
   },
   headerDone: {
-    fontWeight: "600",
+    fontWeight: "700",
+    backgroundColor: "#F1F3F7",
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 22,
+    overflow: "hidden",
   },
   headerTitle: {
     fontSize: 17,
@@ -403,9 +401,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     paddingBottom: 48,
     paddingTop: 16,
-  },
-  footerDialog: {
-    paddingBottom: 24,
   },
   footerText: {
     fontSize: 14,

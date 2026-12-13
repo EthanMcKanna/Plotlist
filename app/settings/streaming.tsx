@@ -1,18 +1,16 @@
+import { ReadingHeader } from "../../components/ReadingHeader";
 import { useEffect, useMemo, useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, ScrollView, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
 import { router } from "expo-router";
 import * as Haptics from "expo-haptics";
 
-import { GlassPressable, GlassSurface } from "../../components/NativeGlass";
-import { PageHeading } from "../../components/PageHeading";
 import { PrimaryButton } from "../../components/PrimaryButton";
 import { Screen } from "../../components/Screen";
 import { useAccent } from "../../lib/appearanceStore";
 import { api } from "../../lib/plotlist/api";
 import { useMutation, useQuery } from "../../lib/plotlist/react";
-import { SHOW_BACK_BUTTON } from "../../lib/webLayout";
 import {
   STREAMING_PROVIDER_OPTIONS,
   normalizeStreamingProviderKeys,
@@ -39,9 +37,7 @@ export default function StreamingServicesScreen() {
   const selectedKeys = useMemo(
     () =>
       selected
-        ? STREAMING_PROVIDER_OPTIONS.map((option) => option.key).filter((key) =>
-            selected.has(key),
-          )
+        ? STREAMING_PROVIDER_OPTIONS.map((option) => option.key).filter((key) => selected.has(key))
         : savedKeys,
     [savedKeys, selected],
   );
@@ -75,79 +71,46 @@ export default function StreamingServicesScreen() {
   };
 
   return (
-    <Screen scroll>
-      <View className="px-6 pb-16 pt-2">
-        <View className="flex-row items-center gap-3">
-          {SHOW_BACK_BUTTON ? (
-            <GlassPressable
-            onPress={() => {
-              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-              router.back();
-            }}
-            accessibilityRole="button"
-            accessibilityLabel="Go back"
-            radius={20}
-            variant="control"
-            contentStyle={{
-              alignItems: "center",
-              height: 40,
-              justifyContent: "center",
-              width: 40,
-            }}
-          >
-            <Ionicons name="chevron-back" size={20} color="#F1F3F7" />
-          </GlassPressable>
-          ) : null}
-          <View className="flex-1">
-            <PageHeading>My services</PageHeading>
-            <Text className="mt-0.5 text-[13px] leading-[18px] text-text-secondary">
-              Choose the services you use for recommendations on Home and Search.
-            </Text>
-          </View>
-        </View>
-
-        <GlassSurface radius={16} variant="surface" style={{ marginTop: 20 }}>
-          {STREAMING_PROVIDER_OPTIONS.map((option, index) => {
-            const isOn = selected ? selected.has(option.key) : savedKeys.includes(option.key);
-            return (
-              <Pressable
-                key={option.key}
-                onPress={() => toggle(option.key)}
-                accessibilityRole="checkbox"
-                accessibilityState={{ checked: isOn }}
-                className={`flex-row items-center gap-3 px-4 py-3.5 active:bg-dark-hover ${isOn ? "bg-brand-500/10" : ""} ${
-                  index === STREAMING_PROVIDER_OPTIONS.length - 1
-                    ? ""
-                    : "border-b border-dark-border"
-                }`}
-              >
-                <Image
-                  source={{ uri: option.logoUrl }}
-                  style={{ borderRadius: 8, height: 32, width: 32 }}
-                  contentFit="cover"
-                />
-                <Text className="flex-1 text-[15px] font-medium text-text-primary">
-                  {option.label}
-                </Text>
-                <View
-                  className="h-6 w-6 items-center justify-center rounded-full"
-                  style={{
-                    backgroundColor: isOn ? accent.ramp[500] : "rgba(255,255,255,0.08)",
-                  }}
-                >
-                  {isOn ? <Ionicons name="checkmark" size={15} color="#0D0F14" /> : null}
-                </View>
-              </Pressable>
-            );
-          })}
-        </GlassSurface>
-
-        <Text className="mt-3 px-1 text-[13px] leading-[19px] text-text-secondary">
-          Leave all services unchecked to see everything.
+    <Screen>
+      <ReadingHeader title="My services" />
+      <ScrollView contentContainerStyle={{ paddingHorizontal: 24, paddingBottom: 24 }}>
+        <Text className="mb-5 mt-2 text-base leading-6 text-text-secondary">
+          Choose the services you use for recommendations on Home and Search. Leave them all unchecked
+          to see everything.
         </Text>
+        {STREAMING_PROVIDER_OPTIONS.map((option) => {
+          const isOn = selected ? selected.has(option.key) : savedKeys.includes(option.key);
+          return (
+            <Pressable
+              key={option.key}
+              onPress={() => toggle(option.key)}
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: isOn }}
+              accessibilityLabel={option.label}
+              disabled={saving || selected === null}
+              className="min-h-[64px] flex-row items-center gap-4 border-t border-dark-border/70 py-3 active:opacity-65"
+            >
+              <Image
+                source={{ uri: option.logoUrl }}
+                style={{ borderRadius: 8, height: 40, width: 40 }}
+                contentFit="cover"
+              />
+              <Text className="flex-1 text-[17px] font-medium text-text-primary">{option.label}</Text>
+              <View
+                className="h-6 w-6 items-center justify-center rounded-full"
+                style={{
+                  backgroundColor: isOn ? accent.ramp[500] : "rgba(255,255,255,0.08)",
+                }}
+              >
+                {isOn ? <Ionicons name="checkmark" size={15} color="#0D0F14" /> : null}
+              </View>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+      <View className="border-t border-dark-border px-6 pb-3 pt-3">
         <PrimaryButton
-          className="mt-5"
-          label="Save"
+          label={selectedKeys.length ? `Save (${selectedKeys.length} selected)` : "Save"}
           onPress={save}
           disabled={!isDirty}
           loading={saving}

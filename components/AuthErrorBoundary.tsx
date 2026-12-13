@@ -56,14 +56,14 @@ export class AuthErrorBoundary extends Component<Props, State> {
       if (Platform.OS === "web") {
         return (
           <View className="flex-1 items-center justify-center bg-dark-bg px-8">
-            <Text className="text-[17px] font-bold text-text-primary">
+            <Text className="text-center text-[23px] font-bold tracking-tight text-text-primary">
               Something went wrong
             </Text>
             <Pressable
               onPress={() => window.location.reload()}
               accessibilityRole="button"
               accessibilityLabel="Reload the page"
-              className="mt-5 rounded-full bg-brand-400 px-6 py-2.5 web:transition-opacity hover:opacity-90 active:opacity-80"
+              className="mt-6 min-h-[48px] justify-center rounded-full bg-white px-7 py-3 web:transition-opacity hover:opacity-90 active:opacity-80"
             >
               <Text className="text-[15px] font-bold text-text-inverse">
                 Reload

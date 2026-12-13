@@ -215,7 +215,7 @@ export function FriendActivityRow({
   // output stays valid HTML — a button may not contain another button.
   return (
     <View
-      className="flex-row items-center gap-3 py-3"
+      className="flex-row items-center gap-3 py-4"
       style={isLast ? undefined : styles.rowDivider}
     >
       <LinkPressable
@@ -237,7 +237,7 @@ export function FriendActivityRow({
         className="min-w-0 flex-1 flex-row items-center gap-3 active:opacity-85 hover:bg-white/5 web:transition-colors"
       >
         <View className="min-w-0 flex-1">
-          <Text className="text-[14px] leading-[19px] text-text-secondary" numberOfLines={2}>
+          <Text className="text-[15px] leading-[21px] text-text-secondary" numberOfLines={2}>
             {headline}
           </Text>
 
@@ -253,14 +253,14 @@ export function FriendActivityRow({
                 New list
               </Text>
             ) : null}
-            <Text className="text-[11px] font-medium text-text-tertiary" numberOfLines={1}>
+            <Text className="text-[12px] font-medium text-text-secondary" numberOfLines={1}>
               {timeLabel}
             </Text>
           </View>
 
           {snippet ? (
             <Text
-              className="mt-1 text-[13px] leading-[18px] text-text-tertiary"
+              className="mt-1.5 text-[14px] leading-[20px] text-text-secondary"
               numberOfLines={2}
             >
               {snippet}
@@ -277,7 +277,7 @@ export function FriendActivityRow({
                 aria-hidden={true}
                 importantForAccessibility="no"
               />
-              <Text className="text-[11px] font-medium text-text-tertiary">
+              <Text className="text-[12px] font-medium text-text-secondary">
                 Spoilers hidden
               </Text>
             </View>

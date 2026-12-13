@@ -1,9 +1,9 @@
+import { ReadingHeader } from "../../components/ReadingHeader";
 import { useCallback, useMemo } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import * as Haptics from "expo-haptics";
 import { Image } from "expo-image";
 
-import { PageHeading } from "../../components/PageHeading";
 import { EmptyState } from "../../components/EmptyState";
 import { FlashList } from "../../components/FlashList";
 import { LinkPressable } from "../../components/LinkPressable";
@@ -20,7 +20,7 @@ function MutedShowRow({
   onUnmute: (showId: string) => void;
 }) {
   return (
-    <View className="flex-row items-center justify-between rounded-2xl border border-dark-border bg-dark-card px-4 py-3">
+    <View className="flex-row items-center justify-between border-b border-dark-border/70 py-3">
       <LinkPressable
         href={`/show/${item.showId}`}
         onPress={() => {
@@ -52,7 +52,7 @@ function MutedShowRow({
           Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
           onUnmute(item.showId);
         }}
-        className="items-center justify-center rounded-full border border-dark-border bg-dark-card px-4 py-2 active:bg-dark-hover hover:bg-dark-hover web:transition-colors"
+        className="items-center justify-center min-h-[44px] rounded-full bg-white/10 px-4 py-2 active:opacity-70 web:transition-colors"
       >
         <Text className="text-xs font-semibold text-text-primary">Unmute</Text>
       </Pressable>
@@ -94,14 +94,14 @@ export default function MutedShowsScreen() {
 
   return (
     <Screen>
-      <View className="flex-1 px-6 pt-6">
-        <PageHeading>Muted shows</PageHeading>
-        <Text className="mt-1 text-sm text-text-tertiary">
+      <ReadingHeader title="Muted shows" />
+      <View className="flex-1 px-6 pt-2">
+        <Text className="text-[15px] leading-[22px] text-text-secondary">
           Muted shows never send episode, premiere, or streaming alerts. Mute a
           show from the bell on its page.
         </Text>
 
-        <View className="mt-6 flex-1">
+        <View className="mt-4 flex-1">
           {mutedShows === undefined ? (
             <View className="mt-16 items-center">
               <ActivityIndicator color="#8993A6" />
@@ -113,7 +113,7 @@ export default function MutedShowsScreen() {
               keyExtractor={(item: any) => item.showId}
               estimatedItemSize={78}
               contentContainerStyle={listContentStyle}
-              ItemSeparatorComponent={() => <View style={{ height: 10 }} />}
+
             />
           ) : (
             <View className="mt-4">

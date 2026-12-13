@@ -1,4 +1,13 @@
-import { Modal, Platform, Pressable, Text, useWindowDimensions, View } from "react-native";
+import {
+  Linking,
+  StyleSheet,
+  Modal,
+  Platform,
+  Pressable,
+  Text,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import { WebView } from "react-native-webview";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -19,14 +28,9 @@ const ORIGIN = "https://com.emckanna.Plotlist";
 // Web: react-native-webview has no browser implementation (it renders an
 // unsupported-platform stub), so trailers play in a real <iframe> presented
 // as a centered 16:9 lightbox — Escape and backdrop click both close it.
-function WebVideoLightbox({
-  visible,
-  onClose,
-  videoKey,
-  title,
-}: VideoPlayerModalProps) {
+function WebVideoLightbox({ visible, onClose, videoKey, title }: VideoPlayerModalProps) {
   const { width, height } = useWindowDimensions();
-  const playerWidth = Math.min(width - 48, ((height - 160) * 16) / 9, 1080);
+  const playerWidth = Math.max(1, Math.min(width - 32, ((height - 108) * 16) / 9, 1120));
   const playerHeight = (playerWidth * 9) / 16;
 
   if (!visible) {
@@ -35,32 +39,24 @@ function WebVideoLightbox({
 
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onClose}>
-      <Pressable
-        onPress={onClose}
-        className="flex-1 items-center justify-center bg-black/80 px-6"
-      >
-        <Pressable
-          onPress={(e) => e.stopPropagation()}
-          style={{ width: playerWidth }}
-        >
+      <View className="flex-1 items-center justify-center bg-black/90">
+        <Pressable accessible={false} onPress={onClose} style={StyleSheet.absoluteFill} />
+        <View style={{ width: playerWidth }}>
           <View className="mb-2 flex-row items-center justify-between">
-            <Text
-              className="flex-1 pr-3 text-base font-semibold text-white"
-              numberOfLines={1}
-            >
+            <Text className="flex-1 pr-3 text-xl font-bold tracking-tight text-white" numberOfLines={1}>
               {title}
             </Text>
             <Pressable
               onPress={onClose}
               accessibilityRole="button"
               accessibilityLabel="Close trailer"
-              className="h-9 w-9 items-center justify-center rounded-full bg-white/10 web:transition-colors hover:bg-white/20 active:bg-white/25"
+              className="h-11 w-11 items-center justify-center rounded-full bg-white/10 web:transition-colors hover:bg-white/20 active:bg-white/25"
             >
               <Ionicons name="close" size={20} color="#fff" />
             </Pressable>
           </View>
           <View
-            className="overflow-hidden rounded-2xl bg-black"
+            className="overflow-hidden rounded-lg bg-black"
             style={{ width: playerWidth, height: playerHeight }}
           >
             <iframe
@@ -73,8 +69,8 @@ function WebVideoLightbox({
               allowFullScreen
             />
           </View>
-        </Pressable>
-      </Pressable>
+        </View>
+      </View>
     </Modal>
   );
 }
@@ -86,12 +82,7 @@ export function VideoPlayerModal(props: VideoPlayerModalProps) {
   return <NativeVideoPlayerModal {...props} />;
 }
 
-function NativeVideoPlayerModal({
-  visible,
-  onClose,
-  videoKey,
-  title,
-}: VideoPlayerModalProps) {
+function NativeVideoPlayerModal({ visible, onClose, videoKey, title }: VideoPlayerModalProps) {
   const insets = useSafeAreaInsets();
 
   return (
@@ -102,34 +93,53 @@ function NativeVideoPlayerModal({
       onRequestClose={onClose}
     >
       <View className="flex-1 bg-black">
-        {/* Header */}
         <View
-          className="absolute left-0 right-0 top-0 z-10 flex-row items-center justify-between px-4 pb-2 pt-2"
-          style={{ paddingTop: insets.top + 8 }}
+          style={{
+            paddingTop: insets.top + 8,
+            paddingLeft: insets.left + 20,
+            paddingRight: insets.right + 16,
+          }}
+          className="flex-row items-center justify-between gap-3 pb-3"
         >
-          <Pressable
-            onPress={onClose}
-            className="h-10 w-10 items-center justify-center rounded-full bg-black/60 active:opacity-80"
-          >
-            <Ionicons name="close" size={24} color="#fff" />
-          </Pressable>
           <Text
-            className="max-w-[70%] text-base font-semibold text-white"
-            numberOfLines={1}
+            accessibilityRole="header"
+            className="flex-1 text-xl font-bold tracking-tight text-white"
+            numberOfLines={2}
           >
             {title}
           </Text>
-          <View className="w-10" />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Close trailer"
+            onPress={onClose}
+            className="h-11 w-11 items-center justify-center rounded-full bg-white/10 active:opacity-75"
+          >
+            <Ionicons name="close" size={22} color="#fff" />
+          </Pressable>
         </View>
-
-        {/* Video */}
-        <View className="flex-1" style={{ marginTop: insets.top + 48 }}>
+        <View className="flex-1 justify-center">
           <WebView
             source={{
               uri: EMBED_URL(videoKey),
               headers: { Referer: ORIGIN },
             }}
             style={{ flex: 1, backgroundColor: "#000" }}
+            renderError={() => (
+              <View className="flex-1 items-center justify-center gap-4 bg-black px-6">
+                <Text className="text-base text-white">This video couldn’t load.</Text>
+                <Pressable
+                  accessibilityRole="link"
+                  onPress={() =>
+                    void Linking.openURL(
+                      `https://www.youtube.com/watch?v=${encodeURIComponent(videoKey)}`,
+                    )
+                  }
+                  className="min-h-[44px] justify-center rounded-full bg-white px-5"
+                >
+                  <Text className="font-semibold text-dark-bg">Open in YouTube</Text>
+                </Pressable>
+              </View>
+            )}
             allowsInlineMediaPlayback
             mediaPlaybackRequiresUserAction={false}
             javaScriptEnabled

@@ -1,37 +1,8 @@
 import { describe, expect, it, jest } from "@jest/globals";
 import { fireEvent, render, screen } from "@testing-library/react-native";
-import type { ReactNode } from "react";
 
 jest.mock("expo-image", () => ({
   Image: "Image",
-}));
-
-jest.mock("../components/HorizontalRail", () => ({
-  HorizontalRail: ({ children }: { children: ReactNode }) => {
-    const { View } = require("react-native");
-    return <View testID="rail">{children}</View>;
-  },
-}));
-
-jest.mock("../components/NativeGlass", () => ({
-  GlassPressable: ({
-    children,
-    onPress,
-    disabled,
-    testID,
-  }: {
-    children: ReactNode;
-    onPress?: () => void;
-    disabled?: boolean;
-    testID?: string;
-  }) => {
-    const { Pressable } = require("react-native");
-    return (
-      <Pressable testID={testID} onPress={onPress} disabled={disabled}>
-        {children}
-      </Pressable>
-    );
-  },
 }));
 
 import { WhereToWatchSection } from "../components/WhereToWatchSection";
@@ -47,11 +18,11 @@ describe("WhereToWatchSection", () => {
     render(<WhereToWatchSection providers={[]} loaded onPressProvider={jest.fn()} />);
     expect(screen.getByText("Where to Watch")).toBeTruthy();
     expect(screen.getByText("Not streaming in the US right now.")).toBeTruthy();
-    expect(screen.queryByTestId("rail")).toBeNull();
+    expect(screen.queryAllByTestId(/^where-to-watch-/)).toHaveLength(0);
     expect(screen.getByText("Availability data by JustWatch.")).toBeTruthy();
   });
 
-  it("renders one chip per resolved service in order, marking free services", () => {
+  it("renders one row per resolved service in order, marking free services", () => {
     const onPress = jest.fn();
     render(
       <WhereToWatchSection
@@ -75,6 +46,8 @@ describe("WhereToWatchSection", () => {
     expect(screen.getByText("Free")).toBeTruthy();
     expect(screen.queryByText("Prime Video")).toBeNull();
 
+    fireEvent.press(screen.getByTestId("where-to-watch-apple_tv"));
+    expect(onPress).not.toHaveBeenCalled();
     fireEvent.press(screen.getByTestId("where-to-watch-netflix"));
     expect(onPress).toHaveBeenCalledWith(expect.objectContaining({ key: "netflix" }));
   });
