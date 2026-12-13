@@ -27,7 +27,8 @@
     "test": "TZ=UTC jest --runInBand",
     "test:watch": "TZ=UTC jest --watch",
     "check": "npm run typecheck && npm run lint && npm run test",
-    "check:release": "npm run check && npm run audit:prod && npm run check:homepage"
+    "check:release": "npm run check && npm run audit:prod && npm run check:homepage",
+    "smoke:prod": "node scripts/smoke-production.mjs"
   },
   "dependencies": {
     "@bacons/apple-targets": "^4.0.7",

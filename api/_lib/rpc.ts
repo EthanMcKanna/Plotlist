@@ -73,6 +73,7 @@ import {
   runWithSpeculativeAuth,
 } from "./request-auth";
 import { getStaleReleaseShowIds, refreshTrackedReleaseCalendarForUser } from "./release-refresh";
+import { skipRpcEdgeCache } from "./edge-cache";
 import { clientRateLimitKey, enforceRateLimit, rateLimitKey } from "./rate-limit";
 import { buildPersonPreviews, normalizeSearchText, toClientUser } from "./social";
 import {
@@ -2971,11 +2972,14 @@ async function getTmdbList(
   const cachedRow = options.cachedRow === undefined
     ? (await db.select().from(tmdbListCache).where(eq(tmdbListCache.category, cacheKey)).limit(1))[0]
     : options.cachedRow ?? undefined;
-  if (cachedRow && !options.forceRefresh) {
+  // Legacy empty rows used to hide provider inventory for six hours.
+  const hasItems = cachedRow && Array.isArray(cachedRow.results) && cachedRow.results.length > 0;
+  if (cachedRow && !options.forceRefresh && (hasItems || cachedRow.expiresAt - cachedRow.fetchedAt <= 60000)) {
     if (isHomeCatalogCacheFresh(cachedRow.expiresAt)) {
       return cachedRow.results as any[];
     }
-    if (isHomeCatalogCacheUsableAfterError(cachedRow.expiresAt)) {
+    if (hasItems && isHomeCatalogCacheUsableAfterError(cachedRow.expiresAt)) {
+      onStaleFallback?.({ category, limit, page });
       deferBackgroundWork(
         refreshTmdbListCache(category, limit, page, cacheKey, cachedRow, { deferSideWrites: true }),
         `home catalog refresh ${cacheKey}`,
@@ -2991,7 +2995,7 @@ async function getTmdbList(
       deferSideWrites: !options.forceRefresh,
     });
   } catch (error) {
-    if (cachedRow && isHomeCatalogCacheUsableAfterError(cachedRow.expiresAt)) {
+    if (cachedRow && hasItems && isHomeCatalogCacheUsableAfterError(cachedRow.expiresAt)) {
       console.warn("[home-catalog] Serving stale TMDB list cache after refresh failure.", {
         category,
         limit,
@@ -3125,7 +3129,7 @@ async function refreshTmdbListCache(
   }
   // Lists deeper than one TMDB page fetch the following pages in the same
   // refresh; a failed later page degrades to what the earlier pages held.
-  const pageNumbers = getTmdbListPageNumbers(page, limit);
+  const pageNumbers = getTmdbListPageNumbers(page, limit).filter((value) => value <= 500);
   const pagePayloads = await Promise.all(
     pageNumbers.map((pageNumber, index) => {
       const pageRequest = tmdb(request.path, { ...request.params, page: pageNumber });
@@ -3133,11 +3137,22 @@ async function refreshTmdbListCache(
     }),
   );
   const tmdbResults = pagePayloads.flatMap((payload: any) => payload?.results ?? []);
+  // On thin pages widen only the air-date window. Never swap in trending
+  // titles or rewind pagination. Recheck membership for the combined pool.
+  if (providerIds[category] && tmdbResults.length < Math.min(limit, 12)) {
+    const wider = await tmdb(request.path, {
+      ...request.params, "air_date.gte": undefined, page,
+    }).catch(() => null);
+    const ids = new Set(tmdbResults.map((item: any) => item.id));
+    for (const item of wider?.results ?? []) {
+      if (!ids.has(item.id)) tmdbResults.push(item);
+    }
+  }
   const editorialSeedGroup = editorialSeedGroupsByTmdbCategory[category];
   const editorialSeeds = editorialSeedGroup
     ? getHomeEditorialSeedItems(editorialSeedGroup)
     : [];
-  const providerEditorialSeeds = providerIds[category]
+  const providerEditorialSeeds = page === 1 && providerIds[category]
     ? getHomeEditorialProviderSeedItems(category as HomeEditorialProviderKey)
     : [];
   const candidates: (HomeRankableShow & { title: string; externalId: string })[] = [
@@ -3192,12 +3207,20 @@ async function refreshTmdbListCache(
   }
   const now = Date.now();
   const live = category === "airing_today" || category === "trending_day" || category === "rising_now";
-  const expiresAt = now + (live ? 1 : 6) * 60 * 60 * 1000;
-  if (cachedRow) {
-    await db.update(tmdbListCache).set({ results, fetchedAt: now, expiresAt }).where(eq(tmdbListCache.id, cachedRow.id));
-  } else {
-    await db.insert(tmdbListCache).values({ id: createId("tmdblist"), category: cacheKey, results, fetchedAt: now, expiresAt });
+  if (!results.length && cachedRow && Array.isArray(cachedRow.results) && cachedRow.results.length &&
+      isHomeCatalogCacheUsableAfterError(cachedRow.expiresAt)) {
+    throw new Error("Empty refresh for a populated catalog list");
   }
+  // End-of-pagination misses get a short negative cache. A concurrent
+  // empty refresh must never replace a successful fetch.
+  const expiresAt = now + (results.length ? (live ? 1 : 6) * 3600000 : 60000);
+  await db.insert(tmdbListCache)
+    .values({ id: createId("tmdblist"), category: cacheKey, results, fetchedAt: now, expiresAt })
+    .onConflictDoUpdate({
+      target: tmdbListCache.category,
+      set: { results, fetchedAt: now, expiresAt },
+      setWhere: results.length ? undefined : sql`json_array_length(${tmdbListCache.results}) = 0`,
+    });
   return results;
 }
 
@@ -3301,6 +3324,16 @@ async function loadCatalogLists(plan: Array<{ category: string; limit: number; p
 
 // The two search waves use the same lists and rotating pages as individual
 // TMDB reads. Bound the fan-out and accept only real discovery sections.
+const catalogCategories = new Set([
+  ...homeCatalogCategoryPlan.map(({ category }) => category),
+  ...Object.keys(genreCategoryIds), "on_the_air", "fresh_premieres", "hidden_gems", "top_rated",
+]);
+const catalogListArgs = optionalLimitArgs.extend({
+  category: z.string().refine((key) => catalogCategories.has(key)),
+  page: z.number().int().positive().max(500).optional(),
+});
+const searchTextArgs = optionalLimitArgs.extend({ text: z.string().trim().max(300) });
+
 const discoverArgs = z.object({
   sections: z.array(z.object({
     category: z.string(),
@@ -3317,13 +3350,14 @@ async function getSearchDiscover(args: unknown) {
   const lists = await loadCatalogLists(
     sections.map((section) => ({ ...section, limit: DISCOVER_FETCH_LIMIT })),
   );
-  return Object.fromEntries(
+  const result = Object.fromEntries(
     lists.filter((list) => !list.failed).map((list) => [
       list.category,
       // Keep full ingest metadata only for unmatched shows.
       list.items.map((item) => item.showId ? projectHomeRailShow(item) : item),
     ]),
   );
+  return lists.some((list) => list.stale) ? skipRpcEdgeCache(result) : result;
 }
 
 async function getHomeCatalog() {
@@ -5194,7 +5228,7 @@ export const queryHandlers: Record<string, RpcHandler> = {
     return rankPeopleSearchResults(previews, text).slice(0, limit);
   },
   "users:getShowsById": async ({ args }) => {
-    const parsed = z.object({ showIds: z.array(z.string()) }).parse(args ?? {});
+    const parsed = z.object({ showIds: z.array(z.string().min(1).max(128)).max(500) }).parse(args ?? {});
     return await getShowsByIds(parsed.showIds);
   },
   "contacts:getStatus": async ({ req }) => {
@@ -5412,15 +5446,17 @@ export const queryHandlers: Record<string, RpcHandler> = {
       .limit(1);
     return Boolean(rows[0]);
   },
-  "likes:listForTarget": async ({ args }) => {
-    const parsed = likeTargetArgs.extend({ limit: z.number().optional() }).parse(args ?? {});
+  "likes:listForTarget": async ({ args, req }) => {
+    const parsed = likeTargetArgs.merge(optionalLimitArgs).parse(args ?? {});
+    const viewer = await getOptionalAuthUser(req);
     const rows = await db
       .select()
       .from(likes)
       .where(and(eq(likes.targetType, parsed.targetType), eq(likes.targetId, parsed.targetId)))
       .orderBy(desc(likes.createdAt))
       .limit(Math.min(parsed.limit ?? 100, 200));
-    return rows.map(toDoc);
+    const visible = await filterRowsByBlockedAuthors(viewer?.id ?? null, rows, (row) => row.userId);
+    return visible.map(toDoc);
   },
   "comments:listForTarget": async ({ args, req }) => {
     const viewer = await getOptionalAuthUser(req);
@@ -5515,7 +5551,7 @@ export const queryHandlers: Record<string, RpcHandler> = {
     return await showDocWithCachedArtwork(showId);
   },
   "shows:search": async ({ args }) => {
-    const parsed = z.object({ text: z.string(), limit: z.number().optional() }).parse(args ?? {});
+    const parsed = searchTextArgs.parse(args ?? {});
     if (parsed.text.trim().length < 2) {
       return [];
     }
@@ -6083,8 +6119,8 @@ export const queryHandlers: Record<string, RpcHandler> = {
   "trending:shows": async ({ args }) => {
     const parsed = z
       .object({
-        limit: z.number().optional(),
-        windowHours: z.number().optional(),
+        limit: z.number().int().positive().optional(),
+        windowHours: z.number().positive().max(24 * 366).optional(),
       })
       .parse(args ?? {});
     const limit = Math.min(parsed.limit ?? 10, 50);
@@ -8277,12 +8313,15 @@ export const actionHandlers: Record<string, RpcHandler> = {
     return await syncContactSnapshot(user.id, parsed.entries);
   },
   "shows:searchCatalog": async ({ args }) => {
-    const parsed = z.object({ text: z.string(), limit: z.number().optional() }).parse(args ?? {});
+    const parsed = searchTextArgs.parse(args ?? {});
     return await searchCatalog(parsed.text, Math.min(parsed.limit ?? 20, 50));
   },
   "shows:getTmdbList": async ({ args }) => {
-    const parsed = z.object({ category: z.string(), limit: z.number().optional(), page: z.number().optional() }).parse(args ?? {});
-    return await getTmdbList(parsed.category, Math.min(parsed.limit ?? 20, 50), parsed.page ?? 1);
+    const parsed = catalogListArgs.parse(args ?? {});
+    let stale = false;
+    const rows = await getTmdbList(parsed.category, Math.min(parsed.limit ?? 20, 50), parsed.page ?? 1,
+      () => { stale = true; });
+    return stale ? skipRpcEdgeCache(rows) : rows;
   },
   "shows:getSearchDiscover": async ({ args }) => getSearchDiscover(args),
   "shows:getHomeCatalog": async () => {
@@ -8510,7 +8549,7 @@ export const actionHandlers: Record<string, RpcHandler> = {
     });
   },
   "embeddings:getSmartLists": async ({ args }) => {
-    const parsed = z.object({ limitPerList: z.number().optional() }).parse(args ?? {});
+    const parsed = z.object({ limitPerList: z.number().int().positive().optional() }).parse(args ?? {});
     const limit = Math.min(parsed.limitPerList ?? 10, 20);
     try {
       const facetLists = await getSmartListsV2(limit);
@@ -8537,7 +8576,7 @@ export const actionHandlers: Record<string, RpcHandler> = {
     ];
   },
   "embeddings:getSimilarShows": async ({ args }) => {
-    const parsed = z.object({ showId: z.string(), limit: z.number().optional() }).parse(args ?? {});
+    const parsed = optionalLimitArgs.extend({ showId: z.string().min(1).max(128) }).parse(args ?? {});
     const limit = Math.min(parsed.limit ?? 10, 20);
     const sourceRows = await db.select().from(shows).where(eq(shows.id, parsed.showId)).limit(1);
     const source = sourceRows[0];
@@ -8747,11 +8786,14 @@ export const actionHandlers: Record<string, RpcHandler> = {
     return await searchMemory(user, parsed);
   },
   // Recs v2 surfaces: free-text semantic search and facet/category browsing.
-  "embeddings:searchByVibe": async ({ args }) => {
+  "embeddings:searchByVibe": async ({ args, req }) => {
     const parsed = z
       .object({ query: z.string().trim().min(2).max(300), limit: z.number().int().positive().optional() })
       .parse(args ?? {});
     const limit = Math.min(parsed.limit ?? 20, 40);
+    // The route serves warm results before dispatch. Only a cache miss
+    // spends the client's inference budget.
+    await enforceRateLimit(clientRateLimitKey(req, "vibe-search"), 30, 60000);
     const results = await vibeSearchShows(parsed.query, limit);
     return results ?? [];
   },
@@ -8760,13 +8802,13 @@ export const actionHandlers: Record<string, RpcHandler> = {
   },
   "embeddings:getFacetPreviews": async ({ args }) => {
     const parsed = z
-      .object({ facetKeys: z.array(z.string()).min(1).max(40) })
+      .object({ facetKeys: z.array(z.string().min(1).max(128)).min(1).max(40) })
       .parse(args ?? {});
     return await getFacetPreviews(parsed.facetKeys);
   },
   "embeddings:getFacetShows": async ({ args }) => {
     const parsed = z
-      .object({ facetKey: z.string(), limit: z.number().optional() })
+      .object({ facetKey: z.string().min(1).max(128), limit: z.number().int().positive().optional() })
       .parse(args ?? {});
     return await getFacetShows(parsed.facetKey, Math.min(parsed.limit ?? 30, 60));
   },
@@ -8843,7 +8885,7 @@ export async function runRpcHandler(
         ? mutationHandlers
         : actionHandlers;
 
-  const handler = handlers[name];
+  const handler = Object.prototype.hasOwnProperty.call(handlers, name) ? handlers[name] : undefined;
   if (!handler) {
     throw new ApiError(501, "not_implemented", `${name} is not implemented in the SQL backend yet`);
   }

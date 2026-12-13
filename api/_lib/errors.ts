@@ -1,3 +1,5 @@
+import { ZodError } from "zod";
+
 export class ApiError extends Error {
   status: number;
   code: string;
@@ -17,6 +19,9 @@ export function asApiError(error: unknown) {
     return error;
   }
 
+  if (error instanceof ZodError) {
+    return new ApiError(400, "invalid_request", "Invalid request parameters");
+  }
   const detail =
     error instanceof Error ? `${error.name}: ${error.message}\n${error.stack ?? ""}` : String(error);
   console.error(`[api] Unexpected error ${detail}`);

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
 import type { IncomingMessage } from "node:http";
 
+import { clientRateLimitKey, getClientIp } from "../api/_lib/rate-limit";
 import { runWithBackgroundScope } from "../api/_lib/background";
 import { initVectorizeIndex } from "../worker/vectorize";
 import { initDb } from "../api/_lib/db";
@@ -139,6 +140,64 @@ describeSqlite("RPC read budgets", () => {
       fetch.mockRestore();
       warn.mockRestore();
       (globalThis as any).caches = previousCaches;
+    }
+  });
+
+  it("limits inference on cache misses using the trusted edge address", async () => {
+    const client = { headers: { "cf-connecting-ip": "192.0.2.1", "x-forwarded-for": "192.0.2.2" } } as unknown as IncomingMessage;
+    expect(getClientIp(client)).toBe("192.0.2.1");
+    const env = jest.spyOn(require("../api/_lib/env"), "getServerEnv")
+      .mockReturnValue({ CONTACT_HASH_SECRET: "test" });
+    try {
+      const key = clientRateLimitKey(client, "vibe-search");
+      sqlite.prepare("insert into rate_limits values ('quota',?,30,?)").run(key, Date.now() + 60000);
+      const request = { req: client, args: { query: "quiet drama" } };
+      await expect(actionHandlers["embeddings:searchByVibe"](request)).rejects.toMatchObject({ status: 429 });
+    } finally {
+      env.mockRestore();
+    }
+  });
+
+  it("rejects unsupported or expensive inputs before any database work", async () => {
+    for (const args of [{ category: "unknown" }, { category: "constructor" }, { category: "max", page: 501 },
+      { category: "max", limit: -1 }, { category: "max", page: 1.5 }]) {
+      await expect(actionHandlers["shows:getTmdbList"]({ req, args })).rejects.toThrow();
+    }
+    await expect(actionHandlers["shows:searchCatalog"]({ req, args: { text: "a".repeat(301) } })).rejects.toThrow();
+    await expect(actionHandlers["embeddings:getSimilarShows"]({ req, args: { showId: "s1", limit: -1 } })).rejects.toThrow();
+    expect(stats.statements).toBe(0);
+  });
+
+  it("repairs a cached empty provider page without broadening provider, market or pagination", async () => {
+    const apiKey = process.env.TMDB_API_KEY;
+    process.env.TMDB_API_KEY = "test";
+    sqlite.prepare("insert into tmdb_list_cache values ('test','v6:apple_tv:4:18','[]',0,?)").run(Date.now() + 600000);
+    const fetch = jest.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ results: [] }) } as Response)
+      .mockResolvedValueOnce({ ok: true, json: async () => ({
+        results: [{ id: 8, name: "Test Show 8", poster_path: "/8.jpg" }],
+      }) } as Response);
+    try {
+      const args = { category: "apple_tv", limit: 18, page: 4 };
+      const writes: Promise<unknown>[] = [];
+      const rows = await runWithBackgroundScope({ waitUntil: (task) => writes.push(task) },
+        () => actionHandlers["shows:getTmdbList"]({ req, args }));
+      await Promise.all(writes);
+      expect(rows).toMatchObject([{ externalId: "8" }]);
+      const [first, wider] = fetch.mock.calls.map(([url]) => new URL(String(url)).searchParams);
+      expect(first.has("air_date.gte")).toBe(true);
+      expect(wider.has("air_date.gte")).toBe(false);
+      expect(wider.get("with_watch_providers")).toBeTruthy();
+      expect(wider.get("with_watch_providers")).toEqual(first.get("with_watch_providers"));
+      expect(wider.get("watch_region")).toBe("US");
+      expect(wider.get("with_watch_monetization_types")).toBe("flatrate");
+      expect(wider.get("page")).toBe("4");
+      await expect(actionHandlers["shows:getTmdbList"]({ req, args })).resolves.toEqual(rows);
+      expect(fetch).toHaveBeenCalledTimes(2);
+    } finally {
+      fetch.mockRestore();
+      if (apiKey === undefined) delete process.env.TMDB_API_KEY;
+      else process.env.TMDB_API_KEY = apiKey;
     }
   });
 

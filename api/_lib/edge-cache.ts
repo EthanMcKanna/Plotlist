@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 // Colo-local response cache for RPCs whose results are identical for every
 // user. These were previously recomputed from D1 (or TMDB) on every request —
 // the worker had no caching layer at all. Keys are synthetic GET requests
@@ -14,7 +16,8 @@ type RpcCacheKind = "query" | "action";
 // v4: new Home and semantic ranking, lighter show projections. Do not
 // serve the previous rank order to clients after the release.
 // v5: suppress duplicate catalog records in discovery and search.
-const CACHE_EPOCH = "v5";
+// v6: cache the entire wire response under a digest of the RPC arguments.
+const CACHE_EPOCH = "v6";
 
 const CACHEABLE_RPCS: Record<RpcCacheKind, Record<string, number>> = {
   query: {
@@ -28,9 +31,6 @@ const CACHEABLE_RPCS: Record<RpcCacheKind, Record<string, number>> = {
     // cache behind the remote fallback lives 24h, so a short colo TTL is safe.
     "shows:search": 300,
     "users:getShowsById": 300,
-    // Likers of a review/comment: no viewer input, changes rarely enough that
-    // a minute of staleness on the "liked by" sheet is invisible.
-    "likes:listForTarget": 60,
   },
   action: {
     "shows:getHomeCatalog": 300,
@@ -51,12 +51,12 @@ const CACHEABLE_RPCS: Record<RpcCacheKind, Record<string, number>> = {
     "embeddings:getFacetBrowse": 3600,
     "embeddings:getFacetPreviews": 3600,
     "embeddings:getFacetShows": 600,
-    "embeddings:getShowTasteSocialProof": 3600,
   },
 };
 
 export function getRpcEdgeCacheTtl(kind: RpcCacheKind, name: string) {
-  return CACHEABLE_RPCS[kind][name] ?? null;
+  return Object.prototype.hasOwnProperty.call(CACHEABLE_RPCS[kind], name)
+    ? CACHEABLE_RPCS[kind][name] : null;
 }
 
 function stableStringify(value: unknown): string {
@@ -82,7 +82,16 @@ function getDefaultCache(): {
 }
 
 function cacheKeyRequest(kind: RpcCacheKind, name: string, args: unknown) {
-  const encodedArgs = encodeURIComponent(stableStringify(args ?? {}));
+  // Match the handler's trim and ignore irrelevant client metadata. Keep
+  // invalid inputs distinct from valid ones, including invalid limits.
+  let keyArgs = args ?? {};
+  if (name === "shows:getHomeCatalog" || name === "embeddings:getFacetBrowse") {
+    keyArgs = {};
+  } else if (name === "embeddings:searchByVibe" && args && typeof args === "object") {
+    const { query, limit } = args as { query?: unknown; limit?: unknown };
+    if (typeof query === "string") keyArgs = { query: query.trim(), limit: limit === undefined ? 20 : limit };
+  }
+  const encodedArgs = createHash("sha256").update(stableStringify(keyArgs)).digest("hex");
   return new Request(
     `https://rpc-cache.plotlist.internal/${CACHE_EPOCH}/${kind}/${encodeURIComponent(name)}?args=${encodedArgs}`,
     { method: "GET" },
@@ -93,16 +102,23 @@ export async function readRpcEdgeCache(
   kind: RpcCacheKind,
   name: string,
   args: unknown,
-): Promise<{ result: unknown } | null> {
+): Promise<string | null> {
   const cache = getDefaultCache();
   if (!cache) return null;
   try {
     const hit = await cache.match(cacheKeyRequest(kind, name, args));
     if (!hit) return null;
-    return { result: await hit.json() };
+    return await hit.text();
   } catch {
     return null;
   }
+}
+
+// Mark a degraded batch without adding internal metadata to the public wire format.
+const degradedResults = new WeakSet<object>();
+export function skipRpcEdgeCache<T extends object>(result: T): T {
+  degradedResults.add(result);
+  return result;
 }
 
 export async function writeRpcEdgeCache(
@@ -111,19 +127,23 @@ export async function writeRpcEdgeCache(
   args: unknown,
   result: unknown,
   ttlSeconds: number,
+  encoded?: string,
 ) {
   const cache = getDefaultCache();
-  if (!cache) return;
+  if (!cache || result == null || degradedResults.has(result as object)) return;
+  if (name === "shows:getHomeCatalog" && (result as { diagnostics?: unknown }).diagnostics) return;
+  if (Array.isArray(result) && !result.length) return;
   // Serve any available rails on a partial upstream failure, but let
   // the next request try the missing categories again.
   if (name === "shows:getSearchDiscover") {
     const sections = (args as { sections?: unknown[] })?.sections;
-    if (!Array.isArray(sections) || Object.keys(result ?? {}).length !== sections.length) return;
+    if (!Array.isArray(sections) || Object.keys(result).length !== sections.length ||
+        Object.values(result).some((items) => !Array.isArray(items) || !items.length)) return;
   }
   try {
     await cache.put(
       cacheKeyRequest(kind, name, args),
-      new Response(JSON.stringify(result ?? null), {
+      new Response(encoded ?? JSON.stringify({ result }), {
         headers: {
           "content-type": "application/json",
           "cache-control": `public, max-age=${ttlSeconds}`,

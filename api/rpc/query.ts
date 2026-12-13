@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { deferBackgroundWork } from "../_lib/background";
 import { getRpcEdgeCacheTtl, readRpcEdgeCache, writeRpcEdgeCache } from "../_lib/edge-cache";
-import { json, withJsonRoute } from "../_lib/http";
+import { jsonEncoded, withJsonRoute } from "../_lib/http";
 import { setRequestAccessToken, setRequestRefreshToken } from "../_lib/request-auth";
 import { runRpcHandler } from "../_lib/rpc";
 
@@ -28,7 +28,7 @@ export default withJsonRoute(requestSchema, async ({ body, req, res }) => {
   if (cacheTtl !== null) {
     const cached = await readRpcEdgeCache("query", body.name, body.args ?? {});
     if (cached) {
-      return json(res, 200, { result: cached.result });
+      return jsonEncoded(res, 200, cached);
     }
   }
 
@@ -36,14 +36,12 @@ export default withJsonRoute(requestSchema, async ({ body, req, res }) => {
     args: body.args ?? {},
     req,
   });
+  const encoded = JSON.stringify({ result });
   if (cacheTtl !== null && result != null) {
-    // The colo cache fills after the response goes out. writeRpcEdgeCache
-    // serializes `result` synchronously on entry, so the deferred put stores
-    // exactly what this response carried.
     deferBackgroundWork(
-      writeRpcEdgeCache("query", body.name, body.args ?? {}, result, cacheTtl),
+      writeRpcEdgeCache("query", body.name, body.args ?? {}, result, cacheTtl, encoded),
       "rpc query edge cache write",
     );
   }
-  return json(res, 200, { result });
+  return jsonEncoded(res, 200, encoded);
 });
