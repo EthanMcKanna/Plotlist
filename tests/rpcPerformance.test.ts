@@ -79,6 +79,11 @@ describeSqlite("RPC read budgets", () => {
     const page: any = await actionHandlers["embeddings:getFacetShows"]({
       req, args: { facetKey: keys[1], limit: 3 },
     });
+    // Compact candidate read, then details and facets only for the shortlist.
+    expect(stats.statements).toBe(4);
+    expect(page.items[0].facetKeys.length).toBe(7);
+    expect(page.items[0].facetKeys).not.toContain(keys[1]);
+    expect(page.items[0].show._id).toEqual(page.items[0]._id);
     const expected = page.items.slice(0, 3).map((item: any) => item.show.posterUrl);
     expect(expected).toHaveLength(3);
     for (const row of results.slice(1)) expect(row.posters).toEqual(expected);

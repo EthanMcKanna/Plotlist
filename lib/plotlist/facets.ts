@@ -194,6 +194,8 @@ export function facetEmbeddingText(facet: FacetDef) {
   return `TV shows in the category "${facet.title}": ${facet.description}`;
 }
 
+const facetIndex = new Map(FACET_DEFS.map((facet) => [facet.key, facet]));
+
 export function facetByKey(key: string) {
-  return FACET_DEFS.find((facet) => facet.key === key) ?? null;
+  return facetIndex.get(key) ?? null;
 }
