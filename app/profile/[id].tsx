@@ -39,6 +39,8 @@ import type { Id } from "../../lib/plotlist/types";
 import { PrimaryButton } from "../../components/PrimaryButton";
 import { SecondaryButton } from "../../components/SecondaryButton";
 import { Avatar } from "../../components/Avatar";
+import { ReadingBackButton } from "../../components/ReadingHeader";
+import { GlassPressable } from "../../components/NativeGlass";
 import { PageTitle } from "../../components/PageTitle";
 import { ShimmerBlock } from "../../components/ShowDetailSkeleton";
 import { TasteMatchSummary, TasteMatchSummarySkeleton } from "../../components/TasteMatchSummary";
@@ -115,6 +117,35 @@ function ShowPosterCard({
   );
 }
 
+function ProfileControls({ onOptions }: { onOptions?: () => void }) {
+  const insets = useSafeAreaInsets();
+  return (
+    <View
+      pointerEvents="box-none"
+      className="absolute inset-x-0 z-10 flex-row items-center px-6"
+      style={[Platform.OS === "web" && styles.webHeaderColumn, { top: insets.top + 12 }]}
+    >
+      <ReadingBackButton />
+      <View pointerEvents="none" className="flex-1" />
+      {onOptions ? (
+        <GlassPressable
+          accessibilityRole="button"
+          accessibilityLabel="Profile options"
+          {...(Platform.OS === "web" ? { title: "Profile options" } : {})}
+          onPress={() => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+            onOptions();
+          }}
+          radius={22}
+          contentStyle={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
+        >
+          <Ionicons name="ellipsis-horizontal" size={20} color="#F1F3F7" />
+        </GlassPressable>
+      ) : null}
+    </View>
+  );
+}
+
 // Instant placeholder mirroring the real layout (gradient header, centered
 // avatar/name, stats bar, poster rail) so opening a profile never flashes an
 // empty screen while queries resolve.
@@ -130,6 +161,7 @@ function ProfileSkeleton() {
         end={{ x: 0.5, y: 1 }}
         style={{ paddingTop: insets.top + 16, paddingBottom: 16 }}
       >
+        <ProfileControls />
         <View className="items-center px-6">
           <ShimmerBlock width={88} height={88} radius={44} />
           <ShimmerBlock width={170} height={24} radius={16} style={{ marginTop: 14 }} />
@@ -534,6 +566,7 @@ export default function ProfileScreen() {
     return (
       <View className="flex-1 bg-dark-bg">
         <StatusBar barStyle="light-content" translucent backgroundColor="transparent" />
+        <ProfileControls />
         <View className="flex-1 items-center justify-center px-10">
           <EmptyState
             title="Profile unavailable"
@@ -593,46 +626,7 @@ export default function ProfileScreen() {
             end={{ x: 0.5, y: 1 }}
             style={StyleSheet.absoluteFill}
           />
-          {me ? (
-            Platform.OS === "web" ? (
-              // The gradient band is full-bleed; keep the options control
-              // inside the centered content column instead of pinned to the
-              // window edge on wide viewports.
-              <View
-                pointerEvents="box-none"
-                className="absolute inset-x-0 z-10"
-                style={[styles.webHeaderColumn, { top: insets.top + 12 }]}
-              >
-                <Pressable
-                  onPress={() => {
-                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                    setMenuVisible(true);
-                  }}
-                  accessibilityRole="button"
-                  accessibilityLabel="Profile options"
-                  hitSlop={10}
-                  {...({ title: "Profile options" } as object)}
-                  className="absolute right-4 top-0 h-9 w-9 items-center justify-center rounded-full bg-black/30 web:transition-colors active:bg-black/50 hover:bg-black/50"
-                >
-                  <Ionicons name="ellipsis-horizontal" size={18} color="#F1F3F7" />
-                </Pressable>
-              </View>
-            ) : (
-              <Pressable
-                onPress={() => {
-                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                  setMenuVisible(true);
-                }}
-                accessibilityRole="button"
-                accessibilityLabel="Profile options"
-                hitSlop={10}
-                className="absolute right-4 z-10 h-9 w-9 items-center justify-center rounded-full bg-black/30 active:bg-black/50"
-                style={{ top: insets.top + 12 }}
-              >
-                <Ionicons name="ellipsis-horizontal" size={18} color="#F1F3F7" />
-              </Pressable>
-            )
-          ) : null}
+          <ProfileControls onOptions={me ? () => setMenuVisible(true) : undefined} />
           <View className="items-center px-6">
             <Avatar
               uri={profile?.avatarUrl}
