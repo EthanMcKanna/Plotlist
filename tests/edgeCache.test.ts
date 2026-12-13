@@ -16,6 +16,24 @@ describe("edge cache allowlist", () => {
     expect(getRpcEdgeCacheTtl("query", "constructor")).toBeNull();
   });
 
+  it("bypasses pre-filter responses without invalidating Home and catalog search", async () => {
+    const previous = (globalThis as any).caches;
+    const match = async (key: Request) =>
+      key.url.includes("/v6/") ? new Response("cached before discovery filters") : undefined;
+    (globalThis as any).caches = { default: { match } };
+    try {
+      for (const name of ["getFacetShows", "getFacetPreviews", "getSimilarShows", "getSmartLists"]) {
+        expect(await readRpcEdgeCache("action", "embeddings:" + name, {})).toBeNull();
+      }
+      expect(await readRpcEdgeCache("query", "embeddings:getShowFacets", {})).toBeNull();
+      for (const name of ["shows:getHomeCatalog", "shows:searchCatalog"]) {
+        expect(await readRpcEdgeCache("action", name, {})).toBe("cached before discovery filters");
+      }
+    } finally {
+      (globalThis as any).caches = previous;
+    }
+  });
+
   it("reuses encoded responses without leaking raw queries or caching degraded results", async () => {
     const previous = (globalThis as any).caches;
     const entries = new Map<string, string>();
