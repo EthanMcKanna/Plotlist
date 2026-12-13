@@ -116,11 +116,7 @@ import { mapGenreIdsToNames } from "../../lib/plotlist/embeddingUtils";
 import { facetByKey, type FacetDef } from "../../lib/plotlist/facets";
 import { getGenreExplorerGroup } from "../../lib/genreExplorer";
 import { FanPreviewCard } from "../../components/FanPreviewCard";
-import {
-  getCachedFacetPosters,
-  missingFacetPreviewKeys,
-  storeFacetPreviews,
-} from "../../lib/facetPreviewStore";
+import { useFacetPosters, useLoadFacetPreviews } from "../../lib/useFacetPosters";
 import { guardedPush } from "../../lib/navigation";
 import { getUserFacingApiErrorMessage } from "../../lib/api/client";
 import {
@@ -558,11 +554,16 @@ const PREVIEW_IMDB_RATINGS: ImdbRatingsData = {
 type FacetCardItem = { def: FacetDef; accent: string };
 
 function renderFacetCardItem({ item }: { item: FacetCardItem }) {
+  return <ShowFacetCard item={item} />;
+}
+
+function ShowFacetCard({ item }: { item: FacetCardItem }) {
+  const posters = useFacetPosters(item.def.key);
   return (
     <FanPreviewCard
       title={item.def.title}
       accent={item.accent}
-      posters={getCachedFacetPosters(item.def.key)}
+      posters={posters}
       action="Browse"
       accessibilityLabel={`Browse ${item.def.title} shows`}
       style={{ marginRight: 12 }}
@@ -798,30 +799,7 @@ export default function ShowScreen() {
     }
     return cards;
   }, [queriedShowFacets]);
-  const getFacetPreviews = useAction(api.embeddings.getFacetPreviews);
-  // Bumped whenever the shared preview cache gains entries so cards holding
-  // empty frames re-render with artwork.
-  const [facetPreviewEpoch, setFacetPreviewEpoch] = useState(0);
-  useEffect(() => {
-    const missing = missingFacetPreviewKeys(facetCards.map((card) => card.def));
-    if (missing.length === 0) return;
-    let cancelled = false;
-
-    getFacetPreviews({ facetKeys: missing })
-      .then((rows) => {
-        if (cancelled) return;
-        if (storeFacetPreviews(rows, missing)) {
-          setFacetPreviewEpoch((epoch) => epoch + 1);
-        }
-      })
-      .catch(() => {
-        // Cards degrade gracefully to gradient + title; retry on next mount.
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [facetCards, getFacetPreviews]);
+  useLoadFacetPreviews(queriedShowFacets);
   const watchState = isShowPreview
     ? { _id: "watch_preview", showId, status: "watching", updatedAt: Date.now() }
     : queriedWatchState;
@@ -3138,7 +3116,6 @@ export default function ShowScreen() {
               <RailArrowsBox>
                 <FlashList
                   data={facetCards}
-                  extraData={facetPreviewEpoch}
                   renderItem={renderFacetCardItem}
                   keyExtractor={(item: FacetCardItem) => item.def.key}
                   estimatedItemSize={160}

@@ -33,11 +33,7 @@ import {
   getGenreExplorerGroup,
   withAlpha,
 } from "../lib/genreExplorer";
-import {
-  getCachedFacetPosters,
-  missingFacetPreviewKeys,
-  storeFacetPreviews,
-} from "../lib/facetPreviewStore";
+import { useFacetPosters, useLoadFacetPreviews } from "../lib/useFacetPosters";
 import { SHOW_BACK_BUTTON, useIsDesktopWeb, usePosterGridLayout,
   useWebPageStyle,
   WEB_PAGE_MAX_WIDTH } from "../lib/webLayout";
@@ -50,24 +46,20 @@ const TILE_HEIGHT = 96;
 // session is plenty.
 let showCountCache: Map<string, number> | null = null;
 
-// Poster arrives as a prop (looked up by the parent, which re-renders on
-// preview-store epoch bumps) so the memo compare stays honest — a tile whose
-// artwork just landed re-renders, the other ~118 skip.
 const FacetTile = memo(function FacetTile({
   facet,
   accent,
   count,
   width,
-  poster,
   onPress,
 }: {
   facet: FacetDef;
   accent: string;
   count: number;
   width: number;
-  poster: string | null;
   onPress: (facet: FacetDef) => void;
 }) {
+  const poster = useFacetPosters(facet.key)[0];
   const countLabel = formatShowCount(count);
   return (
     <LinkPressable
@@ -128,7 +120,6 @@ export default function ExploreScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const getFacetBrowse = useAction(api.embeddings.getFacetBrowse);
-  const getFacetPreviews = useAction(api.embeddings.getFacetPreviews);
   const { itemWidth: tileWidth } = usePosterGridLayout({
     horizontalPadding: 48,
     gap: TILE_GAP,
@@ -143,7 +134,6 @@ export default function ExploreScreen() {
   const [showCounts, setShowCounts] = useState<Map<string, number> | null>(
     showCountCache,
   );
-  const [, setPreviewEpoch] = useState(0);
 
   // The input tracks `filter` keystroke-by-keystroke; the 119-tile grid
   // follows the deferred value so typing never blocks on re-rendering it.
@@ -185,24 +175,7 @@ export default function ExploreScreen() {
   // Artwork for whichever tiles are on screen: the selected group, or the
   // cross-group filter matches while filtering.
   const visibleFacets = isFiltering ? filteredFacets : groupFacets;
-  useEffect(() => {
-    const missing = missingFacetPreviewKeys(visibleFacets);
-    if (missing.length === 0) return;
-    let cancelled = false;
-    getFacetPreviews({ facetKeys: missing })
-      .then((rows) => {
-        if (cancelled) return;
-        if (storeFacetPreviews(rows, missing)) {
-          setPreviewEpoch((epoch) => epoch + 1);
-        }
-      })
-      .catch(() => {
-        // Tiles degrade gracefully to gradient + title.
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [visibleFacets, getFacetPreviews]);
+  useLoadFacetPreviews(visibleFacets);
 
   // Navigation belongs to the tile's LinkPressable; this is the press
   // side effect only. Stable identity keeps the memoized tiles quiet.
@@ -219,7 +192,6 @@ export default function ExploreScreen() {
           accent={accentFor(facet)}
           count={showCounts?.get(facet.key) ?? 0}
           width={tileWidth}
-          poster={getCachedFacetPosters(facet.key)[0] ?? null}
           onPress={handleOpenFacet}
         />
       ))}

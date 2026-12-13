@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import {
   FlatList,
   Platform,
@@ -16,19 +16,13 @@ import { HomeSectionHeader } from "./HomeSectionHeader";
 import { HorizontalRail } from "./HorizontalRail";
 import { LinkPressable } from "./LinkPressable";
 import { useAccent } from "../lib/appearanceStore";
-import { api } from "../lib/plotlist/api";
-import { useAction } from "../lib/plotlist/react";
 import {
   GENRE_EXPLORER_GROUPS,
   getFacetsForGroup,
   getGenreExplorerGroup,
   withAlpha,
 } from "../lib/genreExplorer";
-import {
-  getCachedFacetPosters,
-  missingFacetPreviewKeys,
-  storeFacetPreviews,
-} from "../lib/facetPreviewStore";
+import { useFacetPosters, useLoadFacetPreviews } from "../lib/useFacetPosters";
 import { useIsDesktopWeb } from "../lib/webLayout";
 import { FACET_DEFS, type FacetDef, type FacetGroupKey } from "../lib/plotlist/facets";
 
@@ -128,12 +122,11 @@ export function FacetGroupPills({
 function FacetCard({
   facet,
   accent,
-  posters,
 }: {
   facet: FacetDef;
   accent: string;
-  posters: string[];
 }) {
+  const posters = useFacetPosters(facet.key);
   return (
     <FanPreviewCard
       title={facet.title}
@@ -182,11 +175,7 @@ function AllCategoriesCard() {
 // Genre explorer for the search page's idle surface: pick a group, skim its
 // categories as poster-fan cards, tap through to the /facet/[key] page.
 export function GenreExplorer() {
-  const getFacetPreviews = useAction(api.embeddings.getFacetPreviews);
   const [selectedGroup, setSelectedGroup] = useState<FacetGroupKey>("mood");
-  // Bumped whenever the shared preview cache gains entries so cards holding
-  // empty frames re-render with artwork.
-  const [, setPreviewEpoch] = useState(0);
 
   // Subscribe to accent changes so the brand-accented group's resolved color
   // (via getGenreExplorerGroup) stays live.
@@ -194,39 +183,14 @@ export function GenreExplorer() {
   const group = getGenreExplorerGroup(selectedGroup);
   const facets = useMemo(() => getFacetsForGroup(selectedGroup), [selectedGroup]);
 
-  useEffect(() => {
-    const missing = missingFacetPreviewKeys(facets);
-    if (missing.length === 0) return;
-    let cancelled = false;
-
-    getFacetPreviews({ facetKeys: missing })
-      .then((rows) => {
-        if (cancelled) return;
-        if (storeFacetPreviews(rows, missing)) {
-          setPreviewEpoch((epoch) => epoch + 1);
-        }
-      })
-      .catch(() => {
-        // Cards degrade gracefully to gradient + title; retry on next mount.
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [facets, getFacetPreviews]);
+  useLoadFacetPreviews(facets);
 
   const renderCard = useCallback(
     ({ item }: { item: FacetDef | "all" }) => {
       if (item === "all") {
         return <AllCategoriesCard />;
       }
-      return (
-        <FacetCard
-          facet={item}
-          accent={group.accent}
-          posters={getCachedFacetPosters(item.key)}
-        />
-      );
+      return <FacetCard facet={item} accent={group.accent} />;
     },
     [group.accent],
   );
