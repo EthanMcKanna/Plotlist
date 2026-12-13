@@ -11,6 +11,8 @@ import {
   gte,
   inArray,
   isNull,
+  isNotNull,
+  type SQL,
   lt,
   or,
   sql,
@@ -4434,23 +4436,55 @@ async function detailedWatchStates(userId: string, args: any, publicOnly = false
   });
 }
 
-// Aggregate rating summary: count/average plus a 5-bucket distribution
-// (index 0 = 1 star … index 4 = 5 stars; half-star ratings round to the
-// nearest whole bucket).
-function buildRatingStats(ratings: number[]) {
+// Return at most five rows from D1 even for a premiere with thousands
+// of reviews. The histogram rounds half stars up; the mean uses raw scores.
+async function buildRatingStats(where: SQL | undefined) {
+  const bucket = sql<number>`min(5, max(1, round(${reviews.rating})))`;
+  const groups = await db
+    .select({ bucket, votes: count(), total: sql<number>`sum(${reviews.rating})` })
+    .from(reviews)
+    .where(where)
+    .groupBy(bucket);
   const histogram = [0, 0, 0, 0, 0];
-  for (const rating of ratings) {
-    const bucket = Math.min(5, Math.max(1, Math.round(rating)));
-    histogram[bucket - 1] += 1;
+  let reviewCount = 0;
+  let total = 0;
+  for (const group of groups) {
+    histogram[group.bucket - 1] = group.votes;
+    reviewCount += group.votes;
+    total += group.total;
   }
   return {
-    count: ratings.length,
-    reviewCount: ratings.length,
-    averageRating: ratings.length
-      ? ratings.reduce((sum, rating) => sum + rating, 0) / ratings.length
-      : null,
+    count: reviewCount,
+    reviewCount,
+    averageRating: reviewCount ? total / reviewCount : null,
     histogram,
   };
+}
+
+async function readReviewPage(
+  req: IncomingMessage,
+  args: unknown,
+  where: SQL | undefined,
+  friendsFirst: boolean,
+) {
+  const viewerId = await getOptionalAuthUserId(req);
+  const blocked = getViewerBlockedIdSet(viewerId, req);
+  // Followed authors first for episodes, chronological for show reviews.
+  // Let D1 order and bound the page before sending any review text.
+  const order = [desc(reviews.createdAt), desc(reviews.id)];
+  if (friendsFirst && viewerId) {
+    order.unshift(desc(sql`exists(select 1 from ${follows}
+      where ${follows.followerId} = ${viewerId} and ${follows.followeeId} = ${reviews.authorId})`));
+  }
+  const visible = await readPageWindow(
+    args,
+    (limit) => {
+      const query = db.select().from(reviews).where(where).orderBy(...order);
+      return limit === null ? query : query.limit(limit);
+    },
+    (rows) => filterRowsByBlockedAuthors(viewerId, rows, (row) => row.authorId, blocked),
+  );
+  return pageRowsBuilt(visible, args, (page) => buildReviewDetails(page, viewerId ?? undefined));
 }
 
 async function buildReviewDetails(reviewRows: Array<typeof reviews.$inferSelect>, viewerId?: string) {
@@ -4708,11 +4742,12 @@ async function filterRowsByBlockedAuthors<T>(
   viewerId: string | null,
   rows: T[],
   getAuthorId: (row: T) => string,
+  preloaded?: Promise<Set<string>>,
 ): Promise<T[]> {
   if (!viewerId || rows.length === 0) {
     return rows;
   }
-  const blockedIds = await getBlockedEitherWayIdSet(viewerId, rows.map(getAuthorId));
+  const blockedIds = await (preloaded ?? getBlockedEitherWayIdSet(viewerId, rows.map(getAuthorId)));
   if (blockedIds.size === 0) {
     return rows;
   }
@@ -5900,73 +5935,20 @@ export const queryHandlers: Record<string, RpcHandler> = {
     const viewer = await getOptionalAuthUser(req);
     const reviewId = z.object({ reviewId: z.string() }).parse(args ?? {}).reviewId;
     const rows = await db.select().from(reviews).where(eq(reviews.id, reviewId)).limit(1);
-    return rows[0] ? (await buildReviewDetails(rows, viewer?.id))[0] : null;
+    const visible = await filterRowsByBlockedAuthors(viewer?.id ?? null, rows, (row) => row.authorId);
+    return visible.length ? (await buildReviewDetails(visible, viewer?.id))[0] : null;
   },
   "reviews:listForShowDetailed": async ({ args, req }) => {
-    const viewerId = await getOptionalAuthUserId(req);
-    const parsed = z.object({ showId: z.string() }).passthrough().parse(args ?? {});
-    // Blocked authors drop out before paging; the viewer's block set loads
-    // alongside the reviews read, and details are built for the page only.
-    const blockedIdsPromise = getViewerBlockedIdSet(viewerId, req);
-    const visibleRows = await readPageWindow(
-      args,
-      (limit) => {
-        // Show-level reviews only: per-episode ratings live in the episode
-        // sheet (listForEpisodeDetailed) and would flood this rail as
-        // star-only rows.
-        const query = db
-          .select()
-          .from(reviews)
-          .where(and(eq(reviews.showId, parsed.showId), isNull(reviews.seasonNumber)))
-          .orderBy(desc(reviews.createdAt));
-        return limit === null ? query : query.limit(limit);
-      },
-      async (rows) => {
-        const blockedIds = await blockedIdsPromise;
-        return blockedIds.size === 0 ? rows : rows.filter((row) => !blockedIds.has(row.authorId));
-      },
-    );
-    return await pageRowsBuilt(visibleRows, args, (page) =>
-      buildReviewDetails(page, viewerId ?? undefined),
-    );
+    const { showId } = z.object({ showId: z.string() }).parse(args ?? {});
+    return readReviewPage(req, args, and(eq(reviews.showId, showId), isNull(reviews.seasonNumber)), false);
   },
   "reviews:listForEpisodeDetailed": async ({ args, req }) => {
-    const viewerId = await getOptionalAuthUserId(req);
-    const parsed = z.object({ showId: z.string(), seasonNumber: z.number(), episodeNumber: z.number() }).passthrough().parse(args ?? {});
-    const blockedIdsPromise = getViewerBlockedIdSet(viewerId, req);
-    // People the viewer follows surface first, so the whole (per-episode,
-    // small) set is read; whether the viewer follows each author rides on the
-    // same query instead of a follow-up lookup.
-    const [rows, blockedIds] = await Promise.all([
-      db
-        .select({
-          review: reviews,
-          viewerFollowsAuthor: viewerId
-            ? sql<number>`exists(select 1 from ${follows} where ${follows.followerId} = ${viewerId} and ${follows.followeeId} = ${reviews.authorId})`
-            : sql<number>`0`,
-        })
-        .from(reviews)
-        .where(and(eq(reviews.showId, parsed.showId), eq(reviews.seasonNumber, parsed.seasonNumber), eq(reviews.episodeNumber, parsed.episodeNumber)))
-        .orderBy(desc(reviews.createdAt)),
-      blockedIdsPromise,
-    ]);
-    const visibleRows =
-      blockedIds.size === 0 ? rows : rows.filter((row) => !blockedIds.has(row.review.authorId));
-    // Each group keeps newest-first order from the query above (sort is
-    // stable).
-    const orderedRows =
-      viewerId && visibleRows.length > 1
-        ? [...visibleRows].sort(
-            (left, right) =>
-              Number(Number(right.viewerFollowsAuthor) === 1) -
-              Number(Number(left.viewerFollowsAuthor) === 1),
-          )
-        : visibleRows;
-    return await pageRowsBuilt(
-      orderedRows.map((row) => row.review),
-      args,
-      (page) => buildReviewDetails(page, viewerId ?? undefined),
-    );
+    const parsed = z.object({ showId: z.string(), seasonNumber: z.number(), episodeNumber: z.number() }).parse(args ?? {});
+    return readReviewPage(req, args, and(
+      eq(reviews.showId, parsed.showId),
+      eq(reviews.seasonNumber, parsed.seasonNumber),
+      eq(reviews.episodeNumber, parsed.episodeNumber),
+    ), true);
   },
   "reviews:listForUserDetailed": async ({ args, req }) => {
     const viewerId = await getOptionalAuthUserId(req);
@@ -5997,26 +5979,23 @@ export const queryHandlers: Record<string, RpcHandler> = {
     const rows = await db
       .select()
       .from(reviews)
-      .where(and(eq(reviews.authorId, userId), eq(reviews.showId, showId)));
-    return rows.filter((row) => row.seasonNumber !== null && row.episodeNumber !== null).map(toDoc);
+      .where(and(
+        eq(reviews.authorId, userId), eq(reviews.showId, showId),
+        isNotNull(reviews.seasonNumber), isNotNull(reviews.episodeNumber),
+      ));
+    return rows.map(toDoc);
   },
   "reviews:getEpisodeStats": async ({ args }) => {
     const parsed = z.object({ showId: z.string(), seasonNumber: z.number(), episodeNumber: z.number() }).parse(args ?? {});
-    const rows = await db
-      .select()
-      .from(reviews)
-      .where(and(eq(reviews.showId, parsed.showId), eq(reviews.seasonNumber, parsed.seasonNumber), eq(reviews.episodeNumber, parsed.episodeNumber)));
-    return buildRatingStats(rows.map((row) => row.rating));
+    return buildRatingStats(and(
+      eq(reviews.showId, parsed.showId),
+      eq(reviews.seasonNumber, parsed.seasonNumber),
+      eq(reviews.episodeNumber, parsed.episodeNumber),
+    ));
   },
   "reviews:getShowStats": async ({ args }) => {
-    const parsed = z.object({ showId: z.string() }).parse(args ?? {});
-    // Show-level reviews only, matching listForShowDetailed — episode ratings
-    // have their own per-episode stats.
-    const rows = await db
-      .select()
-      .from(reviews)
-      .where(and(eq(reviews.showId, parsed.showId), isNull(reviews.seasonNumber)));
-    return buildRatingStats(rows.map((row) => row.rating));
+    const { showId } = z.object({ showId: z.string() }).parse(args ?? {});
+    return buildRatingStats(and(eq(reviews.showId, showId), isNull(reviews.seasonNumber)));
   },
   "shows:getEpisodeFriendWatchers": async ({ args, req }) => {
     const viewer = await getOptionalAuthUser(req);
@@ -6026,69 +6005,50 @@ export const queryHandlers: Record<string, RpcHandler> = {
     const parsed = z
       .object({ showId: z.string(), seasonNumber: z.number(), episodeNumber: z.number() })
       .parse(args ?? {});
-    // Follows are already a privacy-safe audience: private accounts approve
-    // followers, and blocks sever the edge in both directions.
-    const followRows = await db
-      .select({ followeeId: follows.followeeId })
+    // Blocks sever follow edges. Join that audience directly against the
+    // unique viewer/episode index rather than shipping every followee ID to
+    // the Worker and binding it back in chunks. Count before the preview
+    // limit, then hydrate only twelve users and their current ratings.
+    const recent = db
+      .select({
+        userId: episodeProgress.userId,
+        watchedAt: episodeProgress.watchedAt,
+        total: sql<number>`count(*) over ()`.as("watcher_count"),
+      })
       .from(follows)
-      .where(eq(follows.followerId, viewer.id));
-    const followeeIds = followRows.map((row) => row.followeeId);
-    if (followeeIds.length === 0) {
-      return { watchers: [], totalCount: 0 };
-    }
-    const progressRows = (
-      await Promise.all(
-        chunkForSqlParams(followeeIds, 1, 80).map((chunk) =>
-          db
-            .select()
-            .from(episodeProgress)
-            .where(
-              and(
-                eq(episodeProgress.showId, parsed.showId),
-                eq(episodeProgress.seasonNumber, parsed.seasonNumber),
-                eq(episodeProgress.episodeNumber, parsed.episodeNumber),
-                inArray(episodeProgress.userId, chunk),
-              ),
-            ),
-        ),
-      )
-    ).flat();
-    if (progressRows.length === 0) {
-      return { watchers: [], totalCount: 0 };
-    }
-    progressRows.sort((left, right) => right.watchedAt - left.watchedAt);
-    const visible = progressRows.slice(0, 12);
-    const watcherIds = visible.map((row) => row.userId);
-    const [watcherUsers, ratingRows] = await Promise.all([
-      getUsersByIdsChunked(watcherIds),
-      db
-        .select()
-        .from(reviews)
-        .where(
-          and(
-            eq(reviews.showId, parsed.showId),
-            eq(reviews.seasonNumber, parsed.seasonNumber),
-            eq(reviews.episodeNumber, parsed.episodeNumber),
-            inArray(reviews.authorId, watcherIds),
-          ),
-        ),
-    ]);
-    const userMap = new Map(watcherUsers.map((user) => [user.id, user] as const));
-    const ratingMap = new Map(ratingRows.map((row) => [row.authorId, row.rating] as const));
+      .innerJoin(episodeProgress, eq(episodeProgress.userId, follows.followeeId))
+      .where(and(
+        eq(follows.followerId, viewer.id),
+        eq(episodeProgress.showId, parsed.showId),
+        eq(episodeProgress.seasonNumber, parsed.seasonNumber),
+        eq(episodeProgress.episodeNumber, parsed.episodeNumber),
+      ))
+      .orderBy(desc(episodeProgress.watchedAt), episodeProgress.userId)
+      .limit(12)
+      .as("recent");
+    const rows = await db
+      .select({
+        user: users,
+        watchedAt: recent.watchedAt,
+        total: recent.total,
+        rating: sql<number | null>`(
+          select rating from reviews
+          where author_id = ${recent.userId} and show_id = ${parsed.showId}
+            and season_number = ${parsed.seasonNumber} and episode_number = ${parsed.episodeNumber}
+          order by coalesce(updated_at, created_at) desc, id desc limit 1
+        )`,
+      })
+      .from(recent)
+      .innerJoin(users, eq(users.id, recent.userId))
+      .orderBy(desc(recent.watchedAt), recent.userId);
     return {
-      watchers: visible.flatMap((row) => {
-        const user = userMap.get(row.userId);
-        if (!user) return [];
-        return [
-          {
-            user: toClientUser(user),
-            avatarUrl: user.avatarUrl ?? user.image ?? null,
-            watchedAt: row.watchedAt,
-            rating: ratingMap.get(row.userId) ?? null,
-          },
-        ];
-      }),
-      totalCount: progressRows.length,
+      watchers: rows.map(({ user, watchedAt, rating }) => ({
+        user: toClientUser(user),
+        avatarUrl: user.avatarUrl ?? user.image ?? null,
+        watchedAt,
+        rating,
+      })),
+      totalCount: rows[0]?.total ?? 0,
     };
   },
   "lists:get": async ({ args, req }) => {

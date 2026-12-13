@@ -19,6 +19,7 @@ import {
 
 jest.mock("../api/_lib/request-auth", () => ({
   getOptionalAuthUser: async () => ({ id: "viewer" }),
+  getOptionalAuthUserId: async () => "viewer",
   requireAuthUserId: async () => "viewer",
   requireAuthUser: async () => ({ id: "viewer", favoriteShowIds: [] }),
 }));
@@ -47,6 +48,75 @@ describeSqlite("RPC read budgets", () => {
     sqlite = createMigratedSqlite();
     stats = { statements: 0 };
     initDb(createD1Binding(sqlite, stats));
+  });
+
+  it("computes raw averages, rounded histograms and empty summaries without mixing episode ratings", async () => {
+    const add = sqlite.prepare(`insert into reviews (id,author_id,show_id,season_number,episode_number,rating,spoiler,created_at)
+      values (?,?,'s1',?,?,?,0,0)`);
+    const ratings = [0.5, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5];
+    for (let i = 0; i < 900; i++) add.run(String(i), String(i), 1, 3, ratings[i % ratings.length]);
+    add.run("show", "author", null, null, 4.5);
+    add.run("other", "author", 1, 4, 2);
+    const episode = (episodeNumber: number) => queryHandlers["reviews:getEpisodeStats"]({
+      req, args: { showId: "s1", seasonNumber: 1, episodeNumber },
+    });
+    await expect(episode(3)).resolves.toEqual({
+      count: 900, reviewCount: 900, averageRating: ratings.reduce((a, b) => a + b) / 9,
+      histogram: [100, 200, 200, 200, 200],
+    });
+    await expect(episode(2)).resolves.toEqual({
+      count: 0, reviewCount: 0, averageRating: null, histogram: [0, 0, 0, 0, 0],
+    });
+    await expect(queryHandlers["reviews:getShowStats"]({ req, args: { showId: "s1" } })).resolves.toEqual({
+      count: 1, reviewCount: 1, averageRating: 4.5, histogram: [0, 0, 0, 0, 1],
+    });
+    expect(stats.statements).toBe(3);
+  });
+
+  it("pages followed episode reviewers first and removes blocks in both directions before slicing", async () => {
+    addShow(1);
+    const add = sqlite.prepare(`insert into reviews (id,author_id,show_id,season_number,episode_number,rating,spoiler,created_at)
+      values (?,?,'s1',1,1,4,0,?)`);
+    for (let i = 0; i < 200; i++) add.run(`r${i}`, `u${i}`, i);
+    sqlite.exec(`insert into follows values ('f1','viewer','u0',0), ('f2','viewer','u1',0);
+      insert into blocks values ('a','viewer','u199',0),('b','u198','viewer',0);`);
+    const page = (cursor: string) => queryHandlers["reviews:listForEpisodeDetailed"]({
+      req: { headers: {} } as IncomingMessage,
+      args: { showId: "s1", seasonNumber: 1, episodeNumber: 1, paginationOpts: { numItems: 3, cursor } },
+    }) as Promise<any>;
+    const first = await page("0");
+    expect(first.page.map((r: any) => r.review.authorId)).toEqual(["u1", "u0", "u197"]);
+    expect(first.isDone).toBe(false);
+    const second = await page(first.continueCursor);
+    expect(second.page.map((r: any) => r.review.authorId)).toEqual(["u196", "u195", "u194"]);
+    expect((await page("195")).isDone).toBe(true);
+    await expect(queryHandlers["reviews:getDetailed"]({ req, args: { reviewId: "r198" } })).resolves.toBeNull();
+  });
+
+  it("joins large follow lists in one read, counts all watchers and hydrates only the latest twelve", async () => {
+    addShow(1);
+    for (let i = 0; i <= 240; i++) {
+      const id = `friend${i}`;
+      sqlite.prepare("insert into users (id,username,email,created_at) values (?,?,?,0)")
+        .run(id, id, `${id}@example.com`);
+      // The most recent watcher isn't a followee. Most followees watched a different episode.
+      if (i !== 240) sqlite.prepare("insert into follows values (?, 'viewer', ?, 0)").run(`f${i}`, id);
+      sqlite.prepare("insert into episode_progress values (?, ?, 's1', 2, ?, ?)")
+        .run(`p${i}`, id, i >= 225 ? 3 : 2, i);
+    }
+    sqlite.exec(`insert into reviews (id,author_id,show_id,rating,spoiler,season_number,episode_number,created_at)
+      values ('r1','friend239','s1',4,0,2,3,1),('r2','friend239','s1',2,0,1,3,2)`);
+    const read = (episodeNumber: number) => queryHandlers["shows:getEpisodeFriendWatchers"]({
+      req, args: { showId: "s1", seasonNumber: 2, episodeNumber },
+    }) as Promise<any>;
+    const { watchers, totalCount } = await read(3);
+    expect(stats.statements).toBe(1);
+    expect(totalCount).toBe(15);
+    expect(watchers).toHaveLength(12);
+    expect(watchers[0]).toMatchObject({ user: { _id: "friend239" }, watchedAt: 239, rating: 4 });
+    expect(watchers[0].user).not.toHaveProperty("email");
+    expect(watchers[11]).toMatchObject({ user: { _id: "friend228" }, rating: null });
+    await expect(read(4)).resolves.toEqual({ watchers: [], totalCount: 0 });
   });
 
   it("reads only a page of full show documents for each library order", async () => {
