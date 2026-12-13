@@ -9,6 +9,7 @@ import { readSeasonRuntimes } from "../api/_lib/season-cache";
 import { getWatchInsightsForUser } from "../api/_lib/watch-insights";
 import { actionHandlers, mutationHandlers, queryHandlers } from "../api/_lib/rpc";
 import { getRpcEdgeCacheTtl, writeRpcEdgeCache } from "../api/_lib/edge-cache";
+import { FACET_DEFS } from "../lib/plotlist/facets";
 import { getSearchDiscoverFetchPlan, SEARCH_DISCOVER_SECTIONS } from "../lib/searchDiscover";
 import {
   createD1Binding,
@@ -48,6 +49,33 @@ describeSqlite("RPC read budgets", () => {
     sqlite = createMigratedSqlite();
     stats = { statements: 0 };
     initDb(createD1Binding(sqlite, stats));
+  });
+
+  it("loads forty category previews in one statement with the same ordering as the category page", async () => {
+    const keys = FACET_DEFS.slice(0, 40).map(({ key }) => key);
+    const insert = sqlite.prepare("insert into show_facets values (?,?,?,?,1,0)");
+    for (let i = 1; i <= 24; i++) {
+      addShow(i);
+      if (i !== 1) sqlite.prepare("update shows set poster_url = ? where id = ?").run("p" + i, "s" + i);
+      for (const key of keys.slice(1)) {
+        insert.run(key + "." + i, "s" + i, key, 1 - Math.floor(i / 3) / 100);
+      }
+    }
+    const preview = (facetKeys: string[]) => actionHandlers["embeddings:getFacetPreviews"]({
+      req, args: { facetKeys },
+    }) as Promise<Array<{ key: string; posters: string[] }>>;
+    const results = await preview(keys);
+    expect(stats.statements).toBe(1);
+    expect(results.map((row) => row.key)).toEqual(keys);
+    expect(results[0].posters).toEqual([]);
+    const page: any = await actionHandlers["embeddings:getFacetShows"]({
+      req, args: { facetKey: keys[1], limit: 3 },
+    });
+    const expected = page.items.slice(0, 3).map((item: any) => item.show.posterUrl);
+    expect(expected).toHaveLength(3);
+    for (const row of results.slice(1)) expect(row.posters).toEqual(expected);
+    expect(await preview([keys[1], "invalid", keys[1], keys[0]])).toEqual([results[1], results[0]]);
+    expect(await preview(["invalid"])).toEqual([]);
   });
 
   it("resolves a long series from one indexed position, even with gaps or backdated watches", async () => {
