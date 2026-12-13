@@ -24,7 +24,7 @@ import { buildColdStartHomeShelfItems } from "../lib/homeStarterShelf";
 import type { HomeRailHealthReport } from "../lib/homeRailHealth";
 import {
   getHomeEditorialPlatformKeyByTitle,
-  HOME_EDITORIAL_JUSTWATCH_DAILY_TV_CHART_TITLES,
+  getHomeEditorialDailyChart,
 } from "../lib/homeEditorialSeeds";
 
 function health(overrides: Partial<HomeRailHealthReport> = {}): HomeRailHealthReport {
@@ -171,7 +171,7 @@ describe("homepage feed refresh summary", () => {
         staleAt: "2026-07-10",
         daysUntilStale: 3,
         titleCount: 10,
-        titles: HOME_EDITORIAL_JUSTWATCH_DAILY_TV_CHART_TITLES,
+        titles: getHomeEditorialDailyChart("2026-07-02").titles,
       },
       currentDemandCoverage: {
         activeTitleCount: 10,
@@ -1272,7 +1272,7 @@ describe("homepage feed refresh summary", () => {
         ...(surfaceInput.rooms ?? []).flatMap((room) => room.items),
       ].map((item) => item.title),
     );
-    HOME_EDITORIAL_JUSTWATCH_DAILY_TV_CHART_TITLES.forEach((title) => {
+    getHomeEditorialDailyChart("2026-07-02").titles.forEach((title) => {
       expect(visibleSurfaceTitles.has(title)).toBe(true);
     });
     expect(surfaceInput.forYou?.length).toBeGreaterThanOrEqual(3);

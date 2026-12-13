@@ -1,11 +1,16 @@
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { require as loadTypeScript } from "tsx/cjs/api";
+
+const {
+  getHomeEditorialDailyChart,
+  getHomeEditorialSeedEntriesByRationale,
+  HOME_EDITORIAL_DEMAND_SOURCE_IDS,
+  HOME_EDITORIAL_RESEARCH_SOURCES,
+} = loadTypeScript("../lib/homeEditorialSeeds.ts", import.meta.url);
 
 const DEFAULT_TIMEOUT_MS = 15_000;
 const MAX_LIVE_CHART_AGE_DAYS = 2;
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
-const SEEDS_PATH = join(process.cwd(), "lib", "homeEditorialSeeds.ts");
-const CHART_CONST_NAME = "HOME_EDITORIAL_JUSTWATCH_DAILY_TV_CHART";
 const AUDIT_NOW_ENV = process.env.PLOTLIST_HOME_DEMAND_AUDIT_NOW;
 const LIVE_CHART_HTML_FILE_ENV =
   process.env.PLOTLIST_HOME_DEMAND_AUDIT_HTML_FILE;
@@ -18,38 +23,6 @@ function decodeJsonStringFragment(value) {
   return JSON.parse(`"${value.replace(/"/g, '\\"')}"`);
 }
 
-function extractStringProperty(block, key) {
-  const match = block.match(new RegExp(`${key}:\\s*"([^"]+)"`));
-  return match?.[1] ?? null;
-}
-
-function extractNumberProperty(block, key) {
-  const match = block.match(new RegExp(`${key}:\\s*(\\d+)`));
-  return match ? Number(match[1]) : null;
-}
-
-function extractTitleArray(block, key) {
-  const titlesBlock = block.match(new RegExp(`${key}:\\s*\\[([\\s\\S]*?)\\]`))?.[1] ?? "";
-  return [...titlesBlock.matchAll(/"([^"]+)"/g)].map((match) => match[1]);
-}
-
-function extractQuotedStrings(block) {
-  return [...block.matchAll(/"([^"]+)"/g)].map((match) => match[1]);
-}
-
-function extractNestedTitleArrays(block, key) {
-  const nestedBlock = block.match(
-    new RegExp(`${key}:\\s*\\[([\\s\\S]*)\\]\\s*,?\\s*$`),
-  )?.[1] ?? "";
-  return [...nestedBlock.matchAll(/\[([\s\S]*?)\]/g)]
-    .map((match) => [...match[1].matchAll(/"([^"]+)"/g)].map((titleMatch) => titleMatch[1]))
-    .filter((titles) => titles.length > 0);
-}
-
-function decodeObjectKey(value) {
-  return value.startsWith('"') ? JSON.parse(value) : value;
-}
-
 function getStartOfUtcDay(value) {
   const timestamp = Date.parse(value);
   if (!Number.isFinite(timestamp)) return NaN;
@@ -57,129 +30,42 @@ function getStartOfUtcDay(value) {
   return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
 }
 
-function extractCurrentDemandValidityByTitle(source) {
-  const validityBlock = source.match(
-    /const HOME_EDITORIAL_CURRENT_DEMAND_VALIDITY_BY_TITLE[\s\S]*?= \{([\s\S]*?)\n\};/,
-  )?.[1] ?? "";
-  return new Map(
-    [...validityBlock.matchAll(/^\s{2}((?:"(?:\\.|[^"])*")|[A-Za-z][A-Za-z0-9_]*):\s*\{([^}]*)\},/gm)]
-      .map((match) => [
-        decodeObjectKey(match[1]),
-        {
-          validFrom: extractStringProperty(match[2], "validFrom"),
-          validThrough: extractStringProperty(match[2], "validThrough"),
-        },
-      ]),
-  );
-}
-
-function isTitleActiveOn(title, validityByTitle, now) {
-  const validity = validityByTitle.get(title);
-  if (!validity) return true;
-
-  const currentDay = getStartOfUtcDay(now.toISOString());
-  if (!Number.isFinite(currentDay)) return false;
-  if (
-    validity.validFrom &&
-    currentDay < getStartOfUtcDay(validity.validFrom)
-  ) {
-    return false;
+// The Nuxt payload is a devalue table of references. Resolve only the
+// specific US TV connection, never unrelated charts or recommendation nodes.
+function readNuxtChart(json) {
+  const table = JSON.parse(json);
+  const entities = table.find((entry) => entry && Object.hasOwn(entry, "ROOT_QUERY"));
+  const query = table[entities?.ROOT_QUERY];
+  const key = Object.keys(query ?? {}).find((key) => {
+    if (!key.startsWith("streamingCharts(")) return false;
+    const { country, filter, after } = JSON.parse(key.slice("streamingCharts(".length, -1));
+    return country === "US" && !after && filter?.objectType === "SHOW" && !filter.startDate &&
+      filter.category === "DAILY_POPULARITY_SAME_CONTENT_TYPE";
+  });
+  if (!key) throw new Error("Missing US daily TV chart connection");
+  const connection = table[query[key]];
+  const edges = table[connection?.edges];
+  if (!Array.isArray(edges) || edges.length < 10) throw new Error("Incomplete US daily TV chart");
+  const rows = edges.slice(0, 10).map((index) => {
+    const edge = table[index];
+    const info = table[edge.streamingChartInfo];
+    const id = table[table[edge.node]?.__ref];
+    if (!id?.startsWith("Show:")) throw new Error("Expected TV show reference");
+    const show = table[entities[id]];
+    const content = table[show?.['content({"country":"US","language":"en"})']];
+    return { title: table[content?.title], rank: table[info?.rank], updatedAt: table[info?.updatedAt] };
+  }).sort((a, b) => a.rank - b.rank);
+  if (rows.some(({ title, rank, updatedAt }, i) =>
+    typeof title !== "string" || !title.trim() || rank !== i + 1 || !updatedAt ||
+    updatedAt.slice(0, 10) !== rows[0].updatedAt.slice(0, 10))) {
+    throw new Error("Missing or inconsistent US TV chart title, position or date");
   }
-  if (
-    validity.validThrough &&
-    currentDay > getStartOfUtcDay(validity.validThrough)
-  ) {
-    return false;
-  }
-  return true;
-}
-
-function extractSourceBackedCurrentDemandTitles(source, now) {
-  const demandSourceIds = new Set(
-    extractQuotedStrings(
-      source.match(
-        /export const HOME_EDITORIAL_DEMAND_SOURCE_IDS[^=]*= \[([\s\S]*?)\];/,
-      )?.[1] ?? "",
-    ),
-  );
-  const validityByTitle = extractCurrentDemandValidityByTitle(source);
-  const titles = new Set();
-
-  [...source.matchAll(/^\s{2}((?:"(?:\\.|[^"])*")|[A-Za-z][A-Za-z0-9_]*):\s*\{([\s\S]*?)^\s{2}\},/gm)]
-    .forEach((match) => {
-      const title = decodeObjectKey(match[1]);
-      const block = match[2];
-      if (extractStringProperty(block, "rationale") !== "current_demand") return;
-      if (!isTitleActiveOn(title, validityByTitle, now)) return;
-      const sourceIds = extractTitleArray(block, "sourceIds");
-      if (sourceIds.some((sourceId) => demandSourceIds.has(sourceId))) {
-        titles.add(title);
-      }
-    });
-
-  return [...titles];
-}
-
-function extractChartSnapshot(source) {
-  const chartMatch = source.match(
-    new RegExp(
-      `export const ${CHART_CONST_NAME} = \\{([\\s\\S]*?)\\n\\} as const;`,
-    ),
-  );
-  if (!chartMatch) {
-    throw new Error(`Could not find ${CHART_CONST_NAME} in ${SEEDS_PATH}`);
-  }
-
-  const chartBlock = chartMatch[1];
-  const checkedAt = extractStringProperty(chartBlock, "checkedAt");
-  const maxAgeDays = extractNumberProperty(chartBlock, "maxAgeDays");
-  const sourceId = extractStringProperty(chartBlock, "sourceId");
-  const titles = extractTitleArray(chartBlock, "titles");
-  const alternateTitleOrders = extractNestedTitleArrays(
-    chartBlock,
-    "alternateTitleOrders",
-  );
-  if (
-    !checkedAt ||
-    !sourceId ||
-    typeof maxAgeDays !== "number" ||
-    !Number.isFinite(maxAgeDays) ||
-    titles.length === 0
-  ) {
-    throw new Error("The checked-in JustWatch chart snapshot is incomplete");
-  }
-
-  const sourceMatch = source.match(
-    new RegExp(`${escapeRegex(sourceId)}:\\s*\\{([\\s\\S]*?)\\n\\s*\\},`),
-  );
-  if (!sourceMatch) {
-    throw new Error(`${sourceId} is missing from HOME_EDITORIAL_RESEARCH_SOURCES`);
-  }
-
-  const sourceBlock = sourceMatch[1];
-  const sourceUrl = extractStringProperty(sourceBlock, "url");
-  const sourceCheckedAt = extractStringProperty(sourceBlock, "checkedAt");
-  if (!sourceUrl || !sourceCheckedAt) {
-    throw new Error(`${sourceId} is missing url or checkedAt metadata`);
-  }
-  if (sourceCheckedAt !== checkedAt) {
-    throw new Error(
-      `${sourceId} checkedAt (${sourceCheckedAt}) does not match chart checkedAt (${checkedAt})`,
-    );
-  }
-
-  return {
-    checkedAt,
-    maxAgeDays,
-    sourceCheckedAt,
-    sourceId,
-    sourceUrl,
-    titles,
-    acceptedTitleOrders: [titles, ...alternateTitleOrders],
-  };
+  return { titles: rows.map((row) => row.title), updatedAt: rows[0].updatedAt };
 }
 
 function extractJustWatchDailyTvChart(html) {
+  const nuxt = html.match(/<script\b[^>]*\bid=["']__NUXT_DATA__["'][^>]*>([\s\S]*?)<\/script>/i);
+  if (nuxt) return readNuxtChart(nuxt[1]);
   const edgeMatches = [
     ...html.matchAll(
       /\.edges\.(\d+)"[\s\S]{0,700}?"node":\{"type":"id","generated":false,"id":"([^"]+)"/g,
@@ -314,13 +200,20 @@ function getAuditNow() {
 }
 
 async function main() {
-  const source = await readFile(SEEDS_PATH, "utf8");
-  const snapshot = extractChartSnapshot(source);
   const auditNow = getAuditNow();
-  const acceptedSourceBackedTitles = new Set([
-    ...snapshot.acceptedTitleOrders.flat(),
-    ...extractSourceBackedCurrentDemandTitles(source, auditNow),
-  ]);
+  const chart = getHomeEditorialDailyChart(auditNow);
+  const source = HOME_EDITORIAL_RESEARCH_SOURCES[chart.sourceId];
+  if (!source?.url || source.checkedAt !== chart.checkedAt || new Set(chart.titles).size !== 10) {
+    throw new Error("Chart source, date or title count is invalid");
+  }
+  const snapshot = {
+    ...chart, sourceUrl: source.url, acceptedTitleOrders: [chart.titles, ...chart.alternateTitleOrders],
+  };
+  const acceptedSourceBackedTitles = new Set(
+    getHomeEditorialSeedEntriesByRationale("current_demand", auditNow)
+      .filter(({ provenance }) => provenance.sourceIds.some((id) => HOME_EDITORIAL_DEMAND_SOURCE_IDS.includes(id)))
+      .map(({ title }) => title),
+  );
   const freshnessError = getSnapshotFreshnessError(
     snapshot,
     auditNow,
@@ -336,6 +229,7 @@ async function main() {
   const liveChart = extractJustWatchDailyTvChart(
     await fetchLiveChartHtml(snapshot.sourceUrl),
   );
+  if (new Set(liveChart.titles).size !== 10) throw new Error("Duplicate titles in US daily TV chart");
   const liveFreshnessError = getLiveChartFreshnessError(liveChart, auditNow);
   if (liveFreshnessError) {
     console.error("Home current-demand audit failed:");

@@ -10,16 +10,18 @@ import {
   getHomeEditorialSeedEntries,
   getHomeEditorialSeedItemByTitle,
   getHomeEditorialSeedItems,
-  getHomeEditorialSeedProvenance,
+  getHomeEditorialSeedProvenance as provenanceAt,
   getHomeEditorialSeedTitles,
   HOME_EDITORIAL_DEMAND_SOURCE_IDS,
-  HOME_EDITORIAL_JUSTWATCH_DAILY_TV_CHART,
-  HOME_EDITORIAL_JUSTWATCH_DAILY_TV_CHART_TITLES,
+  getHomeEditorialDailyChart,
   HOME_EDITORIAL_RESEARCH_SOURCES,
-  HOME_EDITORIAL_SEED_VALID_THROUGH_DATES,
+  getHomeEditorialValidThrough,
   type HomeEditorialSeedGroup,
   isHomeEditorialSeedGroupFresh,
 } from "../lib/homeEditorialSeeds";
+
+// These provenance assertions replay the original May–July catalog.
+const getHomeEditorialSeedProvenance = (title: string) => provenanceAt(title, "2026-07-02");
 
 const SEED_GROUPS: HomeEditorialSeedGroup[] = ["newOrBack", "quality", "quick"];
 const MIN_RESEARCH_DATE = Date.parse("2026-05-28T00:00:00.000Z");
@@ -31,6 +33,29 @@ function expectRecentResearchDate(value: string | undefined) {
 }
 
 describe("home editorial seeds", () => {
+  it("isolates returning titles by edition and retires daily labels before weekly evidence", () => {
+    const now = "2026-12-13";
+    const chart = getHomeEditorialDailyChart(now);
+    expect(chart.titles).toHaveLength(10);
+    expect(auditHomeEditorialSeeds(now)).toMatchObject({
+      healthy: true, activeCurrentDemandCount: 10, activeCurrentDemandPlatformCount: 7,
+      activeCurrentDemandPrimaryGenreCount: 7, activeCurrentDemandNonfictionCount: 1,
+    });
+    expect(getHomeEditorialDailyChartRank("FROM", "2026-07-02")).toBe(4);
+    expect(getHomeEditorialDailyChartRank("FROM", now)).toBe(3);
+    expect(getHomeEditorialDailyChartRank("FROM", "2026-12-14")).toBeNull();
+    expect(getHomeEditorialDemandConfidenceScore("FROM", "2026-12-14")).toBeGreaterThan(0);
+    expect(getHomeEditorialDemandConfidenceScore("FROM", "2026-12-21")).toBe(0);
+    expect(getHomeEditorialCurrentDemandSeedItems("2026-12-21")).toHaveLength(0);
+    expect(auditHomeEditorialSeeds("2026-12-21").healthy).toBe(false);
+    for (const title of chart.titles) {
+      expect(provenanceAt(title, now)?.sourceIds).toContain(chart.sourceId);
+      expect(getHomeEditorialSeedItemByTitle(title, now)?.externalSource).toBe("tmdb");
+    }
+    expect(getHomeEditorialProviderSeedItems("apple_tv", now).map((row) => row.title))
+      .toEqual(["12 12 12", "Nocturne", "Bad Monkey"]);
+  });
+
   it("provides current fallback seeds during their explicit freshness window", () => {
     expect(getHomeEditorialSeedTitles("newOrBack", "2026-05-28")).toContain("Dutton Ranch");
     expect(getHomeEditorialSeedTitles("newOrBack", "2026-05-28")).toContain("Spider-Noir");
@@ -85,7 +110,7 @@ describe("home editorial seeds", () => {
   });
 
   it("keeps the new/back fallback on a review window with title-level freshness gates", () => {
-    expect(HOME_EDITORIAL_SEED_VALID_THROUGH_DATES.newOrBack).toBe("2026-07-12");
+    expect(getHomeEditorialValidThrough("2026-07-02").newOrBack).toBe("2026-07-12");
     expect(isHomeEditorialSeedGroupFresh("newOrBack", "2026-07-12T12:00:00.000Z")).toBe(true);
     expect(isHomeEditorialSeedGroupFresh("newOrBack", "2026-07-13T00:00:00.000Z")).toBe(false);
 
@@ -820,24 +845,24 @@ describe("home editorial seeds", () => {
     expect(demandTitles.slice(0, 8)).toEqual(
       expect.arrayContaining(["Spider-Noir", "Hacks", "The Boroughs"]),
     );
-    expect(getHomeEditorialDemandConfidenceScore("The Beauty")).toBeGreaterThan(
-      getHomeEditorialDemandConfidenceScore("For All Mankind"),
+    expect(getHomeEditorialDemandConfidenceScore("The Beauty", "2026-05-30")).toBeGreaterThan(
+      getHomeEditorialDemandConfidenceScore("For All Mankind", "2026-05-30"),
     );
-    expect(getHomeEditorialDemandConfidenceScore("Spider-Noir")).toBeGreaterThan(
-      getHomeEditorialDemandConfidenceScore("Man on Fire"),
+    expect(getHomeEditorialDemandConfidenceScore("Spider-Noir", "2026-05-30")).toBeGreaterThan(
+      getHomeEditorialDemandConfidenceScore("Man on Fire", "2026-05-30"),
     );
-    expect(getHomeEditorialDemandConfidenceScore("Hacks")).toBeGreaterThan(
-      getHomeEditorialDemandConfidenceScore("Man on Fire"),
+    expect(getHomeEditorialDemandConfidenceScore("Hacks", "2026-05-30")).toBeGreaterThan(
+      getHomeEditorialDemandConfidenceScore("Man on Fire", "2026-05-30"),
     );
   });
 
-  it("keeps the current JustWatch daily top 10 machine-readable and fully covered", () => {
-    const chartTitles = [...HOME_EDITORIAL_JUSTWATCH_DAILY_TV_CHART_TITLES];
+  it("keeps the July JustWatch daily top 10 machine-readable and fully covered", () => {
+    const chartTitles = [...getHomeEditorialDailyChart("2026-07-02").titles];
     const activeDemandTitles = new Set(
       getHomeEditorialCurrentDemandSeedItems("2026-07-02").map((item) => item.title),
     );
 
-    expect(HOME_EDITORIAL_JUSTWATCH_DAILY_TV_CHART).toMatchObject({
+    expect(getHomeEditorialDailyChart("2026-07-02")).toMatchObject({
       checkedAt: "2026-07-02",
       country: "US",
       maxAgeDays: 7,
@@ -858,18 +883,18 @@ describe("home editorial seeds", () => {
     ]);
     chartTitles.forEach((title, index) => {
       expect(activeDemandTitles.has(title)).toBe(true);
-      expect(getHomeEditorialDailyChartRank(title)).toBe(index + 1);
+      expect(getHomeEditorialDailyChartRank(title, "2026-07-02")).toBe(index + 1);
       expect(getHomeEditorialSeedProvenance(title)?.sourceIds).toContain(
         "justwatch_us_daily_streaming_charts_jul2",
       );
     });
     expect(getHomeEditorialDailyChartRank("Not Suitable for Work")).toBeNull();
     expect(getHomeEditorialDailyChartRank("For All Mankind")).toBeNull();
-    expect(getHomeEditorialDemandConfidenceScore("Widow's Bay")).toBeGreaterThan(
-      getHomeEditorialDemandConfidenceScore("For All Mankind"),
+    expect(getHomeEditorialDemandConfidenceScore("Widow's Bay", "2026-07-02")).toBeGreaterThan(
+      getHomeEditorialDemandConfidenceScore("For All Mankind", "2026-07-02"),
     );
-    expect(getHomeEditorialDemandConfidenceScore("FROM")).toBeGreaterThan(
-      getHomeEditorialDemandConfidenceScore("The Boys"),
+    expect(getHomeEditorialDemandConfidenceScore("FROM", "2026-07-02")).toBeGreaterThan(
+      getHomeEditorialDemandConfidenceScore("The Boys", "2026-07-02"),
     );
     expect(auditHomeEditorialSeeds("2026-07-02T12:00:00.000Z").findings).not.toEqual(
       expect.arrayContaining([
@@ -908,7 +933,7 @@ describe("home editorial seeds", () => {
           detail: expect.stringContaining(
             "Affected daily-chart titles: Widow's Bay, The Bear",
           ),
-          expiringTitles: [...HOME_EDITORIAL_JUSTWATCH_DAILY_TV_CHART_TITLES],
+          expiringTitles: [...getHomeEditorialDailyChart("2026-07-02").titles],
           findings: [
             expect.objectContaining({
               issue: "daily_chart_snapshot_stale",

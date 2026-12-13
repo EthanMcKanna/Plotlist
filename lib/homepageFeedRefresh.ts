@@ -12,8 +12,7 @@ import {
   getHomeEditorialSeedItems,
   getHomeEditorialPlatformKeyByTitle,
   HOME_EDITORIAL_RESEARCH_SOURCES,
-  HOME_EDITORIAL_JUSTWATCH_DAILY_TV_CHART,
-  HOME_EDITORIAL_JUSTWATCH_DAILY_TV_CHART_TITLES,
+  getHomeEditorialDailyChart,
 } from "./homeEditorialSeeds";
 import type { HomeCuratedEditAuditReport } from "./homeCuratedEdits";
 import {
@@ -274,7 +273,7 @@ function getSurfaceFallbackSignalScore(
 ) {
   const demandBoost = Math.min(
     120,
-    Math.floor(getHomeEditorialDemandConfidenceScore(item.title) / 2),
+    Math.floor(getHomeEditorialDemandConfidenceScore(item.title, now) / 2),
   );
   if (hasChartOnlyHomeSignal(item)) return 84 + demandBoost;
   if (hasReleaseWindowHomeSignal(item)) {
@@ -852,7 +851,7 @@ export function getHomepageFeedRefreshFreshnessSummary(
   refreshedAt: number | string | Date,
   editorialAudit?: HomeEditorialSeedAuditReport,
 ): HomepageFeedRefreshFreshnessSummary {
-  const chart = HOME_EDITORIAL_JUSTWATCH_DAILY_TV_CHART;
+  const chart = getHomeEditorialDailyChart(refreshedAt);
   const chartSource = HOME_EDITORIAL_RESEARCH_SOURCES[chart.sourceId];
   const checkedAt = getStartOfUtcDate(chart.checkedAt);
   const currentDay = getStartOfUtcDate(refreshedAt);
@@ -1198,10 +1197,10 @@ export function buildHomepageFeedRefreshCronSummary(
       }),
       refreshedAt,
       {
-        demandChartTitles: HOME_EDITORIAL_JUSTWATCH_DAILY_TV_CHART_TITLES,
+        demandChartTitles: getHomeEditorialDailyChart(refreshedAt).titles,
         maxTitleAppearances: 3,
         minDemandChartTitleCount:
-          HOME_EDITORIAL_JUSTWATCH_DAILY_TV_CHART_TITLES.length,
+          getHomeEditorialDailyChart(refreshedAt).titles.length,
         minActiveSections: 9,
         minProviderRooms: 4,
         minSignalPlatformCount: 5,
