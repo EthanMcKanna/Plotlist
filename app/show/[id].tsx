@@ -25,7 +25,6 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import * as Haptics from "expo-haptics";
 import {
   fetchActionQuery,
-  useAction,
   useActionQuery,
   useAuth,
   useMutation,
