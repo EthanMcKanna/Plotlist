@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef } from "react";
 
 import { api } from "./plotlist/api";
 import { useActionQuery } from "./plotlist/react";
@@ -20,14 +20,19 @@ export function useSearchResults(
     ready ? (mode === "shows" ? { text } : { query: text, limit: 20 }) : "skip",
     { staleTime: CACHE_MS, gcTime: CACHE_MS, retry: false },
   );
-  const [last, setLast] = useState(EMPTY);
+  // The query already owns the result. Keep only a fallback for a debounce
+  // or failed refresh, without a second render on every response.
+  const previous = useRef<{ mode: typeof mode; query: string; rows: any[] } | null>(null);
+  const rows = Array.isArray(result.data) ? result.data : undefined;
   useEffect(() => {
-    if (!enabled) setLast(EMPTY);
-    else if (Array.isArray(result.data)) setLast({ query: text, rows: result.data });
-  }, [enabled, result.data, text]);
+    if (!enabled || previous.current?.mode !== mode) previous.current = null;
+    if (enabled && rows) previous.current = { mode, query: text, rows };
+  }, [enabled, mode, rows, text]);
 
+  const fallback = enabled && previous.current?.mode === mode ? previous.current : EMPTY;
   return {
-    ...(enabled ? last : EMPTY),
+    query: rows ? text : fallback.query,
+    rows: rows ?? fallback.rows,
     busy: enabled && (!ready || result.isLoading),
     error: ready && result.isError ? result.error : null,
     retry: result.refetch,

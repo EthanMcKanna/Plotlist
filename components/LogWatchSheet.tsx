@@ -721,6 +721,7 @@ function OpenLogWatchSheet({
               return (
                 <Pressable
                   key={emoji}
+                  accessibilityRole="button"
                   accessibilityLabel={`React with ${emoji}`}
                   accessibilityState={{ selected: active }}
                   onPress={() => {
@@ -733,8 +734,9 @@ function OpenLogWatchSheet({
                     borderWidth: 1,
                     borderColor: active ? accent.rgba(500, 0.45) : "rgba(255,255,255,0.08)",
                     backgroundColor: active ? accent.rgba(500, 0.16) : "rgba(255,255,255,0.03)",
-                    height: 40,
-                    width: 40,
+                    height: 44,
+                    flexBasis: "21%",
+                    flexGrow: 1,
                   }}
                 >
                   <Text style={{ fontSize: 18 }}>{emoji}</Text>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Platform,
@@ -9,7 +9,7 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { router } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
@@ -38,7 +38,7 @@ import {
 import { type AccentTheme } from "../lib/appearance";
 import { useAccent } from "../lib/appearanceStore";
 import { api } from "../lib/plotlist/api";
-import { useAuth, useAction, useMutation, useQuery } from "../lib/plotlist/react";
+import { useAuth, useAction, useActionQuery, useMutation, useQuery } from "../lib/plotlist/react";
 import { notify, notifyError } from "../lib/dialogs";
 import { withAlpha } from "../lib/genreExplorer";
 import { guardedPush } from "../lib/navigation";
@@ -657,7 +657,7 @@ export default function AskPlotlistScreen() {
   const { isAuthenticated, isLoading: authLoading } = useAuth();
   const insets = useSafeAreaInsets();
   const askPlotlist = useAction(api.embeddings.askPlotlist);
-  const searchMemory = useAction(api.embeddings.searchMemory);
+  const { q } = useLocalSearchParams<{ q?: string }>();
   const createFromVibe = useMutation(api.lists.createFromVibe);
   const askStatus = useQuery(api.embeddings.getAskStatus, isAuthenticated ? {} : "skip") as
     | { isPro: boolean; remaining: number | null }
@@ -667,23 +667,46 @@ export default function AskPlotlistScreen() {
   const [time, setTime] = useState<AskTimeChipId | null>(null);
   const [mood, setMood] = useState<AskMoodChipId | null>(null);
   const [onMyServices, setOnMyServices] = useState(false);
-  const [text, setText] = useState("");
+  // Keep the two tasks independent. Search can supply an initial description
+  // but only a deliberate submission may spend a discovery ask.
+  const [description, setDescription] = useState(() => typeof q === "string" ? q.slice(0, 400) : "");
+  const [memoryText, setMemoryText] = useState("");
+  const isDiscover = mode === "discover";
+  const text = isDiscover ? description : memoryText;
+  const setText = isDiscover ? setDescription : setMemoryText;
   const [focused, setFocused] = useState(false);
-  const [loading, setLoading] = useState(false);
+  const [findingPicks, setFindingPicks] = useState(false);
   const [refiningChip, setRefiningChip] = useState<string | null>(null);
-  const [result, setResult] = useState<AskResult | null>(null);
-  const [memoryResult, setMemoryResult] = useState<MemoryResult | null>(null);
+  const [lastAsk, setLastAsk] = useState<{
+    input: string; result: AskResult; excluded: string[];
+  } | null>(null);
+  const request = useMemo(
+    () => ({ text: description.trim() || undefined, chips: { time, mood, onMyServices } }),
+    [description, time, mood, onMyServices],
+  );
+  const input = JSON.stringify(request);
+  const result = lastAsk?.input === input ? lastAsk.result : null;
+  const [memoryRequest, setMemoryRequest] = useState<{
+    text: string; utcOffsetMinutes: number;
+  } | null>(null);
+  const memoryActive = !isDiscover && isAuthenticated && memoryRequest?.text === memoryText.trim();
+  const memory = useActionQuery(
+    api.embeddings.searchMemory,
+    memoryActive && memoryRequest ? memoryRequest : "skip",
+    { staleTime: 60_000, gcTime: 5 * 60_000, retry: false },
+  );
+  const memoryResult = memory.data as MemoryResult | undefined;
+  const loading = isDiscover ? findingPicks : memory.isLoading;
   const [savedList, setSavedList] = useState<{ listId: string; title: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [remainingOverride, setRemainingOverride] = useState<number | null | undefined>(undefined);
   const busyRef = useRef(false);
-  const lastAsk = useRef<{ input: string; constraints?: AskConstraintsPayload; excluded: string[] } | null>(null);
   const scrollRef = useRef<ScrollView>(null);
   const inputRef = useRef<TextInput>(null);
   // Set when a fresh ask/search succeeds so the results block scrolls itself
   // into view once it has laid out. Refinements skip it — you're already
   // looking at the list.
-  const pendingScrollRef = useRef(false);
+  const pendingScrollRef = useRef<AskMode | null>(null);
   const resultsYRef = useRef(0);
 
   const isPro = askStatus?.isPro === true;
@@ -695,44 +718,41 @@ export default function AskPlotlistScreen() {
   // re-lays-out and only the state effect fires. Whichever runs first with a
   // measured offset wins; the pending flag keeps it to one scroll.
   const scrollToResults = useCallback(() => {
-    if (!pendingScrollRef.current || resultsYRef.current <= 0) return;
-    pendingScrollRef.current = false;
+    if (pendingScrollRef.current !== mode || resultsYRef.current <= 0) return;
+    pendingScrollRef.current = null;
     scrollRef.current?.scrollTo({ y: Math.max(0, resultsYRef.current - 16), animated: true });
-  }, []);
+  }, [mode]);
 
   useEffect(() => {
-    if (!pendingScrollRef.current) return;
+    if (pendingScrollRef.current !== mode || !(isDiscover ? result : memoryResult)) return;
     const timer = setTimeout(scrollToResults, 120);
     return () => clearTimeout(timer);
-  }, [result, memoryResult, scrollToResults]);
+  }, [isDiscover, mode, result, memoryResult, scrollToResults]);
 
   const runAsk = useCallback(
     async (args: { refinement?: string; sessionId?: string; excludeShowIds?: string[] } = {}) => {
-      if (busyRef.current) return;
+      if (busyRef.current || saving) return;
       busyRef.current = true;
       const isRefinement = Boolean(args.refinement);
       if (isRefinement) {
         setRefiningChip(args.refinement!);
       } else {
-        setLoading(true);
+        pendingScrollRef.current = "discover";
+        setFindingPicks(true);
       }
       try {
-        const request = { text: text.trim() || undefined, chips: { time, mood, onMyServices } };
-        const input = JSON.stringify(request);
-        const prior = isRefinement && lastAsk.current?.input === input ? lastAsk.current : null;
+        const prior = isRefinement && lastAsk?.input === input ? lastAsk : null;
         // Current picks come first so "More like #1" always refers to
         // the card on screen. Retain exclusions across successive rounds.
         const excluded = [...new Set([...(args.excludeShowIds ?? []), ...(prior?.excluded ?? [])])].slice(0, 24);
         const response = (await askPlotlist({
           ...request, ...args,
           excludeShowIds: excluded,
-          priorConstraints: prior?.constraints,
+          priorConstraints: prior?.result.constraints,
         })) as AskResult;
-        lastAsk.current = { input, constraints: response.constraints, excluded };
-        setResult(response);
+        setLastAsk({ input, result: response, excluded });
         setSavedList(null);
         setRemainingOverride(response.remaining);
-        if (!isRefinement) pendingScrollRef.current = true;
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       } catch (error) {
         const code = (error as { code?: string })?.code ?? "";
@@ -741,7 +761,7 @@ export default function AskPlotlistScreen() {
           const outcome = await presentProPaywall();
           if (outcome === "purchased" || outcome === "restored") {
             busyRef.current = false;
-            setLoading(false);
+            setFindingPicks(false);
             setRefiningChip(null);
             await runAsk(args);
             return;
@@ -751,11 +771,11 @@ export default function AskPlotlistScreen() {
         }
       } finally {
         busyRef.current = false;
-        setLoading(false);
+        setFindingPicks(false);
         setRefiningChip(null);
       }
     },
-    [askPlotlist, text, time, mood, onMyServices],
+    [askPlotlist, input, lastAsk, request, saving],
   );
 
   const handleRefine = useCallback(
@@ -771,34 +791,22 @@ export default function AskPlotlistScreen() {
     [result, runAsk],
   );
 
-  const runMemorySearch = useCallback(
-    async (overrideText?: string) => {
-      const query = (overrideText ?? text).trim();
-      if (busyRef.current || query.length < 2) return;
-      busyRef.current = true;
-      setLoading(true);
-      try {
-        const response = (await searchMemory({
-          text: query,
-          utcOffsetMinutes: -new Date().getTimezoneOffset(),
-        })) as MemoryResult;
-        setMemoryResult(response);
-        pendingScrollRef.current = true;
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      } catch {
-        notifyError("Couldn't search your history", "Something went wrong. Try again in a moment.");
-      } finally {
-        busyRef.current = false;
-        setLoading(false);
-      }
-    },
-    [searchMemory, text],
-  );
+  const runMemorySearch = (overrideText?: string) => {
+    const query = (overrideText ?? memoryText).trim().slice(0, 300);
+    if (query.length < 2) return;
+    pendingScrollRef.current = "memory";
+    if (memoryActive && memoryRequest?.text === query) {
+      if (memory.isError) memory.refetch();
+      else if (memoryResult) scrollToResults();
+      return;
+    }
+    setMemoryRequest({ text: query, utcOffsetMinutes: -new Date().getTimezoneOffset() });
+  };
 
   // "Save this vibe" → a smart list that keeps updating as new shows are
   // ingested. Pro-only server-side; the paywall handles the upsell.
   const handleSaveVibe = useCallback(async () => {
-    if (saving || !result?.constraints) return;
+    if (saving || busyRef.current || !result?.constraints) return;
     if (savedList) {
       guardedPush(`/list/${savedList.listId}`);
       return;
@@ -807,7 +815,7 @@ export default function AskPlotlistScreen() {
     setSaving(true);
     try {
       const saved = (await createFromVibe({
-        query: (result.displayQuery || text.trim() || "My vibe").slice(0, 300),
+        query: (result.displayQuery || description.trim() || "My vibe").slice(0, 300),
         constraints: result.constraints,
       })) as { listId: string; added: number; title: string };
       setSavedList({ listId: saved.listId, title: saved.title });
@@ -829,26 +837,23 @@ export default function AskPlotlistScreen() {
     } finally {
       setSaving(false);
     }
-  }, [saving, savedList, result, createFromVibe, text]);
+  }, [saving, savedList, result, createFromVibe, description]);
 
   const appendTimeToken = useCallback((token: string) => {
     lightHaptic();
-    setText((current) => {
+    setMemoryText((current) => {
       const trimmed = current.trim();
       if (trimmed.toLowerCase().includes(token)) return current;
-      return trimmed.length > 0 ? `${trimmed} ${token}` : token;
+      return trimmed.length > 0 ? `${trimmed.slice(0, 299 - token.length)} ${token}` : token;
     });
   }, []);
 
-  const fillPrompt = useCallback(
-    (prompt: string, andRun: boolean) => {
-      lightHaptic();
-      setText(prompt);
-      if (andRun) void runMemorySearch(prompt);
-      else inputRef.current?.focus();
-    },
-    [runMemorySearch],
-  );
+  const fillPrompt = (prompt: string, andRun: boolean) => {
+    lightHaptic();
+    setText(prompt);
+    if (andRun) runMemorySearch(prompt);
+    else inputRef.current?.focus();
+  };
 
   if (!authLoading && !isAuthenticated) {
     return (
@@ -865,8 +870,7 @@ export default function AskPlotlistScreen() {
     );
   }
 
-  const anyBusy = loading || refiningChip !== null;
-  const isDiscover = mode === "discover";
+  const anyBusy = loading || (isDiscover && (refiningChip !== null || saving));
   const modeColor = isDiscover ? accent.ramp[400] : MEMORY_AMBER;
   const glowColor = isDiscover ? accent.rgba(500, 0.1) : memoryRgba(0.09);
   // Discover can run on chips alone; history needs something to match against.
@@ -929,7 +933,11 @@ export default function AskPlotlistScreen() {
         </Text>
 
         <View className="mt-4">
-          <ModeSwitch mode={mode} accent={accent} onChange={setMode} />
+          <ModeSwitch mode={mode} accent={accent} onChange={(next) => {
+            pendingScrollRef.current = null;
+            resultsYRef.current = 0;
+            setMode(next);
+          }} />
         </View>
 
         {/* The composer leads. It sits high enough that the ScrollView's
@@ -955,7 +963,11 @@ export default function AskPlotlistScreen() {
           <TextInput
             ref={inputRef}
             value={text}
-            onChangeText={setText}
+            maxLength={isDiscover ? 400 : 300}
+            onChangeText={(value) => {
+              pendingScrollRef.current = null;
+              setText(value);
+            }}
             onFocus={() => setFocused(true)}
             onBlur={() => setFocused(false)}
             placeholder={
@@ -1154,6 +1166,21 @@ export default function AskPlotlistScreen() {
             the page column, so its layout.y is the scroll offset. Measured on
             a child inside it, layout.y would be relative to that animated
             parent, i.e. always 0. */}
+        {memoryActive && memory.isError && !memoryResult ? (
+          <View className="mt-6">
+            <Text accessibilityRole="alert" className="text-sm text-text-secondary">
+              Couldn't search your history. Your description is still here.
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => runMemorySearch()}
+              className="min-h-[44px] justify-center self-start"
+            >
+              <Text className="text-sm font-bold" style={{ color: MEMORY_AMBER_TEXT }}>Retry</Text>
+            </Pressable>
+          </View>
+        ) : null}
+
         {!loading && !isDiscover && memoryResult ? (
           <Animated.View
             entering={FadeInDown.duration(300)}

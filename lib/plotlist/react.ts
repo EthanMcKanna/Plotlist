@@ -63,7 +63,7 @@ function queryKeyFor<Query extends PlotlistFunctionReference<"query">>(
 // `null` keeps the old full-cache behavior; unknown domains also fall back
 // to it so a new mutation can never silently under-invalidate.
 //
-// Entries are query namespaces; a `-ns:fn` entry carves one query out of a
+// Entries are query namespaces or exact names; a `-ns:fn` entry carves one query out of a
 // listed namespace. Those carve-outs are the surfaces a mutation already
 // patches optimistically and that must not re-rank under the user's finger
 // (people discovery on a follow, review lists on a like).
@@ -77,7 +77,7 @@ function queryKeyFor<Query extends PlotlistFunctionReference<"query">>(
 // viewer's progress. People discovery can refresh on its own stale interval.
 const TRACKING_READS = [
   "episodeProgress", "watchStates", "watchLogs", "watchStats", "users",
-  "-users:getShowsById", "-users:search", "-users:suggested", "releaseCalendar", "catchup",
+  "-users:getShowsById", "-users:search", "-users:suggested", "releaseCalendar", "catchup", "embeddings:searchMemory",
 ];
 
 const MUTATION_INVALIDATION_DOMAINS: Record<string, readonly string[] | null> = {
@@ -149,8 +149,8 @@ const MUTATION_INVALIDATION_OVERRIDES: Record<string, readonly string[]> = {
   "users:ensureProfile": [],
   // Edits and deletions only touch the diary and its feed item. Neither
   // changes the canonical progress table used by watch insights.
-  "watchLogs:updateLog": ["watchLogs", "feed", "users", "-users:getShowsById"],
-  "watchLogs:deleteLog": ["watchLogs", "feed", "users", "-users:getShowsById"],
+  "watchLogs:updateLog": ["watchLogs", "feed", "users", "-users:getShowsById", "embeddings:searchMemory"],
+  "watchLogs:deleteLog": ["watchLogs", "feed", "users", "-users:getShowsById", "embeddings:searchMemory"],
 };
 
 function tracksProgress(name: string) {
@@ -178,7 +178,7 @@ function invalidationFilterForMutation(name: string, showId?: string): QueryFilt
       const fnName = key[2];
       if (typeof fnName !== "string" || excludedSet.has(fnName)) return false;
       if (changesAudience && fnName === "shows:getEpisodeFriendWatchers") return true;
-      if (!affectedSet.has(fnName.split(":")[0] ?? "")) return false;
+      if (!affectedSet.has(fnName) && !affectedSet.has(fnName.split(":")[0] ?? "")) return false;
       // Shared rails, counts and paginated lists have no showId, so they
       // always refresh. Only skip detail entries pinned to another show.
       const args = key[3] as { showId?: string } | undefined;

@@ -47,6 +47,7 @@ it("expires affected details and aggregate tracking data, leaving catalog and ot
     seed("watchStats:getInsights"),
     seed("releaseCalendar:getSchedule"),
     seed("catchup:getBrief", "a", "action"),
+    seed("embeddings:searchMemory", undefined, "action"),
   ];
   const retained = [
     seed("watchStates:getForShow", "b"),
@@ -54,6 +55,7 @@ it("expires affected details and aggregate tracking data, leaving catalog and ot
     seed("episodeProgress:getProgressForShow", "b"),
     seed("catchup:getBrief", "b", "action"),
     seed("users:getShowsById"),
+    seed("embeddings:searchByVibe", undefined, "action"),
     seed("users:search"),
     seed("users:suggested"),
     seed("shows:get", "a"),

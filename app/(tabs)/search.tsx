@@ -251,42 +251,32 @@ function SearchScreenContent() {
   const initialQueryParam =
     Platform.OS === "web" && typeof params.q === "string" ? params.q : "";
 
-  const [mode, setMode] = useState<SearchMode>("shows");
+  // Resolve deep links before installing a search observer. A people or
+  // legacy vibe link must never issue a title search for the same query.
+  const modeParam = Array.isArray(params.mode) ? params.mode[0] : params.mode;
+  const [mode, setMode] = useState<SearchMode>(
+    modeParam === "people" || modeParam === "vibe" ? modeParam : "shows",
+  );
   const [query, setQuery] = useState(initialQueryParam);
   const trimmedQuery = getTrimmedSearchQuery(query);
   const [debouncedQuery, setDebouncedQuery] = useState(
     getTrimmedSearchQuery(initialQueryParam),
   );
+  const minLength = mode === "vibe" ? VIBE_QUERY_MIN_LENGTH : SHOW_QUERY_MIN_LENGTH;
   const {
-    rows: vibeResults,
-    query: vibeResultsQuery,
-    busy: isSearchingVibe,
-    error: vibeError,
-    retry: retryVibe,
+    rows: searchRows, query: resultsQuery, busy: searching, error: searchError, retry: retrySearch,
   } = useSearchResults(
-    "vibe",
-    mode === "vibe" && isAuthenticated && trimmedQuery.length >= VIBE_QUERY_MIN_LENGTH,
-    trimmedQuery,
-    debouncedQuery,
-  );
-  const {
-    rows: catalogResults,
-    query: catalogResultsQuery,
-    busy: isSearchingCatalog,
-    error: catalogError,
-    retry: retryCatalog,
-  } = useSearchResults(
-    "shows",
-    mode === "shows" && isAuthenticated && trimmedQuery.length >= SHOW_QUERY_MIN_LENGTH,
+    mode === "vibe" ? "vibe" : "shows",
+    mode !== "people" && isAuthenticated && trimmedQuery.length >= minLength,
     trimmedQuery,
     debouncedQuery,
   );
   const [isFocused, setIsFocused] = useState(false);
   const [sortKey, setSortKey] = useState<CatalogSortKey>("match");
-  const deferredCatalogResults = useDeferredValue(catalogResults);
+  const deferredCatalogResults = useDeferredValue(searchRows);
   const sortedCatalogResults = useMemo(
-    () => sortCatalogResults(deferredCatalogResults, sortKey),
-    [deferredCatalogResults, sortKey],
+    () => mode === "shows" ? sortCatalogResults(deferredCatalogResults, sortKey) : [],
+    [mode, deferredCatalogResults, sortKey],
   );
 
   const catalogViewState = useMemo(
@@ -297,22 +287,22 @@ function SearchScreenContent() {
         debouncedQuery,
         minLength: SHOW_QUERY_MIN_LENGTH,
         isAuthenticated,
-        isSearching: isSearchingCatalog,
+        isSearching: searching,
         resultCount: deferredCatalogResults.length,
-        pendingResultCount: catalogResults.length,
-        resultsQuery: catalogResultsQuery,
-        hasError: Boolean(catalogError),
+        pendingResultCount: searchRows.length,
+        resultsQuery: resultsQuery,
+        hasError: Boolean(searchError),
       }),
     [
       mode,
       query,
       debouncedQuery,
       isAuthenticated,
-      isSearchingCatalog,
+      searching,
       deferredCatalogResults.length,
-      catalogResults.length,
-      catalogResultsQuery,
-      catalogError,
+      searchRows.length,
+      resultsQuery,
+      searchError,
     ],
   );
   const showCatalogPanel =
@@ -336,12 +326,6 @@ function SearchScreenContent() {
   }, [isCatalogEmptySurface]);
 
   /* ── URL param sync ────────────────────────────────────────── */
-
-  const modeParam = useMemo(() => {
-    if (typeof params.mode === "string") return params.mode;
-    if (Array.isArray(params.mode)) return params.mode[0];
-    return undefined;
-  }, [params.mode]);
 
   useEffect(() => {
     if (modeParam === "people") setMode("people");
@@ -542,9 +526,9 @@ function SearchScreenContent() {
   }, []);
 
   const handleRetryCatalogSearch = useCallback(() => {
-    retryCatalog();
+    retrySearch();
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-  }, [retryCatalog]);
+  }, [retrySearch]);
 
   /* ── List renderers ────────────────────────────────────────── */
 
@@ -588,7 +572,7 @@ function SearchScreenContent() {
             query={query}
             inputRef={inputRef}
             isFocused={isFocused}
-            isBusy={catalogViewState.isBusy || isSearchingVibe}
+            isBusy={catalogViewState.isBusy || searching}
             onModeChange={(nextMode) => {
               setMode(nextMode);
               setQuery("");
@@ -699,7 +683,7 @@ function SearchScreenContent() {
             )}
 
             {catalogViewState.surface === "results" &&
-              Boolean(catalogError) && (
+              Boolean(searchError) && (
                 <View className="mb-3">
                   <SearchErrorCard
                     title="Couldn't refresh results"
@@ -721,7 +705,7 @@ function SearchScreenContent() {
               <SearchErrorCard
                 title="Catalog search stalled"
                 description={
-                  catalogError?.message ??
+                  searchError?.message ??
                   "The search service did not return a clean response. Retry keeps your query in place."
                 }
                 onRetry={handleRetryCatalogSearch}
@@ -743,8 +727,12 @@ function SearchScreenContent() {
             ) : showCatalogEmptyState ? (
               <EmptyState
                 icon="search-outline"
-                title="No catalog results"
-                description="Try a different search term."
+                title="No matching titles"
+                description="Try a shorter title, or use the description to find similar shows."
+                action={{
+                  href: { pathname: "/ask", params: { q: trimmedQuery.slice(0, 400) } },
+                  label: "Try in Ask Plotlist",
+                }}
               />
             ) : (
               <SearchLoadingRows />
@@ -847,26 +835,26 @@ function SearchScreenContent() {
                 <SectionLine
                   label="Vibe matches"
                   count={
-                    vibeResults.length > 0 && vibeResultsQuery === debouncedQuery
-                      ? vibeResults.length
+                    searchRows.length > 0 && resultsQuery === debouncedQuery
+                      ? searchRows.length
                       : undefined
                   }
                 />
-                {vibeError ? (
+                {searchError ? (
                   <SearchErrorCard
                     title="Vibe search stalled"
-                    description={vibeError.message}
+                    description={searchError.message}
                     onRetry={() => {
-                      retryVibe();
+                      retrySearch();
                       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                     }}
                   />
-                ) : isSearchingVibe && vibeResults.length === 0 ? (
+                ) : searching && searchRows.length === 0 ? (
                   <SearchLoadingRows />
-                ) : vibeResults.length > 0 ? (
-                  <View style={{ opacity: isSearchingVibe ? 0.6 : 1 }}>
+                ) : searchRows.length > 0 ? (
+                  <View style={{ opacity: searching ? 0.6 : 1 }}>
                     <FlashList
-                      data={vibeResults}
+                      data={searchRows}
                       renderItem={({ item }: { item: any }) => {
                         const showId = getVibeShowId(item);
                         return (
@@ -890,7 +878,7 @@ function SearchScreenContent() {
                       scrollEnabled={false}
                     />
                   </View>
-                ) : vibeResultsQuery === debouncedQuery && !isSearchingVibe ? (
+                ) : resultsQuery === debouncedQuery && !searching ? (
                   <EmptyState
                     icon="search-outline"
                     title="No matches for that vibe"
