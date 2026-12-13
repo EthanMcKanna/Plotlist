@@ -176,6 +176,27 @@ describeSqlite("embedding discovery against the migrated catalog", () => {
     expect(annCalls).toBe(1);
   });
 
+  it("suppresses bare duplicate records while retaining remakes, foreign editions and real namesakes", async () => {
+    sqlite.exec(`
+      update shows set title='The Office', search_text='the office', original_language='en', origin_countries='["US"]'
+        where id in ('s0','s1','s2','s3','s4');
+      update shows set tmdb_vote_count=0, genre_ids='[]' where id in ('s1','s2','s3');
+      update shows set year=2001 where id='s2';
+      update shows set origin_countries='["GB"]' where id='s3';
+    `);
+    neighbors = 5;
+    const similar = await actionHandlers["embeddings:getSimilarShows"]({
+      req, args: { showId: "s0", limit: 3 },
+    }) as { showId: string }[];
+    expect(similar.map((row) => row.showId).sort()).toEqual(["s2", "s3", "s4"]);
+    const search = await actionHandlers["shows:searchCatalog"]({
+      req, args: { text: "The Office", limit: 4 },
+    }) as { showId: string }[];
+    expect(search.map((row) => row.showId).sort()).toEqual(["s0", "s2", "s3", "s4"]);
+    const vibe = await discoverShows({ vector: [1, 0, 0], constraints: { semanticQuery: "workplace comedy" }, limit: 5 });
+    expect(vibe.ranked.map((row) => row.showId).sort()).toEqual(["s0", "s2", "s3", "s4"]);
+  });
+
   it("keeps sparse neighbors and supplements them without repeating the source or the same external id", async () => {
     neighbors = 2;
     cache(0, { recommendations: { results: [0, 1, 2, 2, 3].map((id) => ({ id, poster_path: "/p" })) } });

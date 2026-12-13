@@ -13,7 +13,8 @@ type RpcCacheKind = "query" | "action";
 //     shape (lib/plotlist/homeRailPayload.ts).
 // v4: new Home and semantic ranking, lighter show projections. Do not
 // serve the previous rank order to clients after the release.
-const CACHE_EPOCH = "v4";
+// v5: suppress duplicate catalog records in discovery and search.
+const CACHE_EPOCH = "v5";
 
 const CACHEABLE_RPCS: Record<RpcCacheKind, Record<string, number>> = {
   query: {

@@ -4,6 +4,7 @@ import { applyConstraintFilters, type AskConstraints } from "../../lib/askPlotli
 import { blendQueryWithSeed, describeQuery, rankDiscovery } from "../../lib/plotlist/discoveryRanking";
 import { extractShowRuntimeMinutes } from "../../lib/watchInsights";
 import { db } from "./db";
+import { preferEstablishedShows } from "./catalog-duplicates";
 import { embedSearchQuery } from "./gemini";
 import { fetchShowVectors, getCachedTasteFacets, getFacetsForShows, queryVectorCandidates, vectorsAvailable } from "./recs";
 import { chunkForSqlParams, queryInChunks } from "./sql-dialect";
@@ -158,10 +159,9 @@ export async function discoverShows(args: {
     userId ? loadWatchStatusByShow(userId, ids) : new Map<string, string>(),
     getFacetsForShows(ids),
   ]);
-  const eligible = ids.flatMap((id) => {
-    const row = showsById.get(id);
-    const status = statusByShow.get(id);
-    return row?.title && row.posterUrl && (!status || status === "watchlist") ? [row] : [];
+  const eligible = preferEstablishedShows(ids.flatMap((id) => showsById.get(id) ?? [])).filter((row) => {
+    const status = statusByShow.get(row.id);
+    return row.title && row.posterUrl && (!status || status === "watchlist");
   });
   const needDetails = userId || constraints.maxEpisodeMinutes || constraints.finishedOnly ||
     constraints.airingOnly || constraints.onMyServices;
