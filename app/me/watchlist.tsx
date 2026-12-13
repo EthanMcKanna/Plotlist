@@ -113,40 +113,22 @@ export default function WatchlistScreen() {
     setStatusFilter(parseFilter(params.filter));
   }, [params.filter]);
 
-  const counts = useQuery(
-    api.watchStates.getCounts,
-    isAuthenticated ? {} : "skip"
+  // AuthGate and Home already subscribe to these reconciled counts. Reading
+  // every raw watch state here duplicated that work and could undo corrections
+  // for newly released episodes while the background write was pending.
+  const me = useQuery(api.users.me, isAuthenticated ? {} : "skip");
+  const effectiveCounts = useMemo(
+    () => ({
+      watchlist: me?.countsWatchlist ?? 0,
+      watching: me?.countsWatching ?? 0,
+      caught_up: me?.countsCaughtUp ?? 0,
+      finished: me?.countsFinished ?? 0,
+      paused: me?.countsPaused ?? 0,
+      dropped: me?.countsDropped ?? 0,
+      total: me?.countsTotalShows ?? 0,
+    }),
+    [me],
   );
-  const watchStateItems = useQuery(
-    api.watchStates.listForUser,
-    isAuthenticated ? {} : "skip",
-  );
-  const effectiveCounts = useMemo(() => {
-    if (!Array.isArray(watchStateItems)) {
-      return {
-        watchlist: counts?.watchlist ?? 0,
-        watching: counts?.watching ?? 0,
-        caught_up: counts?.caughtUp ?? 0,
-        finished: counts?.finished ?? 0,
-        paused: counts?.paused ?? 0,
-        dropped: counts?.dropped ?? 0,
-        total: counts?.total ?? 0,
-      };
-    }
-
-    return watchStateItems.reduce(
-      (acc, item: any) => {
-        // Unmigrated rows can still say "completed" — count them as finished.
-        const status = (item.status === "completed" ? "finished" : item.status) as keyof typeof acc;
-        if (status in acc) {
-          acc[status] += 1;
-        }
-        acc.total += 1;
-        return acc;
-      },
-      { watchlist: 0, watching: 0, caught_up: 0, finished: 0, paused: 0, dropped: 0, total: 0 },
-    );
-  }, [counts, watchStateItems]);
 
   const filterOptions = useMemo(
     () => [

@@ -4,6 +4,7 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type RefObject,
 } from "react";
 import {
   Platform,
@@ -23,6 +24,9 @@ import { useIsDesktopWeb } from "../lib/webLayout";
 
 type HorizontalRailProps = {
   children: ReactNode;
+  /** Keep desktop controls beside small tap targets instead of covering them on hover. */
+  sideControls?: boolean;
+  scrollRef?: RefObject<ScrollView | null>;
   contentContainerStyle?: ScrollViewProps["contentContainerStyle"];
   snapToInterval?: number;
   decelerationRate?: ScrollViewProps["decelerationRate"];
@@ -45,6 +49,8 @@ type HorizontalRailProps = {
 // layout events, which go stale when a hidden tab screen is re-shown.
 export function HorizontalRail({
   children,
+  scrollRef: providedRef,
+  sideControls = false,
   contentContainerStyle,
   snapToInterval,
   decelerationRate,
@@ -54,7 +60,10 @@ export function HorizontalRail({
   endReachedThresholdPx = RAIL_REVEAL_THRESHOLD_PX,
 }: HorizontalRailProps) {
   const isDesktopWeb = useIsDesktopWeb();
-  const scrollRef = useRef<ScrollView>(null);
+  const reserveControls = isDesktopWeb && sideControls;
+  const internalRef = useRef<ScrollView>(null);
+  const scrollRef = providedRef ?? internalRef;
+  const [overflow, setOverflow] = useState(false);
   const [hovered, setHovered] = useState(false);
   const [focusWithin, setFocusWithin] = useState(false);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
@@ -77,7 +86,7 @@ export function HorizontalRail({
       getScrollableNode?: () => HTMLElement;
     } | null;
     return ref?.getScrollableNode?.() ?? null;
-  }, []);
+  }, [scrollRef]);
 
   const checkEndReached = useCallback(() => {
     const handler = onEndReachedRef.current;
@@ -99,6 +108,12 @@ export function HorizontalRail({
   const recomputeArrows = useCallback(() => {
     const node = getScrollNode();
     if (!node) return;
+    // Measure against the full wrapper so removing the controls after a
+    // resize doesn't depend on whether the narrower viewport still overflows.
+    if (reserveControls) {
+      const fullWidth = node.parentElement?.clientWidth ?? node.clientWidth;
+      if (fullWidth > 0) setOverflow(node.scrollWidth > fullWidth + 4);
+    }
     const nextLeft = node.scrollLeft > 4;
     const nextRight = node.scrollLeft + node.clientWidth < node.scrollWidth - 4;
     if (nextLeft !== canScrollLeftRef.current) {
@@ -109,7 +124,7 @@ export function HorizontalRail({
       canScrollRightRef.current = nextRight;
       setCanScrollRight(nextRight);
     }
-  }, [getScrollNode]);
+  }, [getScrollNode, reserveControls]);
 
   const scrollByPage = useCallback(
     (direction: 1 | -1) => {
@@ -127,7 +142,7 @@ export function HorizontalRail({
         }
       }, 320);
     },
-    [getScrollNode],
+    [getScrollNode, scrollRef],
   );
 
   const handleScroll = useCallback(
@@ -145,9 +160,10 @@ export function HorizontalRail({
   const handleLayout = useCallback(
     (event: LayoutChangeEvent) => {
       layoutWidthRef.current = event.nativeEvent.layout.width;
+      if (reserveControls) recomputeArrows();
       checkEndReached();
     },
-    [checkEndReached],
+    [checkEndReached, reserveControls, recomputeArrows],
   );
   const handleContentSizeChange = useCallback(
     (contentWidth: number) => {
@@ -172,8 +188,8 @@ export function HorizontalRail({
       snapToInterval={isDesktopWeb ? undefined : snapToInterval}
       snapToAlignment={snapToInterval ? "start" : undefined}
       onScroll={wantsScrollEvents ? handleScroll : undefined}
-      onLayout={onEndReached ? handleLayout : undefined}
-      onContentSizeChange={onEndReached ? handleContentSizeChange : undefined}
+      onLayout={onEndReached || reserveControls ? handleLayout : undefined}
+      onContentSizeChange={onEndReached || reserveControls ? handleContentSizeChange : undefined}
       scrollEventThrottle={64}
     >
       {children}
@@ -182,6 +198,16 @@ export function HorizontalRail({
 
   if (!isDesktopWeb) {
     return rail;
+  }
+
+  if (reserveControls) {
+    return (
+      <View style={[styles.wrap, overflow && styles.gutters]}>
+        {overflow && canScrollLeft ? <RailArrow direction={-1} onPress={scrollByPage} /> : null}
+        {rail}
+        {overflow && canScrollRight ? <RailArrow direction={1} onPress={scrollByPage} /> : null}
+      </View>
+    );
   }
 
   const hoverProps = {
@@ -348,6 +374,9 @@ function RailArrow({
 const styles = StyleSheet.create({
   wrap: {
     position: "relative",
+  },
+  gutters: {
+    paddingHorizontal: 54,
   },
   arrow: {
     alignItems: "center",

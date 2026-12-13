@@ -35,6 +35,20 @@ describe("search requests", () => {
     expect(result.current.rows).toEqual([{ title: "New" }]);
   });
 
+  it("never shows rows from one search mode while the other mode loads", async () => {
+    mockSearch.mockResolvedValueOnce([{ title: "Title match" }])
+      .mockImplementationOnce(() => new Promise(() => {}));
+    const { result, rerender } = renderHook(
+      (mode: "shows" | "vibe") => useSearchResults(mode, true, "small town", "small town"),
+      { initialProps: "shows" as "shows" | "vibe" },
+    );
+    await waitFor(() => expect(result.current.rows).toHaveLength(1));
+    rerender("vibe");
+    expect(result.current.rows).toEqual([]);
+    expect(result.current.busy).toBe(true);
+    expect(mockSearch.mock.calls[1][0]).toEqual({ query: "small town", limit: 20 });
+  });
+
   it("keeps prior hits through an error, supports retry and reuses a cached search", async () => {
     mockSearch
       .mockResolvedValueOnce([{ title: "First" }])

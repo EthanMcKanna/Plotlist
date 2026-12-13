@@ -309,6 +309,32 @@ const homeFacetColumns = {
   createdAt: shows.createdAt,
 };
 
+type FacetRankRow = {
+  facetScore: number;
+  show: Pick<ShowRow,
+    "id" | "title" | "posterUrl" | "tmdbVoteAverage" | "tmdbVoteCount" | "tmdbPopularity" | "year" | "genreIds"
+  >;
+};
+
+function rankFacetRows(rows: FacetRankRow[], limit: number, excludeIds: Set<string>) {
+  const year = new Date().getUTCFullYear();
+  const pool = rows
+    .filter((row) => row.show.posterUrl && row.show.title && !excludeIds.has(row.show.id))
+    .map(({ show, facetScore }) => ({
+      showId: show.id, semanticScore: facetScore,
+      voteAverage: show.tmdbVoteAverage, voteCount: show.tmdbVoteCount,
+      popularity: show.tmdbPopularity, year: show.year, genreIds: show.genreIds,
+    }));
+  // Assigned facets are already calibrated. Preserve that absolute evidence
+  // while separating ties among near-saturated scores and varying genres.
+  const candidates = normalizeSemanticScores(pool).map((entry, i) => ({
+    ...entry, semanticScore: 0.65 * pool[i].semanticScore + 0.35 * entry.semanticScore,
+  }));
+  return rankCandidates(candidates, {
+    limit, semanticWeight: 0.62, diversityStrength: 0.13, nowYear: year,
+  });
+}
+
 async function facetRailItems(
   facetKey: string,
   limit: number,
@@ -323,23 +349,8 @@ async function facetRailItems(
     .orderBy(desc(showFacets.score), showFacets.showId)
     .limit(limit * 5);
 
-  const year = new Date().getUTCFullYear();
-  const pool = rows
-    .filter((row) => row.show.posterUrl && row.show.title && !excludeIds.has(row.show.id))
-    .map(({ show, facetScore }) => ({
-      showId: show.id, semanticScore: facetScore,
-      voteAverage: show.tmdbVoteAverage, voteCount: show.tmdbVoteCount,
-      popularity: show.tmdbPopularity, year: show.year, genreIds: show.genreIds,
-    }));
   const rowsById = new Map(rows.map((row) => [row.show.id, row]));
-  // Assigned facets are already calibrated. Preserve that absolute evidence
-  // while separating ties among near-saturated scores and varying genres.
-  const candidates = normalizeSemanticScores(pool).map((entry, i) => ({
-    ...entry, semanticScore: 0.65 * pool[i].semanticScore + 0.35 * entry.semanticScore,
-  }));
-  return rankCandidates(candidates, {
-    limit, semanticWeight: 0.62, diversityStrength: 0.13, nowYear: year,
-  }).map((pick, index) => {
+  return rankFacetRows(rows, limit, excludeIds).map((pick, index) => {
     const { show } = rowsById.get(pick.showId)!;
     const score = Number(pick.finalScore.toFixed(4));
     return {
@@ -532,23 +543,44 @@ export async function getFacetShows(facetKey: string, limit: number) {
   return { key: def.key, title: def.title, description: def.description, items };
 }
 
-// Poster artwork for category browse cards. One indexed top-N query per facet
-// (show_facets facet_score_idx), so callers batch the keys for a whole group.
+// D1 allows only five terms in a compound SELECT. Drive one indexed
+// top-N lookup per key from a JSON array instead of joining UNION branches.
 export async function getFacetPreviews(facetKeys: string[]) {
-  const validKeys = [...new Set(facetKeys.filter((facetKey) => facetByKey(facetKey)))];
-  return await Promise.all(
-    validKeys.map(async (facetKey) => {
-      const items = await facetRailItems(facetKey, 3, new Set(), true);
-      return {
-        key: facetKey,
-        posters: items
-          .map((item) => item.show.posterUrl)
-          .filter(
-            (url): url is string => typeof url === "string" && url.length > 0,
-          ),
-      };
-    }),
-  );
+  const validKeys = [...new Set(facetKeys.filter((key) => facetByKey(key)))];
+  if (!validKeys.length) return [];
+  const limit = 3;
+  const rows = await db
+    .select({
+      key: sql<string>`pool.facet_key`,
+      facetScore: sql<number>`pool.score`,
+      show: {
+        id: shows.id, title: shows.title, posterUrl: shows.posterUrl,
+        tmdbVoteAverage: shows.tmdbVoteAverage, tmdbVoteCount: shows.tmdbVoteCount,
+        tmdbPopularity: shows.tmdbPopularity, year: shows.year, genreIds: shows.genreIds,
+      },
+    })
+    .from(sql`json_each(${JSON.stringify(validKeys)}) requested
+      cross join ${showFacets} pool on pool.id in (
+        select id from ${showFacets}
+        where facet_key = requested.value
+        order by score desc, show_id limit ${limit * 5}
+      )`)
+    .innerJoin(shows, sql`${shows.id} = pool.show_id`)
+    .orderBy(sql`pool.facet_key, pool.score desc, pool.show_id`);
+  const groups = new Map<string, FacetRankRow[]>();
+  for (const row of rows) {
+    const group = groups.get(row.key) ?? [];
+    group.push(row);
+    groups.set(row.key, group);
+  }
+  return validKeys.map((key) => {
+    const group = groups.get(key) ?? [];
+    const postersById = new Map(group.map(({ show }) => [show.id, show.posterUrl]));
+    const posters = rankFacetRows(group, limit, new Set())
+      .map((item) => postersById.get(item.showId))
+      .filter((url): url is string => Boolean(url));
+    return { key, posters };
+  });
 }
 
 // ── Vibe search ─────────────────────────────────────────────────────────────

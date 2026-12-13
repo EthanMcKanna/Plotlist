@@ -32,6 +32,7 @@ export type HomeSurfaceAuditItem = HomeRailIdentityItem & {
   posterUrl?: string | null;
   backdropUrl?: string | null;
   year?: number | null;
+  releaseDate?: string | null;
   signal?: string | null;
   editorialTier?: "verified_current" | string | null;
   homeScore?: number | null;

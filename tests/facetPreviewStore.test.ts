@@ -4,6 +4,8 @@ import {
   clearFacetPreviewCacheForTests,
   getCachedFacetPosters,
   missingFacetPreviewKeys,
+  loadFacetPreviews,
+  subscribeFacetPosters,
   storeFacetPreviews,
 } from "../lib/facetPreviewStore";
 import { FACET_DEFS } from "../lib/plotlist/facets";
@@ -22,6 +24,41 @@ describe("facetPreviewStore", () => {
       third.key,
     ]);
     expect(missingFacetPreviewKeys(FACET_DEFS, 40)).toHaveLength(40);
+  });
+
+  it("coalesces overlapping requests, updates only interested cards and survives unmount", async () => {
+    const batches: string[][] = [];
+    const fetchPosters = async (keys: string[]) => {
+      batches.push(keys);
+      return keys.map((key) => ({ key, posters: [key] }));
+    };
+    const events: string[] = [];
+    const leave = subscribeFacetPosters(first.key, () => events.push(first.key));
+    const stay = subscribeFacetPosters(second.key, () => events.push(second.key));
+    const original = loadFacetPreviews([first, second], fetchPosters);
+    leave();
+    await Promise.all([original, loadFacetPreviews([second, third], fetchPosters)]);
+    await loadFacetPreviews([first, second], fetchPosters);
+    expect(batches).toEqual([[first.key, second.key].sort(), [third.key]]);
+    expect(events).toEqual([second.key]);
+    expect(getCachedFacetPosters(first.key)).toEqual([first.key]);
+    stay();
+  });
+
+  it("covers wide filters in bounded batches and retries only failed batches", async () => {
+    const many = FACET_DEFS.slice(0, 83);
+    const sizes: number[] = [];
+    const fetchPosters = async (keys: string[]) => {
+      sizes.push(keys.length);
+      if (sizes.length === 2) throw new Error("offline");
+      return [];
+    };
+    await loadFacetPreviews(many, fetchPosters);
+    expect(sizes).toEqual([40, 40, 3]);
+    expect(missingFacetPreviewKeys(many)).toEqual(many.slice(40, 80).map(({ key }) => key));
+    await loadFacetPreviews(many, fetchPosters);
+    expect(sizes).toEqual([40, 40, 3, 40]);
+    expect(missingFacetPreviewKeys(many)).toEqual([]);
   });
 
   it("stores rows and stops reporting them missing", () => {

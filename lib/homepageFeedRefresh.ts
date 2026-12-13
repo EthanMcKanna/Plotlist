@@ -194,6 +194,7 @@ function toSurfaceAuditItem(item: ProviderCatalogItem): HomeSurfaceAuditItem {
     posterUrl: item.posterUrl ?? null,
     backdropUrl: item.backdropUrl ?? null,
     year: item.year ?? null,
+    releaseDate: item.releaseDate,
     signal: item.homeSignal ?? null,
     editorialTier: item.editorialTier ?? null,
     homeScore: item.homeScore ?? null,
@@ -1079,6 +1080,7 @@ function toCuratedEditItem(item: HomeRailHealthItem): HomeCuratedEditItem | null
     posterUrl: show.posterUrl ?? null,
     backdropUrl: show.backdropUrl ?? null,
     year: show.year ?? null,
+    releaseDate: show.releaseDate,
     signal: show.homeSignal ?? null,
     editorialTier: show.editorialTier ?? null,
   };
@@ -1117,6 +1119,7 @@ export function buildHomepageFeedRefreshCronSummary(
       category: category.category,
       itemCount: items.length,
       health: auditHomeRailHealth({
+        now: refreshedAt,
         items,
         genericSources: shouldCompareToGeneric ? genericSources : [],
         minItems: category.minItems,
