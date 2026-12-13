@@ -84,7 +84,7 @@ const MUTATION_INVALIDATION_DOMAINS: Record<string, readonly string[] | null> = 
   episodeProgress: TRACKING_READS,
   watchStates: TRACKING_READS,
   watchLogs: [...TRACKING_READS, "feed"],
-  reviews: ["reviews", "watchStats", "users", "likes", "feed"],
+  reviews: ["reviews", "watchStats", "watchLogs:listActivityForUser", "users", "-users:getShowsById", "-users:search", "-users:suggested", "likes", "feed"],
   // Like counts on review payloads and comment threads are patched in place
   // (lib/likeCountPatch.ts, lib/comments.ts); refetching those lists here
   // only re-sorted them under the finger.
@@ -546,7 +546,8 @@ export function usePaginatedQuery<Query extends PlotlistFunctionReference<"query
     const merged: any[] = [];
     for (const page of pages) {
       for (const row of pageRows(page)) {
-        const id = row?._id ?? row?.id;
+        // Detailed review pages wrap the document in { review, author, show }.
+        const id = row?._id ?? row?.id ?? row?.review?._id;
         if (typeof id === "string") {
           if (seen.has(id)) continue;
           seen.add(id);

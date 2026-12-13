@@ -9,7 +9,7 @@ const MS_PER_DAY = 86_400_000;
 const FUTURE_TIMESTAMP_GRACE_MS = 5 * 60 * 1000;
 const MAX_UTC_OFFSET_MINUTES = 14 * 60;
 
-export const WATCH_INSIGHTS_VERSION = 4;
+export const WATCH_INSIGHTS_VERSION = 5;
 export const WATCH_INSIGHTS_DEFAULT_RUNTIME_MINUTES = 42;
 export const WATCH_INSIGHTS_MAX_RUNTIME_MINUTES = 720;
 // A "binge" is a run of consecutive local days watching one show; runs with
@@ -92,7 +92,37 @@ export type WatchInsightsYearToDate = {
   biggestBinge: WatchInsightsBinge | null;
 };
 
+export type ViewingSeries = WatchInsightsShowRef & {
+  episodes: number;
+  minutes: number;
+  activeDays: number;
+  minutesPerEpisode: number;
+  episodesPerDay: number;
+  estimatedEpisodes: number;
+  share: number;
+};
+
+export type ViewingPeriod = {
+  episodes: number;
+  minutes: number;
+  shows: number;
+  activeDays: number;
+  estimatedEpisodes: number;
+  series: ViewingSeries[];
+  genres: WatchInsights["topGenres"];
+  biggestBinge: WatchInsightsBinge | null;
+};
+
 export type WatchInsights = {
+  // Optional during rollout so older servers and warm caches stay readable.
+  periods?: {
+    recent: ViewingPeriod;
+    previous: { minutes: number; episodes: number };
+    year: ViewingPeriod;
+    lifetime?: ViewingPeriod;
+    intervals: Array<{ start: string; end: string; minutes: number; episodes: number }>;
+    yearMonths: WatchInsights["monthlyActivity"];
+  };
   version: number;
   generatedAt: number;
   utcOffsetMinutes: number;
@@ -159,6 +189,10 @@ export type WatchInsightsPayload = WatchInsights & { allTimeLocked?: boolean };
 export function redactAllTimeInsights(insights: WatchInsights): WatchInsightsPayload {
   return {
     ...insights,
+    periods: insights.periods && {
+      recent: insights.periods.recent, previous: insights.periods.previous,
+      year: insights.periods.year, intervals: insights.periods.intervals, yearMonths: insights.periods.yearMonths,
+    },
     streaks: { current: insights.streaks.current, longest: 0 },
     monthlyActivity: [],
     weekdayActivity: [],
@@ -218,7 +252,7 @@ export type BuildWatchInsightsInput = {
   shows?: WatchInsightsShowInput[];
   seasonRuntimes?: WatchInsightsSeasonRuntimeInput[];
   showRuntimes?: WatchInsightsShowRuntimeInput[];
-  now?: number;
+  now: number;
   utcOffsetMinutes?: number;
 };
 
@@ -503,114 +537,106 @@ function buildStreaks(dayKeys: Set<string>, now: number, offsetMinutes: number) 
   return { current, longest };
 }
 
-// Year-to-date rollup for the shareable "Year so far" cards: totals, top
-// shows/genres, and the single biggest binge — a maximal run of consecutive
-// local days watching one show, ranked by episodes, then density, then
-// recency.
-function createYearRollup(
-  showsById: Map<string, NormalizedShow>,
-  year: number,
-) {
-  const activeDays = new Set<string>();
-  const showTotals = new Map<string, { episodes: number; minutes: number }>();
-  const showDayCounts = new Map<string, Map<string, number>>();
-  const genreTotals = new Map<number, { episodes: number; minutes: number }>();
-  const genreShowMinutes = new Map<number, Map<string, number>>();
-  let totalEpisodes = 0;
-  let totalMinutes = 0;
+// Track one window of canonical progress. Runs end at gaps in local days,
+ // with ties decided by density and then recency.
+// Episodes arrive newest first. A day transition closes the previous day's
+// count, so each show needs only its current run even for long histories.
+function createPeriod(shows: Map<string, NormalizedShow>) {
+  const rows = new Map<string, {
+    episodes: number; minutes: number; estimatedEpisodes: number;
+    lastWatchedAt: number; activeDays: number; day: number;
+    runDays: number; runEpisodes: number; runEnd: string;
+  }>();
+  let biggestBinge: WatchInsightsBinge | null = null;
+  let minutes = 0, episodes = 0, activeDays = 0, estimatedEpisodes = 0;
+  let previousDay = NaN;
 
-  function add(episode: NormalizedEpisode, parts: ReturnType<typeof localParts>, minutes: number) {
-    if (parts.year !== year) return;
-    totalEpisodes += 1;
-    totalMinutes += minutes;
-    activeDays.add(parts.dayKey);
-
-    const showEntry = showTotals.get(episode.showId) ?? { episodes: 0, minutes: 0 };
-    showEntry.episodes += 1;
-    showEntry.minutes += minutes;
-    showTotals.set(episode.showId, showEntry);
-
-    const dayCounts = showDayCounts.get(episode.showId) ?? new Map<string, number>();
-    dayCounts.set(parts.dayKey, (dayCounts.get(parts.dayKey) ?? 0) + 1);
-    showDayCounts.set(episode.showId, dayCounts);
-
-    for (const genreId of showsById.get(episode.showId)?.genreIds ?? []) {
-      if (!TV_GENRE_LABELS[genreId]) continue;
-      const genreEntry = genreTotals.get(genreId) ?? { episodes: 0, minutes: 0 };
-      genreEntry.episodes += 1;
-      genreEntry.minutes += minutes;
-      genreTotals.set(genreId, genreEntry);
-      const perShow = genreShowMinutes.get(genreId) ?? new Map<string, number>();
-      perShow.set(episode.showId, (perShow.get(episode.showId) ?? 0) + minutes);
-      genreShowMinutes.set(genreId, perShow);
+  function add(episode: NormalizedEpisode, day: number, date: string, duration: number, exact: boolean) {
+    let row = rows.get(episode.showId);
+    if (!row) {
+      row = {
+        episodes: 0, minutes: 0, estimatedEpisodes: 0, lastWatchedAt: episode.watchedAt,
+        activeDays: 0, day: NaN, runDays: 0, runEpisodes: 0, runEnd: date,
+      };
+      rows.set(episode.showId, row);
+    }
+    if (day !== previousDay) {
+      activeDays++;
+      previousDay = day;
+    }
+    if (row.day !== day) {
+      if (row.day !== day + 1) {
+        row.runDays = 0;
+        row.runEpisodes = 0;
+        row.runEnd = date;
+      }
+      row.activeDays++;
+      row.runDays++;
+      row.day = day;
+    }
+    row.runEpisodes++;
+    row.episodes++;
+    row.minutes += duration;
+    episodes++;
+    minutes += duration;
+    if (!exact) {
+      row.estimatedEpisodes++;
+      estimatedEpisodes++;
+    }
+    if (row.runEpisodes >= WATCH_INSIGHTS_BINGE_MIN_EPISODES && (
+      !biggestBinge || row.runEpisodes > biggestBinge.episodes ||
+      (row.runEpisodes === biggestBinge.episodes && (row.runDays < biggestBinge.days ||
+        (row.runDays === biggestBinge.days && row.runEnd > biggestBinge.endDate)))
+    )) {
+      biggestBinge = { ...showRef(shows, episode.showId), episodes: row.runEpisodes, days: row.runDays, endDate: row.runEnd };
     }
   }
 
-  function finish(): WatchInsightsYearToDate {
-    let biggestBinge: WatchInsightsBinge | null = null;
-    for (const [showId, dayCounts] of showDayCounts) {
-      const sortedDays = Array.from(dayCounts.keys()).sort();
-      let runEpisodes = 0;
-      let runDays = 0;
-      let previousDay: number | null = null;
-      for (let index = 0; index < sortedDays.length; index += 1) {
-        const key = sortedDays[index];
-        const day = Date.parse(`${key}T00:00:00.000Z`);
-        if (previousDay === null || day - previousDay !== MS_PER_DAY) {
-          runEpisodes = 0;
-          runDays = 0;
-        }
-        runEpisodes += dayCounts.get(key) ?? 0;
-        runDays += 1;
-        previousDay = day;
-        const candidate = { episodes: runEpisodes, days: runDays, endDate: key };
-        if (
-          candidate.episodes >= WATCH_INSIGHTS_BINGE_MIN_EPISODES &&
-          (!biggestBinge ||
-            candidate.episodes > biggestBinge.episodes ||
-            (candidate.episodes === biggestBinge.episodes &&
-              (candidate.days < biggestBinge.days ||
-                (candidate.days === biggestBinge.days &&
-                  candidate.endDate > biggestBinge.endDate))))
-        ) {
-          biggestBinge = { ...showRef(showsById, showId), ...candidate };
-        }
+  function finish() {
+    const genres = new Map<number, { episodes: number; minutes: number; posterUrls: string[] }>();
+    const ordered = Array.from(rows).sort(([a, x], [b, y]) =>
+      y.minutes - x.minutes || y.episodes - x.episodes || a.localeCompare(b));
+    // Attribute minutes once per series. Multi-genre shows contribute to
+    // each genre, never to the overall total a second time.
+    for (const [id, row] of ordered) {
+      const show = shows.get(id);
+      for (const genreId of show?.genreIds ?? []) {
+        if (!TV_GENRE_LABELS[genreId]) continue;
+        const entry = genres.get(genreId) ?? { episodes: 0, minutes: 0, posterUrls: [] };
+        entry.minutes += row.minutes;
+        entry.episodes += row.episodes;
+        if (show?.posterUrl && entry.posterUrls.length < 3) entry.posterUrls.push(show.posterUrl);
+        genres.set(genreId, entry);
       }
     }
-
-    return {
-      year,
-      episodes: totalEpisodes,
-      minutes: totalMinutes,
-      shows: showTotals.size,
-      activeDays: activeDays.size,
-      topShows: Array.from(showTotals.entries())
-        .map(([showId, totals]) => ({ ...showRef(showsById, showId), ...totals }))
-        .sort(
-          (left, right) =>
-            right.episodes - left.episodes ||
-            right.minutes - left.minutes ||
-            left.showId.localeCompare(right.showId),
-        )
-        .slice(0, 6),
-      topGenres: Array.from(genreTotals.entries())
-        .map(([genreId, totals]) => ({
-          genreId,
-          label: TV_GENRE_LABELS[genreId],
-          ...totals,
-          posterUrls: Array.from(genreShowMinutes.get(genreId)?.entries() ?? [])
-            .sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))
-            .map(([showId]) => showsById.get(showId)?.posterUrl ?? null)
-            .filter((posterUrl): posterUrl is string => posterUrl !== null)
-            .slice(0, 3),
-        }))
-        .sort((left, right) => right.minutes - left.minutes || left.genreId - right.genreId)
-        .slice(0, 3),
-      biggestBinge,
+    const rankedGenres = Array.from(genres, ([genreId, totals]) => ({
+      genreId, label: TV_GENRE_LABELS[genreId], ...totals,
+    })).sort((a, b) => b.minutes - a.minutes || a.genreId - b.genreId);
+    const summary: ViewingPeriod = {
+      episodes, minutes, activeDays, estimatedEpisodes, shows: rows.size, biggestBinge,
+      series: ordered.slice(0, 12).map(([id, row]) => ({
+        ...showRef(shows, id),
+        episodes: row.episodes, minutes: row.minutes, activeDays: row.activeDays,
+        minutesPerEpisode: Math.round(row.minutes / row.episodes),
+        episodesPerDay: Number((row.episodes / row.activeDays).toFixed(1)),
+        estimatedEpisodes: row.estimatedEpisodes,
+        share: minutes ? Math.round(row.minutes / minutes * 100) : 0,
+      })),
+      genres: rankedGenres.slice(0, 5).map(({ genreId, label, episodes, minutes }) => ({ genreId, label, episodes, minutes })),
     };
+    return { summary, rankedGenres };
   }
 
-  return { add, finish };
+  // The public share cards and older builds rank by episode count.
+  function byCount(useRecency: boolean) {
+    return Array.from(rows).sort(([a, x], [b, y]) =>
+      y.episodes - x.episodes || y.minutes - x.minutes ||
+      (useRecency ? y.lastWatchedAt - x.lastWatchedAt : 0) || a.localeCompare(b))
+      .slice(0, 6).map(([id, row]) => ({
+        ...showRef(shows, id), episodes: row.episodes, minutes: row.minutes, lastWatchedAt: row.lastWatchedAt,
+      }));
+  }
+  return { add, finish, byCount };
 }
 
 function showRef(
@@ -626,7 +652,7 @@ function showRef(
 }
 
 export function buildWatchInsights(input: BuildWatchInsightsInput): WatchInsights {
-  const now = readNumber(input.now) ?? Date.now();
+  const now = input.now;
   const utcOffsetMinutes = clampUtcOffset(input.utcOffsetMinutes);
   const showsById = normalizeShows(input.shows ?? []);
   const episodes = normalizeEpisodes(input.episodes ?? [], now);
@@ -636,38 +662,56 @@ export function buildWatchInsights(input: BuildWatchInsightsInput): WatchInsight
     input.showRuntimes ?? [],
   );
 
-  const showProgress = new Map<
-    string,
-    { episodes: number; minutes: number; lastWatchedAt: number }
-  >();
-  const genreProgress = new Map<number, { episodes: number; minutes: number }>();
+  const lifetime = createPeriod(showsById);
+  const year = createPeriod(showsById);
+  const recent = createPeriod(showsById);
+  const previous = { minutes: 0, episodes: 0 };
+  const today = Math.floor((now + utcOffsetMinutes * 60_000) / MS_PER_DAY);
+  const dateFor = (day: number) => new Date(day * MS_PER_DAY).toISOString().slice(0, 10);
+  const intervals = Array.from({ length: 6 }, (_, i) => ({
+    start: dateFor(today - 29 + i * 5), end: dateFor(today - 25 + i * 5),
+    minutes: 0, episodes: 0,
+  }));
   const episodesByDay = new Map<string, number>();
   const monthly = new Map<string, { episodes: number; minutes: number }>();
   const weekdayActivity = WEEKDAY_LABELS.map((label) => ({ label, episodes: 0 }));
   const daypartActivity = DAYPART_LABELS.map((label) => ({ label, episodes: 0 }));
 
-  let totalMinutes = 0;
-  let exactRuntimeCount = 0;
   let episodesLast7Days = 0;
-  let episodesLast30Days = 0;
-  let minutesLast30Days = 0;
   const nowParts = localParts(now, utcOffsetMinutes);
-  const yearRollup = createYearRollup(showsById, nowParts.year);
+  const recentEpisodes: WatchInsights["recentEpisodes"] = [];
   // The history is sorted. Bulk episode marks often share an entire local
   // hour, including offsets that cross the hour on a half-hour boundary.
   let lastHour = Number.NaN;
   let parts = nowParts;
   for (const episode of episodes) {
     const { minutes, exact } = runtimeResolver.resolve(episode);
-    totalMinutes += minutes;
-    if (exact) exactRuntimeCount += 1;
 
     const hour = Math.floor((episode.watchedAt + utcOffsetMinutes * 60_000) / 3_600_000);
     if (lastHour !== hour) {
       parts = localParts(episode.watchedAt, utcOffsetMinutes);
       lastHour = hour;
     }
-    yearRollup.add(episode, parts, minutes);
+    const day = Math.floor(hour / 24);
+    const age = today - day;
+    lifetime.add(episode, day, parts.dayKey, minutes, exact);
+    if (parts.year === nowParts.year) year.add(episode, day, parts.dayKey, minutes, exact);
+    if (age < 30) {
+      if (age < 7) episodesLast7Days++;
+      recent.add(episode, day, parts.dayKey, minutes, exact);
+      const bucket = intervals[Math.floor((29 - age) / 5)];
+      bucket.minutes += minutes;
+      bucket.episodes++;
+    } else if (age < 60) {
+      previous.minutes += minutes;
+      previous.episodes++;
+    }
+    if (recentEpisodes.length < 10) {
+      recentEpisodes.push({
+        ...showRef(showsById, episode.showId), id: episode.id, seasonNumber: episode.seasonNumber,
+        episodeNumber: episode.episodeNumber, watchedAt: episode.watchedAt, runtimeMinutes: minutes,
+      });
+    }
     episodesByDay.set(parts.dayKey, (episodesByDay.get(parts.dayKey) ?? 0) + 1);
     const monthEntry = monthly.get(parts.monthKey) ?? { episodes: 0, minutes: 0 };
     monthEntry.episodes += 1;
@@ -676,30 +720,12 @@ export function buildWatchInsights(input: BuildWatchInsightsInput): WatchInsight
     weekdayActivity[parts.weekday].episodes += 1;
     daypartActivity[daypartIndex(parts.hour)].episodes += 1;
 
-    if (episode.watchedAt >= now - 7 * MS_PER_DAY) episodesLast7Days += 1;
-    if (episode.watchedAt >= now - 30 * MS_PER_DAY) {
-      episodesLast30Days += 1;
-      minutesLast30Days += minutes;
-    }
-
-    const progress = showProgress.get(episode.showId) ?? {
-      episodes: 0,
-      minutes: 0,
-      lastWatchedAt: episode.watchedAt,
-    };
-    progress.episodes += 1;
-    progress.minutes += minutes;
-    progress.lastWatchedAt = Math.max(progress.lastWatchedAt, episode.watchedAt);
-    showProgress.set(episode.showId, progress);
-
-    for (const genreId of showsById.get(episode.showId)?.genreIds ?? []) {
-      if (!TV_GENRE_LABELS[genreId]) continue;
-      const genreEntry = genreProgress.get(genreId) ?? { episodes: 0, minutes: 0 };
-      genreEntry.episodes += 1;
-      genreEntry.minutes += minutes;
-      genreProgress.set(genreId, genreEntry);
-    }
   }
+  const all = lifetime.finish().summary;
+  const annual = year.finish();
+  const last30 = recent.finish().summary;
+  const totalMinutes = all.minutes;
+  const exactRuntimeCount = all.episodes - all.estimatedEpisodes;
 
   // Last 12 calendar months, oldest first, zero-filled.
   const monthlyActivity = Array.from({ length: 12 }, (_, index) => {
@@ -760,14 +786,18 @@ export function buildWatchInsights(input: BuildWatchInsightsInput): WatchInsight
     totals: {
       episodes: episodes.length,
       minutes: totalMinutes,
-      shows: showProgress.size,
+      shows: all.shows,
       activeDays: episodesByDay.size,
       averageEpisodeMinutes:
         episodes.length > 0 ? Math.round(totalMinutes / episodes.length) : 0,
       exactRuntimeShare:
         episodes.length > 0 ? Number((exactRuntimeCount / episodes.length).toFixed(3)) : 0,
     },
-    window: { episodesLast7Days, episodesLast30Days, minutesLast30Days },
+    window: { episodesLast7Days, episodesLast30Days: last30.episodes, minutesLast30Days: last30.minutes },
+    periods: {
+      recent: last30, previous, year: annual.summary, lifetime: all, intervals,
+      yearMonths: monthlyActivity.slice(11 - nowParts.monthIndex),
+    },
     firstWatchedAt:
       episodes.length > 0 ? episodes[episodes.length - 1].watchedAt : null,
     latestWatchedAt: episodes.length > 0 ? episodes[0].watchedAt : null,
@@ -776,34 +806,19 @@ export function buildWatchInsights(input: BuildWatchInsightsInput): WatchInsight
     monthlyActivity,
     weekdayActivity,
     daypartActivity,
-    topShows: Array.from(showProgress.entries())
-      .map(([showId, progress]) => ({ ...showRef(showsById, showId), ...progress }))
-      .sort(
-        (left, right) =>
-          right.episodes - left.episodes ||
-          right.minutes - left.minutes ||
-          right.lastWatchedAt - left.lastWatchedAt ||
-          left.showId.localeCompare(right.showId),
-      )
-      .slice(0, 6),
-    topGenres: Array.from(genreProgress.entries())
-      .map(([genreId, progress]) => ({
-        genreId,
-        label: TV_GENRE_LABELS[genreId],
-        ...progress,
-      }))
-      .sort((left, right) => right.minutes - left.minutes || left.genreId - right.genreId)
-      .slice(0, 5),
+    topShows: lifetime.byCount(true),
+    topGenres: all.genres,
     busiestDay,
-    yearToDate: yearRollup.finish(),
-    recentEpisodes: episodes.slice(0, 10).map((episode) => ({
-      ...showRef(showsById, episode.showId),
-      id: episode.id,
-      seasonNumber: episode.seasonNumber,
-      episodeNumber: episode.episodeNumber,
-      watchedAt: episode.watchedAt,
-      runtimeMinutes: runtimeResolver.resolve(episode).minutes,
-    })),
+    yearToDate: {
+      year: nowParts.year, episodes: annual.summary.episodes, minutes: annual.summary.minutes,
+      shows: annual.summary.shows, activeDays: annual.summary.activeDays,
+      topShows: year.byCount(false).map(({ showId, title, posterUrl, episodes, minutes }) => ({
+        showId, title, posterUrl, episodes, minutes,
+      })),
+      topGenres: annual.rankedGenres.slice(0, 3),
+      biggestBinge: annual.summary.biggestBinge,
+    },
+    recentEpisodes,
     reviews: {
       total: reviewRows.length,
       ratedShows: new Set(reviewRows.map((row) => row.showId).filter(Boolean)).size,
@@ -838,7 +853,7 @@ export type WatchInsightsMonthlyRecap = {
 export function buildMonthlyRecap(
   input: BuildWatchInsightsInput,
 ): WatchInsightsMonthlyRecap | null {
-  const now = readNumber(input.now) ?? Date.now();
+  const now = input.now;
   const utcOffsetMinutes = clampUtcOffset(input.utcOffsetMinutes);
   const showsById = normalizeShows(input.shows ?? []);
   const episodes = normalizeEpisodes(input.episodes ?? [], now);

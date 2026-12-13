@@ -15,6 +15,8 @@ import {
   buildParsePrompt,
   mergeParsedConstraints,
   REFINEMENT_CHIPS,
+  pickReason,
+  type AskPick,
   type AskChips,
   type AskConstraints,
   type ExplainCandidate,
@@ -42,15 +44,7 @@ export type AskInput = {
   priorConstraints?: AskConstraints;
 };
 
-export type AskPick = {
-  showId: string;
-  title: string;
-  year: number | null;
-  posterUrl: string | null;
-  reason: string;
-  onWatchlist: boolean;
-  providerKeys: string[];
-};
+export type { AskPick } from "../../lib/askPlotlist";
 
 export type AskResult = {
   sessionId: string;
@@ -94,7 +88,7 @@ export function createAskSessionToken(userId: string, now = Date.now()) {
 }
 
 // Returns true only for a well-signed, unexpired token belonging to this
-// user. Invalid tokens are not an error — the ask just costs a session.
+// user. An expired refinement must never silently spend a new session.
 export function verifyAskSessionToken(
   token: string | undefined,
   userId: string,
@@ -235,49 +229,51 @@ export async function askPlotlist(user: UserRow, input: AskInput): Promise<AskRe
   const startedAt = Date.now();
   const isPro = userHasPro(user);
 
-  // Abuse limit for everyone, quota only for free users. A valid unexpired
-  // session token (refinements) never consumes a session.
   await enforceRateLimit(rateLimitKey("ask-burst", user.id), 30, 60_000);
-  const hasValidSession = verifyAskSessionToken(input.sessionId, user.id);
-  let remaining: number | null = null;
-  if (!isPro) {
-    if (hasValidSession) {
-      const peeked = await peekQuota(askQuotaKey(user.id), ASK_FREE_SESSIONS_PER_MONTH);
-      remaining = peeked.remaining;
-    } else {
-      const quota = await consumeQuota(
-        askQuotaKey(user.id),
-        ASK_FREE_SESSIONS_PER_MONTH,
-        ASK_QUOTA_WINDOW_MS,
-      );
-      if (!quota.allowed) {
-        throw new ApiError(
-          403,
-          "ask_quota_exceeded",
-          "You've used this month's free asks",
-        );
-      }
-      remaining = quota.remaining;
-    }
+  const continuing = verifyAskSessionToken(input.sessionId, user.id);
+  if (input.refinement && !continuing) {
+    throw new ApiError(409, "ask_session_expired", "Start a new ask to keep refining.");
   }
-  const sessionId = hasValidSession
-    ? input.sessionId!
-    : createAskSessionToken(user.id);
+  const key = askQuotaKey(user.id);
+  const exhausted = () => new ApiError(403, "ask_quota_exceeded", "You've used this month's free asks");
+  let remaining = isPro ? null : (await peekQuota(key, ASK_FREE_SESSIONS_PER_MONTH)).remaining;
+  if (!continuing && remaining === 0) throw exhausted();
 
-  const constraints = await composeConstraints(input, hasValidSession);
+  // Read taste in parallel with parsing. An unavailable taste history
+  // should not break a request with explicit criteria.
+  const [constraints, tasteAnchors] = await Promise.all([
+    composeConstraints(input, continuing), loadTasteAnchors(user).catch(() => []),
+  ]);
   const { time: timeLabel, mood: moodLabel } = chipLabels(input.chips);
   const displayQuery =
     input.text?.trim() ||
-    [moodLabel, timeLabel].filter(Boolean).join(" · ") ||
-    "tonight";
+    [moodLabel, timeLabel, input.chips?.onMyServices && "On my services"].filter(Boolean).join(" · ") ||
+    "Tonight’s picks";
 
-  const [{ ranked, showsById, statusByShow, detailsByShowId }, tasteAnchors] = await Promise.all([
-    discoverShows({
-      constraints, limit: EXPLAIN_CANDIDATE_LIMIT, userId: user.id,
-      providers: user.streamingProviders, exclude: input.excludeShowIds, tonight: !input.text?.trim(),
-    }),
-    loadTasteAnchors(user),
-  ]);
+  const { ranked: matches, showsById, statusByShow, detailsByShowId } = await discoverShows({
+    constraints, limit: EXPLAIN_CANDIDATE_LIMIT, userId: user.id,
+    providers: user.streamingProviders, exclude: input.excludeShowIds, tonight: !input.text?.trim(),
+  });
+  const titles = new Set<string>();
+  const ranked = matches.filter(({ showId }) => {
+    const show = showsById.get(showId);
+    if (!show) return false;
+    const identity = show.title.trim().toLowerCase() + "/" + show.year;
+    if (titles.has(identity)) return false;
+    titles.add(identity);
+    return true;
+  });
+  // Empty searches and failed retrievals do not spend a free session.
+  // The atomic write still arbitrates simultaneous successful requests.
+  if (!ranked.length) {
+    return { sessionId: continuing ? input.sessionId! : "", picks: [], remaining, constraints, displayQuery };
+  }
+  if (!isPro && !continuing) {
+    const quota = await consumeQuota(key, ASK_FREE_SESSIONS_PER_MONTH, ASK_QUOTA_WINDOW_MS);
+    if (!quota.allowed) throw exhausted();
+    remaining = quota.remaining;
+  }
+  const sessionId = continuing ? input.sessionId! : createAskSessionToken(user.id);
 
   // Explain: reasons grounded in the viewer's taste anchors. Any LLM
   // flakiness degrades to ranked picks with a templated reason — the
@@ -290,6 +286,7 @@ export async function askPlotlist(user: UserRow, input: AskInput): Promise<AskRe
       year: row.year,
       genres: mapGenreIdsToNames(row.genreIds ?? undefined).slice(0, 3),
       overview: row.overview,
+      runtime: detailsByShowId.get(item.showId)?.episodeRunTimeMinutes,
       onWatchlist: statusByShow.get(item.showId) === "watchlist",
     };
   });
@@ -312,10 +309,11 @@ export async function askPlotlist(user: UserRow, input: AskInput): Promise<AskRe
       console.warn("[ask] explain failed; falling back to ranked picks", error);
     }
   }
-  const orderedPicks = explainedPicks(ranked, reasons, MAX_PICKS, (showId) =>
-    statusByShow.get(showId) === "watchlist"
-      ? "Already on your watchlist" : `Close match for “${displayQuery}”`,
-  );
+  const candidates = new Map(explainCandidates.map(c => [c.showId, c]));
+  const orderedPicks = explainedPicks(ranked, reasons, MAX_PICKS, (showId) => {
+    const candidate = candidates.get(showId)!;
+    return pickReason({ ...candidate, genres: candidate.genres ?? [] });
+  });
 
   const picks: AskPick[] = orderedPicks.map((pick) => {
     const row = showsById.get(pick.showId)!;
@@ -325,6 +323,9 @@ export async function askPlotlist(user: UserRow, input: AskInput): Promise<AskRe
       title: row.title,
       year: row.year ?? null,
       posterUrl: row.posterUrl ?? null,
+      backdropUrl: row.backdropUrl ?? null,
+      runtime: details?.episodeRunTimeMinutes ?? null,
+      genres: candidates.get(pick.showId)?.genres,
       reason: pick.reason.trim(),
       onWatchlist: statusByShow.get(pick.showId) === "watchlist",
       providerKeys: details?.providerKeys ?? [],
@@ -336,7 +337,7 @@ export async function askPlotlist(user: UserRow, input: AskInput): Promise<AskRe
     `picks=${picks.length}`,
     `ms=${Date.now() - startedAt}`,
     `pro=${isPro}`,
-    `session=${hasValidSession ? "reused" : "new"}`,
+    `session=${continuing ? "reused" : "new"}`,
   );
   return { sessionId, picks, remaining, constraints, displayQuery };
 }

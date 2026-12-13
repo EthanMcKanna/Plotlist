@@ -39,7 +39,6 @@ import {
   type WatchLogPatch,
 } from "../lib/watchLogOptimistic";
 
-import { GlassSurface } from "./NativeGlass";
 import { HorizontalRail } from "./HorizontalRail";
 import { StarRating } from "./StarRating";
 
@@ -584,13 +583,7 @@ function OpenLogWatchSheet({
           </View>
 
           {dateMode === "custom" ? (
-            <GlassSurface
-              radius={16}
-              variant="surface"
-              fallbackColor="rgba(22,26,34,0.66)"
-              style={{ marginTop: 12 }}
-              contentStyle={{ padding: 14 }}
-            >
+            <View className="mt-4 border-l border-dark-border pl-3">
               <Text className="text-[12px] font-semibold uppercase tracking-widest text-text-tertiary">
                 Year
               </Text>
@@ -662,7 +655,7 @@ function OpenLogWatchSheet({
                   ) : null}
                 </View>
               ) : null}
-            </GlassSurface>
+            </View>
           ) : null}
           {dateMode === "unknown" ? (
             <Text className="mt-3 text-[13px] leading-5 text-text-tertiary">
@@ -705,10 +698,11 @@ function OpenLogWatchSheet({
           </Pressable>
 
           <SectionLabel>How was it? (optional)</SectionLabel>
-          <View className="flex-row items-center" style={{ gap: 12 }}>
+          <View className="flex-row flex-wrap items-center" style={{ gap: 8 }}>
             <StarRating value={rating} onChange={setRating} size={30} />
             {rating >= 0.5 ? (
               <Pressable
+                hitSlop={8}
                 accessibilityLabel="Clear rating"
                 onPress={() => {
                   lightHaptic();
@@ -734,10 +728,8 @@ function OpenLogWatchSheet({
                   }}
                   className="items-center justify-center active:opacity-70"
                   style={{
-                    borderRadius: 999,
-                    borderWidth: 1,
-                    borderColor: active ? accent.rgba(500, 0.45) : "rgba(255,255,255,0.08)",
-                    backgroundColor: active ? accent.rgba(500, 0.16) : "rgba(255,255,255,0.03)",
+                    borderRadius: 12,
+                    backgroundColor: active ? accent.rgba(500, 0.22) : "transparent",
                     height: 44,
                     flexBasis: "21%",
                     flexGrow: 1,
@@ -750,27 +742,23 @@ function OpenLogWatchSheet({
           </View>
 
           <SectionLabel>Note (optional)</SectionLabel>
-          <GlassSurface
-            radius={16}
-            variant="tinted"
-            fallbackColor="rgba(22,26,34,0.72)"
-            contentStyle={{ minHeight: 100 }}
-          >
+          <View className="border-b border-dark-border">
             <TextInput
               value={note}
               onChangeText={setNote}
-              placeholder="Anything you want to remember about this viewing…"
+              accessibilityLabel="Viewing note"
+              placeholder="What do you want to remember?"
               placeholderTextColor="#8993A6"
               multiline
               className="text-[16px] text-text-primary"
               style={{
                 minHeight: 100,
-                paddingHorizontal: 16,
                 paddingVertical: 12,
+                lineHeight: 24,
                 textAlignVertical: "top",
               }}
             />
-          </GlassSurface>
+          </View>
 
           {isEdit && editLog ? (
             <Text className="mt-4 text-[12px] text-text-tertiary">

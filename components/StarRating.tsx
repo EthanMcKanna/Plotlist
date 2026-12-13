@@ -49,11 +49,16 @@ export function StarRating({
     <View className="flex-row gap-1">
       {stars.map((star) => {
         const starType = getStarType(star);
+        const icon = <Ionicons key={star} name={starType} size={size}
+          color={starType === "star-outline" ? "#8993A6" : "#FBBF24"} />;
+        if (!interactive) return icon;
         return (
           <Pressable
             key={star}
-            onPress={() => handlePress(star)}
-            disabled={readonly}
+            onPress={() => { setHoveredStar(null); handlePress(star); }}
+            style={{ minWidth: 44, minHeight: 44, justifyContent: "center", alignItems: "center" }}
+            accessibilityState={{ selected: value === star || value === star - 0.5 }}
+            accessibilityHint={value === star ? "Set a half star less" : value === star - 0.5 ? "Clear rating" : undefined}
             accessibilityRole="button"
             accessibilityLabel={`Rate ${star} of 5`}
             className="active:opacity-70"
@@ -65,11 +70,7 @@ export function StarRating({
                 }
               : null)}
           >
-            <Ionicons
-              name={starType}
-              size={size}
-              color={starType === "star-outline" ? "#8993A6" : "#FBBF24"}
-            />
+            {icon}
           </Pressable>
         );
       })}

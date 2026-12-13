@@ -1,7 +1,6 @@
 import { memo, useCallback, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -9,10 +8,11 @@ import {
   View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { router, type Href } from "expo-router";
+import { type Href } from "expo-router";
 import * as Haptics from "expo-haptics";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { ShimmerBlock } from "../../components/ShowDetailSkeleton";
 import { PageHeading } from "../../components/PageHeading";
 import { useAccent } from "../../lib/appearanceStore";
 import { confirmAction, notifyError } from "../../lib/dialogs";
@@ -33,7 +33,8 @@ import {
   getDiaryApproxLabel,
   getDiaryEmptyCopy,
   getDiaryEpisodeLabel,
-  getDiaryHeadline,
+  diaryDayKey,
+  diaryItemMatchesFilter,
   getDiaryItemRating,
   getDiaryItemReaction,
   getDiaryItemText,
@@ -93,62 +94,37 @@ function mediumHaptic() {
   void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
 }
 
-// Seven slim bars for the trailing week; today reads brand-blue so the
-// header carries a pulse without becoming a stats dashboard.
-function WeekSparkline({ days }: { days: DiaryDayActivity[] }) {
+function WeekStrip({ days, selected, onSelect }: {
+  days: DiaryDayActivity[];
+  selected: string | null;
+  onSelect: (day: string | null) => void;
+}) {
   const accent = useAccent();
-  const max = Math.max(1, ...days.map((day) => day.count));
-  const active = days.filter((day) => day.count > 0).length;
   return (
-    <View
-      accessibilityLabel={`Activity on ${active} of the last 7 days`}
-      style={styles.sparkline}
-    >
-      {days.map((day) => {
-        const height = day.count === 0 ? 4 : 7 + Math.round((day.count / max) * 17);
+    <View className="my-3 flex-row">
+      {days.map(day => {
+        const date = new Date(Number(day.key));
+        const active = selected === day.key;
         return (
-          <View
-            key={day.key}
-            style={[
-              styles.sparklineBar,
-              {
-                height,
-                backgroundColor: day.isToday
-                  ? accent.ramp[400]
-                  : day.count > 0
-                    ? accent.rgba(300, 0.42)
-                    : "rgba(255,255,255,0.12)",
-              },
-            ]}
-          />
+          <Pressable key={day.key} accessibilityRole="button" accessibilityState={{ selected: active }}
+            accessibilityLabel={`${date.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}, ${day.count} ${day.count === 1 ? "entry" : "entries"}`}
+            className="flex-1 items-center gap-1.5 py-2 active:opacity-60"
+            onPress={() => { lightHaptic(); onSelect(active ? null : day.key); }}>
+            <Text className="text-[12px] font-medium text-text-tertiary">{date.toLocaleDateString("en-US", { weekday: "short" })}</Text>
+            <View className="h-8 w-8 items-center justify-center rounded-full"
+              style={{ backgroundColor: active ? accent.ramp[300] : "transparent" }}>
+              <Text className="text-[17px] font-semibold tabular-nums"
+                style={{ color: active ? "#0D0F14" : day.isToday ? accent.ramp[300] : "#F1F3F7" }}>{date.getDate()}</Text>
+            </View>
+            <View style={{ width: day.count ? Math.min(26, 3 + day.count * 3) : 5, height: 4, borderRadius: 2,
+              backgroundColor: day.count ? accent.ramp[400] : "#323743" }} />
+          </Pressable>
         );
       })}
     </View>
   );
 }
 
-function Stars({ rating, size = 13 }: { rating: number; size?: number }) {
-  return (
-    <View className="flex-row items-center" style={styles.starRow}>
-      {Array.from({ length: 5 }, (_, index) => {
-        const name =
-          rating >= index + 1 ? "star" : rating >= index + 0.5 ? "star-half" : "star-outline";
-        return (
-          <Ionicons
-            key={index}
-            name={name}
-            size={size}
-            color={name === "star-outline" ? "#4B5563" : "#F59E0B"}
-          />
-        );
-      })}
-    </View>
-  );
-}
-
-// Letterboxd-style date spine: the first row of each day carries the day
-// number, every following row leaves the rail empty so the eye can scan
-// dates down the left edge.
 function DayRail({ label }: { label: DiaryDayLabel | null }) {
   const accent = useAccent();
   return (
@@ -204,70 +180,31 @@ function RowShell({
   accessibilityLabel: string;
   children: React.ReactNode;
 }) {
-  const isDesktopWeb = useIsDesktopWeb();
-  const [hovered, setHovered] = useState(false);
-
-  const rowClassName = "web:transition-colors hover:bg-white/5 active:opacity-85";
   const content = (
-    <View className="flex-row px-6">
-      <DayRail label={dayLabel} />
-      <View
-        className="flex-1 flex-row gap-3 py-3"
-        style={isLastOfDay ? undefined : styles.rowDivider}
-      >
-        {children}
-      </View>
+    <View className="flex-row gap-3 py-3.5">
+      {children}
     </View>
   );
-
-  const row = href ? (
-    <LinkPressable
-      href={href}
-      accessibilityLabel={accessibilityLabel}
-      onPress={onPress}
-      onLongPress={onLongPress}
-      className={rowClassName}
-    >
-      {content}
-    </LinkPressable>
-  ) : (
-    <Pressable
-      accessibilityLabel={accessibilityLabel}
-      onPress={onPress}
-      onLongPress={onLongPress}
-      className={rowClassName}
-    >
-      {content}
-    </Pressable>
-  );
-
-  if (!isDesktopWeb || !onLongPress) {
-    return row;
-  }
-
-  // Long-press isn't discoverable with a mouse, so desktop web reveals an
-  // ellipsis button on hover that opens the same action sheet.
   return (
-    <View
-      {...({
-        onMouseEnter: () => setHovered(true),
-        onMouseLeave: () => setHovered(false),
-      } as Record<string, unknown>)}
-    >
-      {row}
-      {hovered ? (
-        <Pressable
-          onPress={onLongPress}
-          accessibilityRole="button"
-          accessibilityLabel="More options"
-          {...(Platform.OS === "web" ? { title: "More options" } : null)}
-          className="absolute bottom-0 right-4 top-0 justify-center"
-        >
-          <View className="h-8 w-8 items-center justify-center rounded-full bg-dark-card web:transition-colors hover:bg-dark-hover">
-            <Ionicons name="ellipsis-horizontal" size={16} color="#9BA1B0" />
-          </View>
-        </Pressable>
-      ) : null}
+    <View className="flex-row px-5">
+      <DayRail label={dayLabel} />
+      <View className="flex-1 flex-row items-center" style={isLastOfDay ? undefined : styles.rowDivider}>
+        <View className="flex-1">
+          {href ? (
+            <LinkPressable href={href} accessibilityLabel={accessibilityLabel} onPress={onPress}
+              onLongPress={onLongPress} className="active:opacity-70 hover:opacity-80">{content}</LinkPressable>
+          ) : (
+            <Pressable accessibilityLabel={accessibilityLabel} onPress={onPress}
+              onLongPress={onLongPress} className="active:opacity-70">{content}</Pressable>
+          )}
+        </View>
+        {onLongPress && (
+          <Pressable accessibilityRole="button" accessibilityLabel={`More options, ${accessibilityLabel}`}
+            onPress={onLongPress} className="-mr-3 h-11 w-11 items-center justify-center active:opacity-70">
+            <Ionicons name="ellipsis-horizontal" size={18} color="#9BA1B0" />
+          </Pressable>
+        )}
+      </View>
     </View>
   );
 }
@@ -279,7 +216,6 @@ const EntryRow = memo(function EntryRow({
   row: DiaryEntryRow;
   onAction: (action: DiaryAction) => void;
 }) {
-  const accent = useAccent();
   const item = row.item;
   const title = getDiaryItemTitle(item);
   const episodeLabel = getDiaryEpisodeLabel(item);
@@ -287,7 +223,8 @@ const EntryRow = memo(function EntryRow({
   const rating = getDiaryItemRating(item);
   const reaction = getDiaryItemReaction(item);
   const isReview = item.type === "review";
-  const href: Href | null = isReview
+  const pending = isOptimisticId(isReview ? item.review._id : item.log._id);
+  const href: Href | null = pending ? null : isReview
     ? `/review/${item.review._id}`
     : item.show?._id
       ? `/show/${item.show._id}`
@@ -309,7 +246,7 @@ const EntryRow = memo(function EntryRow({
       href={href}
       accessibilityLabel={`${isReview ? "Review" : isRewatch ? "Rewatch entry" : "Watch entry"} for ${title}`}
       onPress={lightHaptic}
-      onLongPress={() => {
+      onLongPress={pending ? undefined : () => {
         mediumHaptic();
         onAction(
           isReview
@@ -318,135 +255,71 @@ const EntryRow = memo(function EntryRow({
         );
       }}
     >
-      <Poster uri={item.show?.posterUrl} width={42} alt={title} />
+      <Poster uri={item.show?.posterUrl} width={48} alt={title} />
       <View className="min-w-0 flex-1 justify-center">
-        <View className="flex-row items-center justify-between gap-3">
-          <Text
-            className="flex-1 text-base font-bold text-text-primary"
-            numberOfLines={1}
-          >
-            {title}
+        <Text className="text-[17px] font-semibold leading-[21px] text-text-primary" numberOfLines={2}>{title}</Text>
+        <View className="mt-1 flex-row flex-wrap items-center gap-x-2 gap-y-1">
+          <Text className="shrink text-[13px] font-medium text-brand-300" numberOfLines={2}>
+            {[episodeLabel, isReview ? "Review" : isRewatch ? "Rewatch" : null].filter(Boolean).join(" · ") || "Watched"}
           </Text>
-          {timeLabel ? (
-            <Text className="text-xs font-medium text-text-tertiary">{timeLabel}</Text>
-          ) : null}
+          {rating !== null && <Text className="text-[13px] font-semibold text-amber-300">★ {rating}</Text>}
+          {reaction && <Text style={{ fontSize: 14 }}>{reaction}</Text>}
         </View>
-
-        {isReview ? (
-          <View className="mt-1 flex-row items-center gap-2">
-            {rating !== null ? <Stars rating={rating} /> : null}
-            {episodeLabel ? (
-              <Text className="flex-1 text-[12px] font-semibold text-brand-300" numberOfLines={1}>
-                {episodeLabel}
-              </Text>
-            ) : rating === null ? (
-              <Text className="text-[12px] font-semibold text-accent">Review</Text>
-            ) : null}
-          </View>
-        ) : (
-          <View className="mt-1 flex-row items-center gap-2">
-            <Text
-              className="shrink text-[12px] font-semibold text-brand-300"
-              numberOfLines={1}
-            >
-              {episodeLabel ?? "Marked watched"}
-            </Text>
-            {isRewatch ? (
-              <View className="flex-row items-center gap-1 rounded-full border border-brand-500/25 bg-brand-500/10 px-1.5 py-0.5">
-                <Ionicons name="repeat" size={10} color={accent.ramp[300]} />
-                <Text className="text-[10px] font-bold text-brand-300">Rewatch</Text>
-              </View>
-            ) : null}
-            {rating !== null ? <Stars rating={rating} size={11} /> : null}
-            {reaction ? <Text style={{ fontSize: 13 }}>{reaction}</Text> : null}
-          </View>
-        )}
-
-        {text ? (
-          <Text className="mt-1.5 text-[14px] leading-[21px] text-text-secondary" numberOfLines={3}>
-            {text}
-          </Text>
-        ) : null}
-
         {isReview && item.review.spoiler ? (
-          <View className="mt-1.5 flex-row items-center gap-1">
-            <Ionicons name="eye-off-outline" size={11} color="#8993A6" />
-            <Text className="text-xs font-medium text-text-tertiary">Spoilers</Text>
-          </View>
+          <Text className="mt-1.5 text-[14px] text-text-secondary">Contains spoilers</Text>
+        ) : text ? (
+          <Text className="mt-1.5 text-[15px] leading-[21px] text-text-primary" numberOfLines={3}>{text}</Text>
         ) : null}
+        {(pending || !!timeLabel) && <Text className="mt-1 text-[12px] text-text-tertiary">{pending ? "Saving…" : timeLabel}</Text>}
       </View>
     </RowShell>
   );
 });
 
-const BingeRow = memo(function BingeRow({ row }: { row: DiaryBingeRow }) {
+function BingeRow({ row, expanded, onToggle }: { row: DiaryBingeRow; expanded: boolean; onToggle: () => void }) {
   return (
-    <RowShell
-      dayLabel={row.dayLabel}
-      isLastOfDay={row.isLastOfDay}
-      href={row.show?._id ? `/show/${row.show._id}` : null}
-      accessibilityLabel={`${row.logs.length} episodes of ${row.title}`}
-      onPress={lightHaptic}
-    >
-      <Poster uri={row.show?.posterUrl} width={42} alt={row.title} />
+    <RowShell dayLabel={row.dayLabel} isLastOfDay={row.isLastOfDay && !expanded}
+      accessibilityLabel={`${expanded ? "Collapse" : "Expand"} ${row.logs.length} episodes of ${row.title}`}
+      onPress={() => { lightHaptic(); onToggle(); }}>
+      <Poster uri={row.show?.posterUrl} width={48} alt={row.title} />
       <View className="min-w-0 flex-1 justify-center">
-        <View className="flex-row items-center justify-between gap-3">
-          <Text
-            className="flex-1 text-base font-bold text-text-primary"
-            numberOfLines={1}
-          >
-            {row.title}
-          </Text>
-          <Text className="text-xs font-medium text-text-tertiary">
-            {formatTime(row.timestamp)}
-          </Text>
-        </View>
-        <View className="mt-1 flex-row items-center gap-2">
-          <Text className="text-[12px] font-semibold text-brand-300" numberOfLines={1}>
-            {row.episodeRange ?? `${row.logs.length} entries`}
-          </Text>
-          <View className="rounded-full border border-brand-500/25 bg-brand-500/10 px-2 py-0.5">
-            <Text className="text-[10px] font-bold text-brand-300">
-              {row.logs.length} eps
-            </Text>
-          </View>
-        </View>
+        <Text className="text-[17px] font-semibold text-text-primary" numberOfLines={2}>{row.title}</Text>
+        {row.episodeRange && <Text className="mt-1 text-[13px] font-medium text-brand-300">{row.episodeRange}</Text>}
+        <Text className="mt-1 text-[13px] text-text-secondary">{row.logs.length} episodes · {formatTime(row.timestamp)}</Text>
       </View>
+      <View className="justify-center"><Ionicons name={expanded ? "chevron-up" : "chevron-down"} size={18} color="#9BA1B0" /></View>
     </RowShell>
   );
-});
+}
 
-function DiaryHeader({
-  filter,
-  headline,
-  days,
-  onChangeFilter,
-}: {
+function DiaryHeader({ filter, days, selected, onSelect, onChangeFilter }: {
   filter: DiaryFilter;
-  headline: string;
   days: DiaryDayActivity[];
+  selected: string | null;
+  onSelect: (day: string | null) => void;
   onChangeFilter: (value: DiaryFilter) => void;
 }) {
   const accent = useAccent();
   return (
-    <View className="px-6 pb-2 pt-5">
-      <View className="flex-row items-end justify-between">
+    <View className="px-5 pt-4">
+      <View className="flex-row items-center justify-between">
         <PageHeading>Log</PageHeading>
-        <View className="pb-2">
-          <WeekSparkline days={days} />
-        </View>
+        <LinkPressable href="/me/stats" className="h-11 flex-row items-center gap-2">
+          <Ionicons name="stats-chart" size={17} color={accent.ramp[300]} />
+          <Text className="text-[15px] font-semibold text-brand-300">Stats</Text>
+        </LinkPressable>
       </View>
-      <Text className="mt-1 text-[14px] leading-5 text-text-tertiary">{headline}</Text>
-      <View className="mt-4">
-        <DiscoveryFilters
-          label="Filter log"
-          inset={0}
-          accent={accent.ramp[400]}
-          choices={FILTER_OPTIONS}
-          selected={filter}
-          onChange={(value) => onChangeFilter(value as DiaryFilter)}
-        />
-      </View>
+      <WeekStrip days={days} selected={selected} onSelect={onSelect} />
+      <DiscoveryFilters label="Filter log" inset={0} accent={accent.ramp[400]}
+        choices={FILTER_OPTIONS} selected={filter} onChange={value => onChangeFilter(value as DiaryFilter)} />
+      {selected && (
+        <Pressable accessibilityRole="button" onPress={() => onSelect(null)} className="min-h-[44px] flex-row items-center justify-between">
+          <Text className="text-[15px] text-text-secondary">
+            {new Date(Number(selected)).toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric" })}
+          </Text>
+          <Text className="text-[15px] font-semibold text-brand-300">All dates</Text>
+        </Pressable>
+      )}
     </View>
   );
 }
@@ -503,8 +376,20 @@ export function LogSurface({
   const [filter, setFilter] = useState<DiaryFilter>("all");
   const [pendingAction, setPendingAction] = useState<DiaryAction | null>(null);
 
-  const pulse = useMemo(() => computeDiaryPulse(items, now), [items, now]);
-  const rows = useMemo(() => buildDiaryFeed({ items, filter, now }), [filter, items, now]);
+  const [selectedDay, setSelectedDay] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const pulse = useMemo(() => computeDiaryPulse(items.filter(item => diaryItemMatchesFilter(item, filter)), now), [items, filter, now]);
+  const rows = useMemo(() => {
+    const visible = selectedDay ? items.filter(item => diaryDayKey(item) === selectedDay) : items;
+    const feed = buildDiaryFeed({ items: visible, filter, now });
+    if (!expanded) return feed;
+    return feed.flatMap<DiaryRow>(row => {
+      if (row.id !== expanded || row.kind !== "binge") return [row];
+      return [row, ...row.logs.map((item, index): DiaryEntryRow => ({
+        kind: "entry", item, id: item.id, dayLabel: null, isLastOfDay: row.isLastOfDay && index === row.logs.length - 1,
+      }))];
+    });
+  }, [filter, items, now, selectedDay, expanded]);
 
   const handleAction = useCallback((action: DiaryAction) => {
     setPendingAction(action);
@@ -526,7 +411,7 @@ export function LogSurface({
       options.push({
         label: "Open review",
         icon: "star-outline",
-        onPress: () => router.push(`/review/${reviewId}`),
+        onPress: () => guardedPush(`/review/${reviewId}`),
       });
       options.push({
         label: "Delete review",
@@ -564,11 +449,12 @@ export function LogSurface({
         return <MonthHeader row={item} />;
       }
       if (item.kind === "binge") {
-        return <BingeRow row={item} />;
+        return <BingeRow row={item} expanded={expanded === item.id}
+          onToggle={() => setExpanded(previous => previous === item.id ? null : item.id)} />;
       }
       return <EntryRow row={item} onAction={handleAction} />;
     },
-    [handleAction],
+    [handleAction, expanded],
   );
 
   const handleEndReached = useCallback(() => {
@@ -581,7 +467,9 @@ export function LogSurface({
     return <EmptyDiary />;
   }
 
-  const emptyCopy = getDiaryEmptyCopy(filter);
+  const emptyCopy = selectedDay
+    ? { title: "No matching entries", description: "Try another day or choose All dates." }
+    : getDiaryEmptyCopy(filter);
 
   return (
     <View className="flex-1">
@@ -601,7 +489,8 @@ export function LogSurface({
         ListHeaderComponent={
           <DiaryHeader
             filter={filter}
-            headline={getDiaryHeadline(pulse)}
+            selected={selectedDay}
+            onSelect={setSelectedDay}
             days={pulse.days}
             onChangeFilter={setFilter}
           />
@@ -633,7 +522,6 @@ export default function LogScreen() {
 }
 
 function LogScreenContent() {
-  const accent = useAccent();
   const { isAuthenticated } = useAuth();
   const me = useQuery(api.users.me, isAuthenticated ? {} : "skip");
   const [limit, setLimit] = useState(60);
@@ -725,8 +613,22 @@ function LogScreenContent() {
   if (!isAuthenticated || me === undefined || activity === undefined) {
     return (
       <Screen hasTabBar>
-        <View className="flex-1 items-center justify-center">
-          <ActivityIndicator color={accent.ramp[400]} size="large" />
+        <View className="gap-5 px-5 pt-4">
+          <PageHeading>Log</PageHeading>
+          {activityQuery.isError ? (
+            <Pressable accessibilityRole="button" onPress={activityQuery.refetch} className="py-4">
+              <Text className="text-[16px] text-brand-300">Couldn’t load your log. Try again</Text>
+            </Pressable>
+          ) : (
+            <>
+              <ShimmerBlock width="100%" height={75} radius={10} />
+              <ShimmerBlock width="80%" height={28} radius={7} />
+              {[1, 2, 3].map(key => <View key={key} className="flex-row items-center gap-4">
+                <ShimmerBlock width={48} height={72} radius={6} />
+                <ShimmerBlock width="56%" height={38} radius={5} />
+              </View>)}
+            </>
+          )}
         </View>
       </Screen>
     );
@@ -770,18 +672,5 @@ const styles = StyleSheet.create({
   rowDivider: {
     borderBottomColor: "rgba(255,255,255,0.07)",
     borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  sparkline: {
-    alignItems: "flex-end",
-    flexDirection: "row",
-    gap: 3,
-    height: 24,
-  },
-  sparklineBar: {
-    borderRadius: 2.5,
-    width: 5,
-  },
-  starRow: {
-    gap: 1,
   },
 });

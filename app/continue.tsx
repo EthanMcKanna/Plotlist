@@ -30,6 +30,7 @@ import { LinkPressable } from "../components/LinkPressable";
 import { api } from "../lib/plotlist/api";
 import { useAccent } from "../lib/appearanceStore";
 import { useAuth, useMutation, useQuery } from "../lib/plotlist/react";
+import { guardedPush } from "../lib/navigation";
 import { buildEpisodeDeepLinkParams } from "../lib/episodeDeepLink";
 import { optimisticMarkEpisodeWatched } from "../lib/episodeProgressOptimistic";
 import { optimisticSetWatchStatus } from "../lib/watchStatusOptimistic";
@@ -569,6 +570,11 @@ export default function ContinueScreen() {
 
       <CatchUpSheet
         visible={catchupTarget !== null}
+        onResume={ref => {
+          if (catchupTarget) guardedPush({ pathname: "/show/[id]", params: {
+            id: catchupTarget.showId, openSeason: String(ref.seasonNumber), openEpisode: String(ref.episodeNumber),
+          } });
+        }}
         onClose={() => setCatchupTarget(null)}
         showId={catchupTarget?.showId ?? ""}
         showTitle={catchupTarget?.title ?? ""}

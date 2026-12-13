@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@jest/globals";
 
 import {
+  pickReason,
   applyConstraintFilters,
   applyRefinement,
   buildAskQueryFromChips,
@@ -11,6 +12,29 @@ import {
   REFINEMENT_CHIPS,
   type AskCandidate,
 } from "../lib/askPlotlist";
+
+import { explainedPicks } from "../lib/plotlist/discoveryRanking";
+
+describe("Ask explanations", () => {
+  it("uses a single short synopsis sentence or known metadata when generation fails", () => {
+    const input = { genres: ["Drama", "Mystery"], runtime: 27, onWatchlist: false };
+    expect(pickReason({ ...input, overview: "A doctor goes missing. Everything changes." })).toBe("A doctor goes missing.");
+    expect(pickReason({ ...input, overview: "x".repeat(150) })).toBe("For fans of drama and mystery · 27 min per episode");
+    expect(pickReason({ ...input, overview: "HTTP://example.org", onWatchlist: true })).toBe("From your watchlist · 27 min per episode");
+  });
+
+  it("rejects repeated copy, URLs and invented picks without losing ranked candidates", () => {
+    const ids = ["a", "b", "c", "d"];
+    const picks = explainedPicks(ids.map(showId => ({ showId })), [
+      { showId: "a", reason: "Dry humor in short episodes." },
+      { showId: "b", reason: "dry  humor in short episodes." },
+      { showId: "c", reason: "HTTP://example.org" },
+      { showId: "d", reason: "x".repeat(141) },
+      { showId: "unknown", reason: "Invented" },
+    ], 4, id => "fallback " + id);
+    expect(picks.map(pick => pick.reason)).toEqual(["Dry humor in short episodes.", "fallback b", "fallback c", "fallback d"]);
+  });
+});
 
 describe("buildAskQueryFromChips", () => {
   it("maps the quick-episode chip to a runtime cap", () => {

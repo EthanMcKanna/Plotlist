@@ -133,6 +133,7 @@ export const api = {
     listForShowDetailed: ref("query", "reviews:listForShowDetailed"),
     listForEpisodeDetailed: ref("query", "reviews:listForEpisodeDetailed"),
     listForUserDetailed: ref("query", "reviews:listForUserDetailed"),
+    getMyShowReview: ref("query", "reviews:getMyShowReview"),
     getMyEpisodeRatings: ref("query", "reviews:getMyEpisodeRatings"),
     getEpisodeStats: ref("query", "reviews:getEpisodeStats"),
     getShowStats: ref("query", "reviews:getShowStats"),

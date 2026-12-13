@@ -5,13 +5,14 @@ import type { DiscoveryChoice } from "../lib/plotlist/discoveryFacets";
 
 // The selection stays in the parent so the result list can reset its
 // scroll position without losing the user's place in the filter row.
-export function DiscoveryFilters({ choices, selected, onChange, label, accent, inset = 24 }: {
+export function DiscoveryFilters({ choices, selected, onChange, label, accent, inset = 24, resetOnReselect = true }: {
   choices: DiscoveryChoice[];
   selected: string;
   onChange: (key: string) => void;
   label: string;
   accent: string;
   inset?: number;
+  resetOnReselect?: boolean;
 }) {
   if (choices.length < 2) return null;
   return (
@@ -28,7 +29,7 @@ export function DiscoveryFilters({ choices, selected, onChange, label, accent, i
             style={styles.tab}
             className="active:opacity-70 hover:opacity-80"
             onPress={() => {
-              if (active && choices[0].key === key) return;
+              if (active && (!resetOnReselect || choices[0].key === key)) return;
               void Haptics.selectionAsync();
               onChange(active ? choices[0].key : key);
             }}

@@ -98,11 +98,15 @@ export function explainedPicks(
 ) {
   const reasons = new Map<string, { reason: string; order: number }>();
   const allowed = new Set(ranked.map((item) => item.showId));
+  const seen = new Set<string>();
   for (const pick of Array.isArray(explained) ? explained : []) {
     const id = pick?.showId;
     if (!allowed.has(id) || reasons.has(id) || typeof pick.reason !== "string") continue;
-    const reason = pick.reason.trim();
-    if (reason) reasons.set(id, { reason, order: reasons.size });
+    const reason = pick.reason.trim().replace(/\s+/g, " ");
+    const normalized = reason.toLowerCase();
+    if (!reason || reason.length > 140 || seen.has(normalized) || /https?:\/\/|\bid=/.test(normalized)) continue;
+    seen.add(normalized);
+    reasons.set(id, { reason, order: reasons.size });
   }
   return ranked.map(({ showId }, i) => {
     const explanation = reasons.get(showId);

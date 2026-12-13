@@ -7,6 +7,8 @@ import {
   episodesUpTo,
   formatEpisodeCode,
   sanitizeCatchupBrief,
+  recapRange,
+  mentionsLaterEpisode,
   type CatchupEpisodeInput,
 } from "../lib/catchup";
 
@@ -24,6 +26,27 @@ function episode(
     ...overrides,
   };
 }
+
+it("stops before gaps, specials and unverified season boundaries", () => {
+  const rows = [episode(2, 3), episode(2, 1), episode(1, 2), episode(0, 2), episode(1, 1), episode(1, 1)];
+  expect(recapRange(rows).through).toBe(1);
+  const { stops, through } = recapRange(rows, new Map([[1, 2]]));
+  expect(stops).toHaveLength(4);
+  expect(stops[through]).toEqual({ seasonNumber: 2, episodeNumber: 1 });
+  expect(recapRange([episode(1, 2)]).through).toBe(-1);
+});
+
+it("removes future notes and the series premise and rejects explicit future references", () => {
+  const stop = episode(1, 2);
+  const prompt = buildCatchupPrompt({
+    show: { title: "Series", year: null, overview: "Series-wide reveal" },
+    episodes: [stop, episode(1, 3, { wikiSummary: "Later reveal" })], stop,
+  });
+  expect(prompt.user).not.toMatch(/reveal|S1E3/);
+  const brief = { storySoFar: [], lastTime: "S01E02", keyPlayers: [], openThreads: [] };
+  expect(mentionsLaterEpisode(brief, stop)).toBe(false);
+  expect(mentionsLaterEpisode({ ...brief, openThreads: ["Season 2, episode 1"] }, stop)).toBe(true);
+});
 
 describe("episode ordering", () => {
   it("orders by season then episode", () => {
@@ -125,14 +148,14 @@ describe("buildCatchupPrompt", () => {
     expect(prompt.maxOutputTokens).toBeGreaterThan(1024);
   });
 
-  it("keeps events data-bound while allowing entity enrichment, and demands specifics", () => {
+  it("limits events and characters to supplied episode notes", () => {
     const prompt = buildCatchupPrompt({
       show,
       episodes: [episode(1, 1), episode(1, 2)],
       stop: { seasonNumber: 1, episodeNumber: 2 },
     });
     expect(prompt.system).toContain("Every EVENT you describe must come from the provided episode information");
-    expect(prompt.system).toContain("You MAY use your knowledge of this show to enrich");
+    expect(prompt.system).toContain("Use only the supplied episode notes");
     expect(prompt.system).toContain("tensions rise");
     expect(prompt.system).toContain("openThreads");
     expect((prompt.schema as any).properties.openThreads).toBeDefined();

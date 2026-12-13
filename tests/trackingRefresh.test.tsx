@@ -116,3 +116,27 @@ it("does not reuse a story or session token after clearing viewer data", async (
   await expect(fetchCatchupBrief("a")).resolves.toMatchObject({ sessionId: "new" });
   expect(mockAction).toHaveBeenLastCalledWith(api.catchup.getBrief, { showId: "a", sessionId: undefined });
 });
+
+it("isolates earlier recaps and shares only the same show's signed session", async () => {
+  const early = { seasonNumber: 1, episodeNumber: 3 };
+  const late = { seasonNumber: 2, episodeNumber: 6 };
+  mockAction.mockResolvedValueOnce({ sessionId: "session", stop: late })
+    .mockResolvedValueOnce({ sessionId: "session", stop: early })
+    .mockResolvedValueOnce({ sessionId: "other", stop: early });
+  await fetchCatchupBrief("a", late);
+  expect(await fetchCatchupBrief("a", early)).toMatchObject({ stop: early });
+  expect(mockAction).toHaveBeenLastCalledWith(api.catchup.getBrief, { ...early, showId: "a", sessionId: "session" });
+  expect(await fetchCatchupBrief("a", late)).toMatchObject({ stop: late });
+  await fetchCatchupBrief("b", early);
+  expect(mockAction).toHaveBeenLastCalledWith(api.catchup.getBrief, { ...early, showId: "b", sessionId: undefined });
+  expect(mockAction).toHaveBeenCalledTimes(3);
+});
+
+it("refreshes the diary after review edits without fetching unrelated show logs", async () => {
+  const diary = seed("watchLogs:listActivityForUser");
+  const catalog = seed("users:suggested");
+  const logs = seed("watchLogs:listForShow", "a");
+  const { result } = renderHook(() => useMutation(api.reviews.create));
+  await act(async () => { await result.current({ showId: "a" }); });
+  expect([diary(), catalog(), logs()]).toEqual([true, false, false]);
+});

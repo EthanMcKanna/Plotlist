@@ -65,6 +65,20 @@ describe("usePaginatedQuery", () => {
     mockCallMutation.mockReset();
   });
 
+  it("deduplicates detailed reviews that shift across pages after posting", async () => {
+    const reviews = { __name: "reviews:listForShowDetailed" } as any;
+    mockCallQuery.mockImplementation(async (_fn, args) => {
+      const more = !!args.paginationOpts.cursor;
+      return { page: (more ? ["b", "c"] : ["a", "b"]).map(_id => ({ review: { _id } })),
+        continueCursor: more ? "4" : "2", isDone: more };
+    });
+    const { result } = renderHook(() => usePaginatedQuery(reviews, { showId: "s1" }, { initialNumItems: 2 }));
+    await waitFor(() => expect(result.current.status).toBe("CanLoadMore"));
+    act(() => result.current.loadMore());
+    await waitFor(() => expect(result.current.status).toBe("Exhausted"));
+    expect(result.current.results.map(item => item.review._id)).toEqual(["a", "b", "c"]);
+  });
+
   it("reports LoadingFirstPage with a stable empty page until the first page lands", async () => {
     serveRows(ROWS);
     const { result, rerender } = renderHook(() =>

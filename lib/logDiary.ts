@@ -83,7 +83,12 @@ export type DiaryPulse = {
   days: DiaryDayActivity[];
 };
 
-const DAY_MS = 86_400_000;
+// A backdated month or year must not invent a watch on the first day.
+export function diaryDayKey(item: DiaryItem) {
+  const precision = getDiaryLogPrecision(item);
+  if (precision && precision !== "day" && precision !== "exact") return null;
+  return String(startOfLocalDay(item.timestamp));
+}
 
 // Re-anchor log items to their local calendar period (see
 // getLogDiaryTimestamp) so backdated and approximate viewings group under
@@ -396,11 +401,16 @@ export function buildDiaryFeed({
 
 export function computeDiaryPulse(items: DiaryItem[], now = Date.now()): DiaryPulse {
   const todayStart = startOfLocalDay(now);
-  const weekStart = todayStart - DAY_MS * 6;
+  const first = new Date(todayStart);
+  first.setDate(first.getDate() - 6);
+  const weekItems: DiaryItem[] = [];
 
   const dayCounts = new Map<number, number>();
   for (const item of items) {
-    const key = startOfLocalDay(item.timestamp);
+    const day = diaryDayKey(item);
+    if (day === null) continue;
+    const key = Number(day);
+    if (key >= first.getTime() && key <= todayStart) weekItems.push(item);
     dayCounts.set(key, (dayCounts.get(key) ?? 0) + 1);
   }
 
@@ -427,8 +437,6 @@ export function computeDiaryPulse(items: DiaryItem[], now = Date.now()): DiaryPu
     streakDays += 1;
     cursor.setDate(cursor.getDate() - 1);
   }
-
-  const weekItems = items.filter((item) => item.timestamp >= weekStart);
 
   return {
     totalItems: items.length,

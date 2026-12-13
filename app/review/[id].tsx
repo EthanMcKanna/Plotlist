@@ -29,6 +29,8 @@ import { formatDate, formatEpisodeCode } from "../../lib/format";
 import { notify, notifyError } from "../../lib/dialogs";
 import { sharePlotlistLink } from "../../lib/share";
 import { ReportModal } from "../../components/ReportModal";
+import { Avatar } from "../../components/Avatar";
+import { StarRating } from "../../components/StarRating";
 import { SpoilerShield } from "../../components/SpoilerShield";
 import { SHOW_BACK_BUTTON } from "../../lib/webLayout";
 
@@ -79,19 +81,6 @@ function StateMessage({
         </Pressable>
       ) : null}
     </View>
-  );
-}
-
-function RatingStars({ rating }: { rating: number }) {
-  const fullStars = Math.floor(rating);
-  const halfStar = rating % 1 >= 0.5;
-  const stars: string[] = [];
-  for (let i = 0; i < fullStars; i++) stars.push("★");
-  if (halfStar) stars.push("½");
-  return (
-    <Text className="text-base text-amber-400" style={{ letterSpacing: 2 }}>
-      {stars.join("")}
-    </Text>
   );
 }
 
@@ -189,12 +178,10 @@ export default function ReviewScreen() {
             {review.episodeTitle}
           </Text>
         ) : null}
-        <View className="mt-2">
-          <RatingStars rating={review.rating} />
+        <View className="mt-3 flex-row items-center gap-2">
+          <StarRating value={review.rating} size={16} readonly />
+          <Text className="text-[15px] font-medium text-text-secondary">{review.rating}/5</Text>
         </View>
-        <Text className="mt-2 text-[13px] text-text-secondary">
-          {authorName} · {formatDate(review.createdAt)}
-        </Text>
       </View>
     </>
   );
@@ -236,9 +223,18 @@ export default function ReviewScreen() {
               <View className="flex-row gap-4">{showHeaderContent}</View>
             )}
 
+            <View className="mt-6 flex-row items-center gap-3 border-t border-dark-border pt-4">
+              {author?._id ? (
+                <LinkPressable href={`/profile/${author._id}`} className="min-h-[44px] flex-1 flex-row items-center gap-2">
+                  <Avatar uri={data.authorAvatarUrl} label={authorName} size={32} />
+                  <Text numberOfLines={1} className="flex-1 text-[16px] font-semibold text-text-primary">{authorName}</Text>
+                </LinkPressable>
+              ) : <Text className="flex-1 text-[16px] text-text-primary">{authorName}</Text>}
+              <Text className="text-[13px] text-text-secondary">{formatDate(review.createdAt)}</Text>
+            </View>
             {review.reviewText ? (
-              <View className="mt-5">
-                <SpoilerShield active={Boolean(review.spoiler)}>
+              <View className="mt-3">
+                <SpoilerShield key={reviewId} active={Boolean(review.spoiler)}>
                   <Text className="text-[17px] leading-[26px] text-text-primary">
                     {review.reviewText}
                   </Text>

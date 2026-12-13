@@ -9,6 +9,7 @@ export type CatchupEpisodeRef = {
 };
 
 export type CatchupResult = {
+  source?: "recap" | "synopsis";
   sessionId: string;
   remaining: number | null;
   showId: string;
@@ -23,20 +24,23 @@ export type CatchupResult = {
   };
 };
 
-// One in-flight and one cached brief per show. Progress invalidation
-// expires the story but keeps the server token, so requesting a new stop
-// point within the same 15-minute session doesn't spend another free brief.
-export function fetchCatchupBrief(showId: string) {
-  const queryKey = ["plotlist-rpc", "action", api.catchup.getBrief.__name, { showId }];
-  return queryClient.fetchQuery({
+// Stop-specific cache entries prevent a later recap from being displayed
+// after the viewer moves the boundary back. Only the signed session is shared.
+export function fetchCatchupBrief(showId: string, stop?: { seasonNumber: number; episodeNumber: number }) {
+  const args = { showId, ...stop };
+  const prefix = ["plotlist-rpc", "action", api.catchup.getBrief.__name];
+  const queryKey = [...prefix, args];
+  return queryClient.fetchQuery<CatchupResult>({
     queryKey,
     retry: false,
-    staleTime: 14 * 60_000,
+    staleTime: query => (query.state.data as CatchupResult | undefined)?.source === "synopsis" ? 0 : 14 * 60_000,
     gcTime: 15 * 60_000,
     queryFn: ({ signal }) => {
-      const cached = queryClient.getQueryData<CatchupResult>(queryKey);
+      const cached = queryClient.getQueryCache().findAll({ queryKey: [...prefix, { showId }] })
+        .filter(q => (q.state.data as CatchupResult | undefined)?.sessionId)
+        .sort((a, b) => b.state.dataUpdatedAt - a.state.dataUpdatedAt)[0]?.state.data as CatchupResult | undefined;
       return callAction<CatchupResult>(
-        api.catchup.getBrief, { showId, sessionId: cached?.sessionId }, { signal },
+        api.catchup.getBrief, { ...args, sessionId: cached?.sessionId }, { signal },
       );
     },
   });

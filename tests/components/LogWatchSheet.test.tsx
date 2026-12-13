@@ -38,7 +38,7 @@ it("checks only the requested season, blocks early saves and keeps the draft on 
     .mockRejectedValueOnce(new Error("timeout"));
   open(resolve);
   expect(resolve).not.toHaveBeenCalled();
-  fireEvent.changeText(screen.getByPlaceholderText(/Anything you want/), "Great finale");
+  fireEvent.changeText(screen.getByLabelText("Viewing note"), "Great finale");
   fireEvent.press(screen.getByLabelText("Season 7"));
   fireEvent.press(screen.getByLabelText("Save entry"));
   expect(mockSave).not.toHaveBeenCalled();

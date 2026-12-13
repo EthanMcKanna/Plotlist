@@ -40,7 +40,6 @@ import { PrimaryButton } from "../../components/PrimaryButton";
 import { SecondaryButton } from "../../components/SecondaryButton";
 import { Avatar } from "../../components/Avatar";
 import { PageTitle } from "../../components/PageTitle";
-import { SpoilerShield } from "../../components/SpoilerShield";
 import { GlassSurface } from "../../components/NativeGlass";
 import { ShimmerBlock } from "../../components/ShowDetailSkeleton";
 import { TasteMatchSummary, TasteMatchSummarySkeleton } from "../../components/TasteMatchSummary";
@@ -174,6 +173,7 @@ function ReviewStars({ rating }: { rating: number }) {
 // hairline-divided, small poster, inline stars — no card chrome.
 function ProfileReviewRow({ item, isLast }: { item: any; isLast: boolean }) {
   const review = item.review;
+  if (review._id.startsWith("optimistic:")) return <ShimmerBlock width="100%" height={64} radius={8} />;
   const episodeLabel =
     typeof review.seasonNumber === "number" && typeof review.episodeNumber === "number"
       ? formatEpisodeCode(review.seasonNumber, review.episodeNumber)
@@ -217,9 +217,8 @@ function ProfileReviewRow({ item, isLast }: { item: any; isLast: boolean }) {
               </Text>
             ) : null}
           </View>
-          {review.reviewText ? (
+          {review.reviewText && !review.spoiler ? (
             <View className="mt-1.5">
-              <SpoilerShield active={Boolean(review.spoiler)}>
                 <Text
                   className="text-[13px] leading-5 text-text-secondary"
                   numberOfLines={3}
@@ -236,7 +235,6 @@ function ProfileReviewRow({ item, isLast }: { item: any; isLast: boolean }) {
                 >
                   {review.reviewText}
                 </Text>
-              </SpoilerShield>
             </View>
           ) : null}
           {review.spoiler ? (
