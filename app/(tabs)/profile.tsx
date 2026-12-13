@@ -1,6 +1,6 @@
-import { useCallback, useMemo, type ReactElement } from "react";
-import { Platform, Text, View } from "react-native";
-import { Link, useFocusEffect, useRouter, type Href } from "expo-router";
+import { useCallback, useMemo } from "react";
+import { StyleSheet, Text, View } from "react-native";
+import { useFocusEffect, type Href } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 
@@ -8,7 +8,9 @@ import { useAccent } from "../../lib/appearanceStore";
 import { api } from "../../lib/plotlist/api";
 import { Screen } from "../../components/Screen";
 import { Avatar } from "../../components/Avatar";
-import { GlassPressable, GlassSurface } from "../../components/NativeGlass";
+import { Image } from "expo-image";
+import { LinearGradient } from "expo-linear-gradient";
+import { resizeTmdbImageUrl } from "../../lib/tmdbImages";
 import { LinkPressable } from "../../components/LinkPressable";
 import { formatWatchTimeLabel } from "../../lib/format";
 import { queryDataUpdatedAt, usePaginatedQuery, useQuery, useQueryState } from "../../lib/plotlist/react";
@@ -19,31 +21,22 @@ import type { WatchInsights } from "../../lib/watchInsights";
 
 type MenuItemDef = {
   icon: keyof typeof Ionicons.glyphMap;
-  iconBg: string;
-  iconColor: string;
   label: string;
   sublabel?: string;
   route: string;
   count?: number;
 };
 
-function pressWithHaptic(action: () => void) {
-  return () => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    action();
-  };
-}
-
-// Web-only real-link wrapper for pressables that can't become LinkPressable
-// (GlassPressable owns its surface); native renders the child untouched.
-function MaybeLink({ href, children }: { href: Href; children: ReactElement }) {
-  if (Platform.OS !== "web") {
-    return children;
-  }
+// Use the latest artwork already loaded with the viewer's own stats.
+// A missing poster leaves the normal screen background intact.
+function ViewingBackdrop({ poster }: { poster: string }) {
   return (
-    <Link href={href} asChild push>
-      {children}
-    </Link>
+    <View accessible={false} accessibilityElementsHidden aria-hidden style={styles.backdrop}>
+      <Image source={{ uri: resizeTmdbImageUrl(poster, "w342") }} accessible={false}
+        blurRadius={55} style={StyleSheet.absoluteFill} cachePolicy="memory-disk" />
+      <LinearGradient style={StyleSheet.absoluteFill}
+        colors={["rgba(13,15,20,0.45)", "rgba(13,15,20,0.78)", "#0D0F14"]} />
+    </View>
   );
 }
 
@@ -70,6 +63,7 @@ function StatButton({
   if (href) {
     return (
       <LinkPressable
+        accessibilityRole="link"
         href={href}
         onPress={() => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)}
         className="flex-1 items-center py-3 web:transition-opacity active:opacity-70 hover:opacity-70"
@@ -81,22 +75,17 @@ function StatButton({
   return <View className="flex-1 items-center py-3">{content}</View>;
 }
 
-function StatDivider() {
-  return <View className="my-3 w-px self-stretch bg-dark-border" />;
-}
-
 function MenuRow({ item, isLast }: { item: MenuItemDef; isLast: boolean }) {
   return (
     <LinkPressable
+      accessibilityRole="link"
       href={item.route as Href}
       onPress={() => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)}
-      className={`flex-row items-center gap-3 px-4 py-3.5 web:transition-colors active:bg-dark-hover hover:bg-dark-hover ${
-        isLast ? "" : "border-b border-dark-border"
+      className={`flex-row items-center gap-4 py-3.5 active:opacity-60 hover:opacity-75 ${
+        isLast ? "" : "border-b border-dark-border/60"
       }`}
     >
-      <View className={`h-9 w-9 items-center justify-center rounded-xl ${item.iconBg}`}>
-        <Ionicons name={item.icon} size={17} color={item.iconColor} />
-      </View>
+      <Ionicons name={item.icon} size={22} color="#CBD2DF" accessible={false} />
       <View className="flex-1">
         <Text className="text-[16px] font-semibold text-text-primary">{item.label}</Text>
         {item.sublabel ? (
@@ -104,7 +93,7 @@ function MenuRow({ item, isLast }: { item: MenuItemDef; isLast: boolean }) {
         ) : null}
       </View>
       {item.count !== undefined && item.count > 0 ? (
-        <Text className="mr-1 rounded-full bg-dark-elevated px-2 py-1 text-xs font-semibold tabular-nums text-text-secondary">
+        <Text className="text-[15px] font-medium tabular-nums text-text-secondary">
           {item.count.toLocaleString()}
         </Text>
       ) : null}
@@ -123,7 +112,6 @@ export default function ProfileTab() {
 
 function ProfileTabContent() {
   const accent = useAccent();
-  const router = useRouter();
   const isDesktopWeb = useIsDesktopWeb();
   const me = useQuery(api.users.me);
   const avatarUrl = resolveStorageUrl(me?.avatarStorageId);
@@ -135,7 +123,7 @@ function ProfileTabContent() {
   const insights = insightsQuery.data as WatchInsights | undefined;
 
   // Streak and totals shift at midnight without any mutation, so refresh the
-  // card when the tab regains focus with a stale payload; the server-side
+  // totals when the tab regains focus with a stale payload; the server-side
   // fingerprint makes a no-change refetch nearly free.
   const refetchInsights = insightsQuery.refetch;
   const hasUser = Boolean(me);
@@ -176,183 +164,111 @@ function ProfileTabContent() {
     completed: me?.countsCompleted ?? 0,
   };
 
-  const displayName = me?.displayName ?? me?.name ?? null;
+  const displayName = me?.displayName || me?.name || me?.username || null;
+  const backdrop = insights?.recentEpisodes?.find((episode) => episode.posterUrl)?.posterUrl;
   const time = insights ? formatWatchTimeLabel(insights.totals.minutes) : null;
 
   const libraryItems: MenuItemDef[] = [
     {
-      icon: "tv",
-      iconBg: "bg-green-500/15",
-      iconColor: "#22C55E",
+      icon: "tv-outline",
       label: "My Shows",
       sublabel: `${(counts.watching + counts.caughtUp).toLocaleString()} watching · ${counts.finished.toLocaleString()} finished`,
       route: "/me/watchlist",
       count: counts.shows,
     },
     {
-      icon: "bookmark",
-      iconBg: "bg-brand-500/15",
-      iconColor: accent.ramp[400],
+      icon: "bookmark-outline",
       label: "Watchlist",
       route: "/me/watchlist?filter=watchlist",
       count: counts.watchlist,
     },
     {
-      icon: "list",
-      iconBg: "bg-amber-500/15",
-      iconColor: "#F59E0B",
+      icon: "list-outline",
       label: "Lists",
       route: "/me/lists",
       count: counts.lists,
     },
     {
-      icon: "heart",
-      iconBg: "bg-rose-500/15",
-      iconColor: "#FB7185",
+      icon: "heart-outline",
       label: "Favorites",
       route: "/me/favorites",
     },
   ];
 
   return (
-    <Screen scroll hasTabBar>
+    <Screen scroll hasTabBar backgroundOverlay={backdrop ? <ViewingBackdrop poster={backdrop} /> : undefined}>
       {/* Desktop web has no floating tab bar to clear. */}
       <View className={`px-6 pt-4 ${isDesktopWeb ? "pb-10" : "pb-24"}`}>
         {/* ── Identity ── */}
-        <GlassSurface radius={16} variant="surface" contentStyle={{ padding: 20 }}>
-          <LinkPressable
-            href={`/profile/${me?._id ?? ""}`}
-            onPress={() => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)}
-            disabled={!me}
-            className="flex-row items-center gap-4 web:transition-opacity active:opacity-80 hover:opacity-90"
-          >
-            <Avatar uri={avatarUrl} label={displayName} size={72} />
-            <View className="flex-1">
-              <Text className="text-2xl font-extrabold tracking-tight text-text-primary" numberOfLines={1}>
-                {displayName ?? "Loading..."}
-              </Text>
-              <Text className="mt-0.5 text-sm text-text-tertiary" numberOfLines={1}>
-                @{me?.username ?? "user"}
-              </Text>
-              <View className="mt-2 flex-row items-center gap-1">
-                <Text className="text-xs font-semibold text-brand-400">
-                  View public profile
-                </Text>
-                <Ionicons name="chevron-forward" size={11} color={accent.ramp[400]} />
-              </View>
-            </View>
-          </LinkPressable>
-          {me?.bio ? (
-            <Text className="mt-4 text-sm leading-5 text-text-secondary" numberOfLines={3}>
-              {me.bio}
-            </Text>
-          ) : null}
-        </GlassSurface>
-
-        {/* ── Social ── */}
-        <GlassSurface
-          radius={16}
-          variant="surface"
-          style={{ marginTop: 12 }}
-          contentStyle={{ alignItems: "center", flexDirection: "row" }}
+        <LinkPressable
+          accessibilityRole="link"
+          href={`/profile/${me?._id ?? ""}`}
+          onPress={() => void Haptics.selectionAsync()}
+          disabled={!me}
+          accessibilityLabel={displayName ? "View public profile of " + displayName : "View public profile"}
+          className="items-center pt-3 active:opacity-70 hover:opacity-90"
         >
-          <StatButton
-            label="Followers"
-            value={counts.followers}
-            href={`/followers/${me?._id ?? ""}`}
-          />
-          <StatDivider />
-          <StatButton
-            label="Following"
-            value={counts.following}
-            href={`/following/${me?._id ?? ""}`}
-          />
-          <StatDivider />
-          <StatButton label="Shows" value={counts.shows} />
-          <StatDivider />
+          <Avatar uri={avatarUrl} label={displayName} size={82} />
+          <Text className="mt-3 text-center text-[28px] font-bold tracking-tight text-text-primary">
+            {displayName ?? "Loading…"}
+          </Text>
+          {me?.username && (
+            <View className="mt-1 flex-row items-center gap-1">
+              <Text className="text-sm font-medium text-text-secondary">@{me.username}</Text>
+              <Ionicons name="chevron-forward" size={13} color="#ABB4C5" />
+            </View>
+          )}
+        </LinkPressable>
+        {me?.bio ? <Text className="mt-3 text-center text-sm leading-5 text-text-secondary" numberOfLines={3}>{me.bio}</Text> : null}
+
+        <View className="mt-4 flex-row items-start">
+          <StatButton label="Followers" value={counts.followers} href={me?._id ? `/followers/${me._id}` : undefined} />
+          <StatButton label="Following" value={counts.following} href={me?._id ? `/following/${me._id}` : undefined} />
+          <StatButton label="Shows" value={counts.shows} href="/me/watchlist" />
           <StatButton label="Reviews" value={counts.reviews} />
-        </GlassSurface>
+        </View>
 
         {/* ── Watch stats ── */}
         {insights && insights.totals.episodes > 0 && time ? (
-          // On web, Link wraps the glass card in a real <a href> (cmd/middle
-          // -click work); native keeps the exact GlassPressable press flow.
-          <MaybeLink href="/me/stats">
-            <GlassPressable
-              onPress={
-                Platform.OS === "web"
-                  ? undefined
-                  : pressWithHaptic(() => router.push("/me/stats"))
-              }
-              radius={16}
-              // Content-layer card: solid tinted surface, no Liquid Glass.
-              variant="surface"
-              fallbackColor={accent.rgba(500, 0.2)}
-              borderColor={accent.rgba(300, 0.28)}
-              style={{ marginTop: 12 }}
-              contentStyle={{ padding: 18 }}
-            >
-              <View className="flex-row items-center justify-between">
-                <Text className="text-xs font-bold uppercase tracking-widest text-brand-200/80">
-                  Watch stats
+          <LinkPressable accessibilityRole="link" href="/me/stats" onPress={() => void Haptics.selectionAsync()}
+            className="mt-4 py-5 active:opacity-70 hover:opacity-75" style={styles.stats}>
+            <View className="flex-row items-center justify-between">
+              <Text accessibilityRole="header" className="text-[20px] font-bold tracking-tight text-text-primary">Watch stats</Text>
+              <Ionicons name="chevron-forward" size={18} color={accent.ramp[400]} />
+            </View>
+            <View className="mt-3 flex-row flex-wrap items-end justify-between gap-2">
+              <View>
+                <Text className="text-[30px] font-bold tracking-tight text-brand-300">{time.value}</Text>
+                <Text className="mt-0.5 text-[13px] text-text-secondary">All time</Text>
+              </View>
+              <View className="items-end">
+                <Text className="text-[15px] font-semibold text-text-primary">
+                  {insights.totals.episodes.toLocaleString()} episodes
                 </Text>
-                <View className="flex-row items-center gap-1">
-                  <Text className="text-xs font-semibold text-brand-100">See all</Text>
-                  <Ionicons name="chevron-forward" size={13} color="#E0F2FE" />
-                </View>
+                <Text className="mt-1 text-[13px] text-text-secondary">
+                  {insights.streaks.current > 0
+                    ? `${insights.streaks.current}-day streak`
+                    : `${insights.totals.shows.toLocaleString()} shows tracked`}
+                </Text>
               </View>
-              <View className="mt-3 flex-row items-end justify-between">
-                <View>
-                  <Text className="text-3xl font-black text-white">{time.value}</Text>
-                  <Text className="mt-1 text-xs text-brand-100/70">watched all time</Text>
-                </View>
-                <View className="items-end">
-                  <Text className="text-sm font-semibold text-brand-100">
-                    {insights.totals.episodes.toLocaleString()} episodes
-                  </Text>
-                  <Text className="mt-0.5 text-xs text-brand-100/70">
-                    {insights.streaks.current > 0
-                      ? `${insights.streaks.current}-day streak`
-                      : `${insights.totals.shows.toLocaleString()} shows tracked`}
-                  </Text>
-                </View>
-              </View>
-            </GlassPressable>
-          </MaybeLink>
+            </View>
+          </LinkPressable>
         ) : null}
 
         {/* ── Library ── */}
-        <View className="mt-8">
-          <Text className="mb-2 text-xs font-bold uppercase tracking-widest text-text-tertiary">
+        <View className="mt-6">
+          <Text accessibilityRole="header" className="mb-1 text-[20px] font-bold tracking-tight text-text-primary">
             Library
           </Text>
-          <GlassSurface radius={16} variant="surface">
-            {libraryItems.map((item, index) => (
-              <MenuRow
-                key={item.route}
-                item={item}
-                isLast={index === libraryItems.length - 1}
-              />
-            ))}
-          </GlassSurface>
-        </View>
-
-        {/* ── Account ── */}
-        <View className="mt-6">
-          <GlassSurface radius={16} variant="surface">
-            <MenuRow
-              item={{
-                icon: "settings-outline",
-                iconBg: "bg-dark-elevated",
-                iconColor: "#9BA1B0",
-                label: "Settings",
-                route: "/settings",
-              }}
-              isLast
-            />
-          </GlassSurface>
+          {libraryItems.map(item => <MenuRow key={item.route} item={item} isLast={false} />)}
+          <MenuRow item={{ icon: "settings-outline", label: "Settings", route: "/settings" }} isLast />
         </View>
       </View>
     </Screen>
   );
 }
+
+const styles = StyleSheet.create({
+  backdrop: { height: 355, overflow: "hidden" },
+  stats: { borderColor: "#2A2E38", borderTopWidth: StyleSheet.hairlineWidth, borderBottomWidth: StyleSheet.hairlineWidth },
+});

@@ -5,6 +5,7 @@ import { join } from "node:path";
 const HOMEPAGE_SURFACE_FILES = [
   "app/(tabs)/home.tsx",
   "components/HeroCarousel.tsx",
+  "components/HomeSpotlight.tsx",
   "components/ContinueWatchingRail.tsx",
   "components/HomeCuratedEdits.tsx",
   "components/FriendsActivity.tsx",

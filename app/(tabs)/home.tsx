@@ -41,7 +41,6 @@ import {
   type ContinueWatchingItem,
   getActiveContinueWatchingItems,
   getContinueWatchingPreviewItems,
-  shouldRenderContinueWatchingEmptyState,
   useContinueWatchingItems,
 } from "../../components/ContinueWatchingRail";
 import {
@@ -326,31 +325,17 @@ export function HomeSurface({
     activeShowCount: activeContinueWatchingItems.length,
   });
 
-  const continueWatchingPreviewKeys = useMemo(
-    () => getHomeRailIdentitySet(
-      getContinueWatchingPreviewItems(activeContinueWatchingItems),
-    ),
-    [activeContinueWatchingItems],
-  );
-  const personalPreviewKeys = useMemo(
-    () => new Set([...continueWatchingPreviewKeys]),
-    [continueWatchingPreviewKeys],
-  );
   const visibleOpeningSurfaceItems = useMemo(
     () => getContinueWatchingPreviewItems(activeContinueWatchingItems),
     [activeContinueWatchingItems],
   );
   const visibleEditorialSurfaceItems = visibleOpeningSurfaceItems;
-  const railPreviewKeys = personalPreviewKeys;
-  const visibleEditorialPreviewKeys = railPreviewKeys;
-  const forYouPreviewKeys = useMemo(
-    () => new Set([...visibleEditorialPreviewKeys]),
-    [visibleEditorialPreviewKeys],
-  );
-  const forYouPrecedingSurfaceItems = useMemo(
-    () => [...visibleOpeningSurfaceItems],
+  const visibleEditorialPreviewKeys = useMemo(
+    () => getHomeRailIdentitySet(visibleOpeningSurfaceItems),
     [visibleOpeningSurfaceItems],
   );
+  const forYouPreviewKeys = visibleEditorialPreviewKeys;
+  const forYouPrecedingSurfaceItems = visibleOpeningSurfaceItems;
   const primaryShelfItems = useMemo(
     () =>
       hasPersonalTasteSignals
@@ -490,9 +475,15 @@ export function HomeSurface({
       targetRailItems,
     ],
   );
+  // A brand-new library opens on trending art. Reserve the featured
+  // titles here so the very next shelf can't repeat them.
+  const leadPicks = useMemo(() => {
+    if (!data.hasProfile || continueWatchingItems === undefined || activeContinueWatchingItems.length) return [];
+    return heatItems.filter((item) => item.backdropUrl).slice(0, Math.min(3, Math.max(0, heatItems.length - 3)));
+  }, [activeContinueWatchingItems.length, continueWatchingItems, data.hasProfile, heatItems]);
   const pulseHeatItems = useMemo(
-    () => heatItems.map((railItem) => ({ ...railItem, rank: null })),
-    [heatItems],
+    () => heatItems.filter((item) => !leadPicks.includes(item)).map((railItem) => ({ ...railItem, rank: null })),
+    [heatItems, leadPicks],
   );
   const freshRoomTopUpItems = useMemo(
     () => getFreshRoomTopUpItems(data),
@@ -842,6 +833,20 @@ export function HomeSurface({
     [data.getCatalogForKey],
   );
 
+  const spotlight = useMemo(() => ({
+    loading: data.loading.heat,
+    fallback: withShowHrefs(leadPicks).map((item) => ({
+      key: item.key,
+      title: item.title,
+      context: "Trending",
+      image: item.backdropUrl,
+      detail: [item.year, item.genreLabel].filter(Boolean).join("  ·  "),
+      label: "Open " + item.title,
+      href: item.href,
+      onPress: item.href ? item.onLinkPress : () => handlePressRailItem(item),
+    })),
+  }), [data.loading.heat, handlePressRailItem, leadPicks, withShowHrefs]);
+
   const handleSyncContacts = useCallback(async () => {
     const result = await syncNow();
     if (result) {
@@ -907,17 +912,7 @@ export function HomeSurface({
       }
     };
 
-    add(
-      "continue-watching",
-      data.hasProfile &&
-        (continueWatchingItems === undefined ||
-          (Array.isArray(continueWatchingItems) &&
-            (continueWatchingItems.length > 0 ||
-              shouldRenderContinueWatchingEmptyState(
-                continueWatchingItems,
-                true,
-              )))),
-    );
+    add("continue-watching", data.hasProfile && activeContinueWatchingItems.length > 0);
     add(
       "tonight",
       data.hasProfile &&
@@ -936,7 +931,7 @@ export function HomeSurface({
 
     return visible;
   }, [
-    continueWatchingItems,
+    activeContinueWatchingItems.length,
     criticsItems.length,
     data.hasProfile,
     data.loading.critics,
@@ -973,6 +968,7 @@ export function HomeSurface({
         if (!data.hasProfile) return null;
         return (
           <ContinueWatchingRail
+            spotlight={spotlight}
             items={continueWatchingItems ?? null}
             activeItems={activeContinueWatchingItems}
             hideWhenEmpty
@@ -1005,33 +1001,16 @@ export function HomeSurface({
       case "ask":
         if (!data.hasProfile) return null;
         return (
-          <View className="mt-6 flex-row items-center gap-3 px-6">
-            <LinkPressable
-              href="/ask"
-              accessibilityRole="button"
-              accessibilityLabel="Ask Plotlist what to watch tonight"
-              style={[styles.discoveryLink, { flex: 1, backgroundColor: accent.rgba(400, 0.1) }]}
-              className="active:opacity-75 hover:opacity-80"
-            >
+          <View className="mx-6 flex-row flex-wrap items-center justify-between gap-x-3" style={styles.discoveryRow}>
+            <LinkPressable href="/ask" accessibilityRole="button" accessibilityLabel="Ask Plotlist what to watch tonight"
+              style={styles.discoveryLink} className="active:opacity-60 hover:opacity-80">
               <Ionicons name="sparkles" size={18} color={accent.ramp[400]} />
-              <View className="min-w-0 flex-1">
-                <Text className="text-[15px] font-semibold text-text-primary">Ask Plotlist</Text>
-                {isWideLayout && <Text className="mt-1 text-[13px] text-text-secondary">Describe what you feel like watching</Text>}
-              </View>
-              {width >= 360 && <Ionicons name="arrow-forward" size={16} color={accent.ramp[400]} />}
+              <Text className="text-[15px] font-semibold text-text-primary">Ask Plotlist</Text>
             </LinkPressable>
-            <LinkPressable
-              href="/explore"
-              accessibilityRole="button"
-              accessibilityLabel="Explore categories"
-              style={[styles.discoveryLink, isWideLayout && { flex: 1 }]}
-              className="active:opacity-75 hover:opacity-80"
-            >
-              <Ionicons name="grid-outline" size={17} color="#BDC5D2" />
-              <View>
-                <Text className="text-[14px] font-semibold text-text-primary">Explore</Text>
-                {isWideLayout && <Text className="mt-1 text-[13px] text-text-secondary">Browse moods, genres and formats</Text>}
-              </View>
+            <LinkPressable href="/explore" accessibilityRole="button" accessibilityLabel="Explore categories"
+              style={styles.discoveryLink} className="active:opacity-60 hover:opacity-80">
+              <Ionicons name="compass-outline" size={20} color={accent.ramp[400]} />
+              <Text className="text-[15px] font-semibold text-text-primary">Explore</Text>
             </LinkPressable>
           </View>
         );
@@ -1211,6 +1190,7 @@ export function HomeSurface({
   }, [
     accent,
     activeContinueWatchingItems,
+    spotlight,
     continueWatchingItems,
     criticsItems,
     data.contactMatches,
@@ -1270,7 +1250,9 @@ export function HomeSurface({
 
   // Desktop web replaces the floating mobile top bar (avatar + bell live in
   // the sidebar there) with an inline greeting header.
-  const desktopHeader = isDesktopWeb ? (
+  const hasSpotlight = data.hasProfile && (continueWatchingItems === undefined ||
+    activeContinueWatchingItems.length > 0 || leadPicks.length > 0 || data.loading.heat);
+  const desktopHeader = isDesktopWeb && !hasSpotlight ? (
     <View className="flex-row items-center justify-between gap-4 px-6 pb-2 pt-8">
       <Text className="flex-1 text-[28px] font-black tracking-tight text-text-primary">
         {getHomeTopBarGreetingLine(
@@ -1297,7 +1279,7 @@ export function HomeSurface({
           webPageStyle,
           isDesktopWeb
             ? styles.desktopListContent
-            : { paddingTop: insets.top + HOME_TOP_BAR_HEIGHT },
+            : { paddingTop: hasSpotlight ? 0 : insets.top + HOME_TOP_BAR_HEIGHT },
         ]}
         showsVerticalScrollIndicator={false}
         onScroll={onScroll}
@@ -1405,15 +1387,12 @@ export default function HomeScreen() {
 }
 
 const styles = StyleSheet.create({
+  discoveryRow: {
+    borderTopColor: "#2A2E38", borderTopWidth: StyleSheet.hairlineWidth,
+    paddingTop: 6, marginTop: 6,
+  },
   discoveryLink: {
-    alignItems: "center",
-    backgroundColor: "#1C2028",
-    borderRadius: 15,
-    flexDirection: "row",
-    gap: 9,
-    minHeight: 50,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
+    alignItems: "center", flexDirection: "row", gap: 8, minHeight: 44,
   },
   root: {
     backgroundColor: "#0D0F14",

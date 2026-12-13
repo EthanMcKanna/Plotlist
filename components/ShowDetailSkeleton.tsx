@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { StyleSheet, View } from "react-native";
+import { StyleSheet, useWindowDimensions, View } from "react-native";
 import Animated, {
   Easing,
   useAnimatedStyle,
@@ -13,12 +13,13 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { GlassPressable } from "./NativeGlass";
 import { SHOW_BACK_BUTTON, useIsWideLayout, useWebPageStyle } from "../lib/webLayout";
 
-// Shared with app/show/[id].tsx so the skeleton and the real hero can never
-// drift apart: same backdrop height, same floating poster geometry, same
-// desktop-web content column.
-export const SHOW_BACKDROP_HEIGHT = 294;
-export const SHOW_POSTER_WIDTH = 104;
-export const SHOW_POSTER_HEIGHT = 156;
+// Share the photo height with the loaded view, including the safe area.
+export function useShowArtworkHeight() {
+  const inset = useSafeAreaInsets().top;
+  const wide = useIsWideLayout();
+  const { height, width } = useWindowDimensions();
+  return Math.round(Math.max(236, Math.min(width * 0.82, height * 0.44, wide ? 470 : 360)) + inset * 0.55);
+}
 export const SHOW_DETAIL_MAX_WIDTH = 1040;
 
 function useShimmer() {
@@ -58,10 +59,10 @@ export function ShimmerBlock({
 
 // Instant placeholder for the show detail surface so navigation never falls
 // back to the app-icon boot screen while queries resolve. Mirrors the real
-// layout with poster and title sharing the bottom of the backdrop.
+// centered title and action layout at the foot of the artwork.
 export function ShowDetailSkeleton({ onBack }: { onBack?: () => void }) {
   const insets = useSafeAreaInsets();
-  const wide = useIsWideLayout();
+  const artworkHeight = useShowArtworkHeight();
   // Same centered column the loaded page scrolls in, so the skeleton doesn't
   // snap sideways when the real content arrives on desktop web / wide iPad.
   const webPageStyle = useWebPageStyle(SHOW_DETAIL_MAX_WIDTH);
@@ -69,31 +70,16 @@ export function ShowDetailSkeleton({ onBack }: { onBack?: () => void }) {
   return (
     <View style={styles.root}>
       <View style={[styles.column, webPageStyle]}>
-        <ShimmerBlock width="100%" height={SHOW_BACKDROP_HEIGHT} radius={0} />
-        <View style={styles.posterWrap}>
-          <ShimmerBlock
-            width={SHOW_POSTER_WIDTH}
-            height={SHOW_POSTER_HEIGHT}
-            radius={12}
-            style={styles.poster}
-          />
-          <View style={styles.titleBlock}>
-            <ShimmerBlock width="86%" height={26} radius={8} />
-            <ShimmerBlock width="72%" height={14} radius={7} style={{ marginTop: 10 }} />
-            <ShimmerBlock width="65%" height={32} radius={999} style={{ marginTop: 16 }} />
+        <ShimmerBlock width="100%" height={artworkHeight} radius={0} />
+        <View style={{ marginTop: -70, alignItems: "center", paddingHorizontal: 24, gap: 10 }}>
+          <ShimmerBlock width="68%" height={38} radius={8} />
+          <ShimmerBlock width="60%" height={17} radius={6} />
+          <ShimmerBlock width="52%" height={15} radius={6} />
+          <ShimmerBlock width="100%" height={48} radius={24} style={{ maxWidth: 440, marginTop: 10 }} />
+          <View style={{ flexDirection: "row", width: "100%", maxWidth: 440, justifyContent: "space-around", paddingVertical: 10 }}>
+            {[0, 1, 2].map(key => <ShimmerBlock key={key} width={32} height={32} radius={8} />)}
           </View>
         </View>
-        <View style={[styles.body, { marginTop: 24, gap: 10, flexDirection: wide ? "row" : "column" }]}>
-          <ShimmerBlock width={wide ? "36%" : "100%"} height={52} radius={16} />
-          <View style={[styles.actionRow, wide && styles.actionSelector]}>
-            {[0, 1, 2].map((key) => (
-              <View key={key} style={styles.actionSelector}>
-                <ShimmerBlock width="100%" height={wide ? 52 : 46} radius={13} />
-              </View>
-            ))}
-          </View>
-        </View>
-
         {/* Description lines */}
         <View style={styles.body}>
           <ShimmerBlock width="100%" height={14} radius={7} style={{ marginTop: 24 }} />
@@ -127,26 +113,6 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(255,255,255,0.08)",
   },
   column: {
-    flex: 1,
-  },
-  posterWrap: {
-    alignItems: "center",
-    flexDirection: "row",
-    gap: 16,
-    marginTop: -SHOW_POSTER_HEIGHT / 2,
-    paddingHorizontal: 24,
-  },
-  poster: {
-    backgroundColor: "rgba(255,255,255,0.10)",
-  },
-  titleBlock: {
-    flex: 1,
-  },
-  actionRow: {
-    flexDirection: "row",
-    gap: 8,
-  },
-  actionSelector: {
     flex: 1,
   },
   body: {

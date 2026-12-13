@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Dimensions, Modal, Platform, Pressable, Text, View } from "react-native";
+import { Modal, Pressable, ScrollView, Text, View, useWindowDimensions } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
@@ -46,7 +46,6 @@ const statusConfig = (accent: AccentTheme) => ({
     iconOutline: "bookmark-outline" as const,
     color: accent.ramp[500],
     bg: accent.rgba(500, 0.13),
-    borderColor: accent.rgba(500, 0.25),
     description: "Save to watch later",
   },
   watching: {
@@ -55,7 +54,6 @@ const statusConfig = (accent: AccentTheme) => ({
     iconOutline: "play-circle-outline" as const,
     color: "#A78BFA",
     bg: "rgba(167, 139, 250, 0.13)",
-    borderColor: "rgba(167, 139, 250, 0.25)",
     description: "Currently watching",
   },
   caught_up: {
@@ -64,7 +62,6 @@ const statusConfig = (accent: AccentTheme) => ({
     iconOutline: "checkmark-done-circle-outline" as const,
     color: "#34D399",
     bg: "rgba(52, 211, 153, 0.13)",
-    borderColor: "rgba(52, 211, 153, 0.25)",
     description: "Watched everything out so far",
   },
   finished: {
@@ -73,7 +70,6 @@ const statusConfig = (accent: AccentTheme) => ({
     iconOutline: "checkmark-circle-outline" as const,
     color: "#22C55E",
     bg: "rgba(34, 197, 94, 0.13)",
-    borderColor: "rgba(34, 197, 94, 0.25)",
     description: "Watched the whole series",
   },
   paused: {
@@ -82,7 +78,6 @@ const statusConfig = (accent: AccentTheme) => ({
     iconOutline: "pause-circle-outline" as const,
     color: "#FBBF24",
     bg: "rgba(251, 191, 36, 0.13)",
-    borderColor: "rgba(251, 191, 36, 0.25)",
     description: "Taking a break — pick it up later",
   },
   dropped: {
@@ -91,7 +86,6 @@ const statusConfig = (accent: AccentTheme) => ({
     iconOutline: "close-circle-outline" as const,
     color: "#EF4444",
     bg: "rgba(239, 68, 68, 0.13)",
-    borderColor: "rgba(239, 68, 68, 0.25)",
     description: "Stopped watching",
   },
 }) as const;
@@ -119,7 +113,6 @@ function toSheetStatus(
 }
 
 const DISMISS_THRESHOLD = 80;
-const SCREEN_HEIGHT = Dimensions.get("window").height;
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
@@ -131,38 +124,30 @@ export function StatusSelector({
   const accent = useAccent();
   const STATUS_CONFIG = statusConfig(accent);
   const [sheetVisible, setSheetVisible] = useState(false);
-  const [selectedStatus, setSelectedStatus] = useState<
-    WatchStatus | "completed" | null | undefined
-  >(currentStatus);
+  const { height } = useWindowDimensions();
   const buttonScale = useSharedValue(1);
-  const sheetTranslateY = useSharedValue(SCREEN_HEIGHT);
+  const sheetTranslateY = useSharedValue(height);
   const backdropOpacity = useSharedValue(0);
   const insets = useSafeAreaInsets();
   const isDesktopWeb = useIsDesktopWeb();
   const isWideLayout = useIsWideLayout();
   const sheetStyle = useWebSheetStyle(440);
 
-  useEffect(() => {
-    setSelectedStatus(currentStatus);
-  }, [currentStatus]);
-
-  const displayStatus =
-    selectedStatus === "completed" ? "finished" : selectedStatus;
-  const hasStatus = displayStatus != null;
-  const config = hasStatus ? STATUS_CONFIG[displayStatus] : null;
-  const activeSheetStatus = toSheetStatus(selectedStatus);
+  // The detail page owns the optimistic value, including rollback on failure.
+  const displayStatus = currentStatus === "completed" ? "finished" : currentStatus;
+  const config = displayStatus ? STATUS_CONFIG[displayStatus] : null;
+  const activeSheetStatus = toSheetStatus(currentStatus);
 
   const openSheet = useCallback(() => {
     setSheetVisible(true);
   }, []);
 
   const closeSheet = useCallback(() => {
-    if (!isDesktopWeb) {
-      sheetTranslateY.value = withTiming(SCREEN_HEIGHT, { duration: 250 });
-    }
-    backdropOpacity.value = withTiming(0, { duration: 250 });
-    setTimeout(() => setSheetVisible(false), 260);
-  }, [isDesktopWeb, sheetTranslateY, backdropOpacity]);
+    if (!isDesktopWeb) sheetTranslateY.value = withTiming(height, { duration: 210 });
+    backdropOpacity.value = withTiming(0, { duration: 210 }, (finished) => {
+      if (finished) runOnJS(setSheetVisible)(false);
+    });
+  }, [height, isDesktopWeb, sheetTranslateY, backdropOpacity]);
 
   useEffect(() => {
     if (sheetVisible) {
@@ -188,9 +173,7 @@ export function StatusSelector({
     })
     .onEnd((e) => {
       if (e.translationY > DISMISS_THRESHOLD || e.velocityY > 500) {
-        sheetTranslateY.value = withTiming(SCREEN_HEIGHT, { duration: 200 });
-        backdropOpacity.value = withTiming(0, { duration: 200 });
-        runOnJS(setSheetVisible)(false);
+        runOnJS(closeSheet)();
       } else {
         sheetTranslateY.value = withTiming(0, { duration: 200 });
         backdropOpacity.value = withTiming(1, { duration: 200 });
@@ -199,7 +182,6 @@ export function StatusSelector({
 
   const sheetAnimStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: sheetTranslateY.value }],
-    opacity: isDesktopWeb ? backdropOpacity.value : 1,
   }));
 
   const backdropAnimStyle = useAnimatedStyle(() => ({
@@ -218,9 +200,8 @@ export function StatusSelector({
 
   const handleSelectStatus = useCallback(
     (status: WatchStatus) => {
-      const isReselect = status === toSheetStatus(selectedStatus);
-      setSelectedStatus(isReselect ? null : status);
-      sheetTranslateY.value = SCREEN_HEIGHT;
+      const isReselect = status === activeSheetStatus;
+      sheetTranslateY.value = height;
       backdropOpacity.value = 0;
       setSheetVisible(false);
       if (isReselect) {
@@ -230,7 +211,7 @@ export function StatusSelector({
       }
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     },
-    [backdropOpacity, onSelect, onRemove, selectedStatus, sheetTranslateY]
+    [activeSheetStatus, backdropOpacity, height, onSelect, onRemove, sheetTranslateY]
   );
 
   const buttonAnimStyle = useAnimatedStyle(() => ({
@@ -250,51 +231,20 @@ export function StatusSelector({
         onPressOut={() => {
           buttonScale.value = withSpring(1, { damping: 20, stiffness: 300 });
         }}
-        style={[
-          buttonAnimStyle,
-          {
-            borderRadius: 16,
-            minHeight: 52,
-          },
-        ]}
+        accessibilityState={{ expanded: sheetVisible }}
+        accessibilityLabel={config ? "Change status, " + config.label : "Set status"}
+        style={buttonAnimStyle}
       >
-        <GlassSurface
-          radius={16}
-          variant={hasStatus ? "accent" : "tinted"}
-          borderColor={hasStatus ? config!.borderColor : undefined}
-          fallbackColor={hasStatus ? config!.bg : "#161A22"}
-          tintColor={hasStatus ? `${config!.color}26` : undefined}
-          interactive
-          contentStyle={{
-            alignItems: "center",
-            flexDirection: "row",
-            gap: 10,
-            minHeight: 52,
-            paddingHorizontal: 16,
-            paddingVertical: 10,
-          }}
+        <View
+          className="min-h-[48px] flex-row items-center justify-center gap-2 rounded-full px-4 py-3"
+          style={{ backgroundColor: config ? config.bg : "#F1F3F7" }}
         >
-          <Ionicons
-            name={hasStatus ? config!.icon : "add-circle-outline"}
-            size={20}
-            color={hasStatus ? config!.color : "#9BA1B0"}
-          />
-          <Text
-            style={{
-              fontSize: 16,
-              fontWeight: "600",
-              color: hasStatus ? config!.color : "#F1F3F7",
-              flex: 1,
-            }}
-          >
-            {hasStatus ? config!.label : "Set Status"}
+          <Ionicons name={config ? config.icon : "add"} size={20} color={config ? config.color : "#0D0F14"} />
+          <Text className="shrink text-[16px] font-semibold" style={{ color: config ? config.color : "#0D0F14" }}>
+            {config ? config.label : "Set status"}
           </Text>
-          <Ionicons
-            name="chevron-down"
-            size={16}
-            color={hasStatus ? config!.color : "#8993A6"}
-          />
-        </GlassSurface>
+          {config && <Ionicons name="chevron-down" size={15} color={config.color} />}
+        </View>
       </AnimatedPressable>
 
       {/* ─── Bottom Sheet ─── */}
@@ -326,6 +276,7 @@ export function StatusSelector({
             ]}
           >
             <Pressable
+              accessible={false}
               onPress={closeSheet}
               style={{ flex: 1 }}
             />
@@ -341,167 +292,64 @@ export function StatusSelector({
               isWideLayout && !isDesktopWeb ? { marginBottom: 24 } : null,
             ]}
           >
-            <GestureDetector gesture={panGesture}>
-              <Animated.View>
-                <GlassSurface
-                  radius={28}
-                  variant="sheet"
-                  style={{
-                    borderTopLeftRadius: 24,
-                    borderTopRightRadius: 24,
-                    borderBottomLeftRadius: isWideLayout ? 24 : 0,
-                    borderBottomRightRadius: isWideLayout ? 24 : 0,
-                  }}
-                  contentStyle={{
-                    paddingTop: 12,
-                    paddingBottom: isWideLayout ? 20 : insets.bottom + 20,
-                  }}
-                >
-                  {/* Handle — swipe affordance; the sheet stays
-                      drag-dismissable on iPad, so only desktop web hides it */}
-                  {isDesktopWeb ? null : (
-                    <View
-                      style={{
-                        alignItems: "center",
-                        paddingVertical: 8,
-                        marginBottom: 12,
-                      }}
-                    >
-                      <View
-                        style={{
-                          width: 36,
-                          height: 4,
-                          borderRadius: 2,
-                          backgroundColor: "#3A3E48",
-                        }}
-                      />
+            <GlassSurface
+              radius={26}
+              variant="sheet"
+              accessibilityViewIsModal
+              onAccessibilityEscape={closeSheet}
+              style={isWideLayout ? undefined : { borderBottomLeftRadius: 0, borderBottomRightRadius: 0 }}
+            >
+              <ScrollView
+                style={{ maxHeight: Math.max(120, height - insets.top - (isWideLayout ? 56 : 12)) }}
+                contentContainerStyle={{ paddingBottom: isWideLayout ? 16 : insets.bottom + 12 }}
+                bounces={false}
+              >
+                <GestureDetector gesture={panGesture}>
+                  <View collapsable={false} className="px-6 pt-3">
+                    {!isDesktopWeb && <View className="h-1 w-9 self-center rounded-full bg-white/25" />}
+                    <View className="mt-2 flex-row items-center justify-between">
+                      <Text accessibilityRole="header" className="flex-1 text-[21px] font-bold tracking-tight text-text-primary">
+                        Watch status
+                      </Text>
+                      <Pressable
+                        accessibilityLabel="Close watch status"
+                        accessibilityRole="button"
+                        onPress={closeSheet}
+                        className="-mr-2 h-11 w-11 items-center justify-center active:opacity-60 hover:opacity-70"
+                      >
+                        <Ionicons name="close" size={23} color="#CBD2DF" />
+                      </Pressable>
                     </View>
-                  )}
-
-                  <Text
-                    style={{
-                      fontSize: 18,
-                      fontWeight: "700",
-                      color: "#F1F3F7",
-                      paddingHorizontal: 24,
-                      marginBottom: 16,
-                    }}
-                  >
-                    Set Status
-                  </Text>
-
-                  {/* Status Options */}
-                  <View style={{ paddingHorizontal: 16 }}>
-                    {STATUSES.map((status) => {
-                      // The "finished" slot renders whatever tier the show
-                      // actually holds (Caught Up for returning series), so
-                      // the sheet mirrors the button.
-                      const cfg =
-                        status === "finished" && displayStatus === "caught_up"
-                          ? STATUS_CONFIG.caught_up
-                          : STATUS_CONFIG[status];
-                      const isActive = status === activeSheetStatus;
-                      return (
-                        <Pressable
-                          key={status}
-                          onPress={() => handleSelectStatus(status)}
-                          style={(state) => [
-                            { marginBottom: 4 },
-                            Platform.OS === "web" &&
-                            (state as { hovered?: boolean }).hovered &&
-                            !isActive
-                              ? {
-                                  backgroundColor: "rgba(42, 46, 56, 0.5)",
-                                  borderRadius: 14,
-                                }
-                              : null,
-                          ]}
-                        >
-                          <View
-                            style={{
-                              backgroundColor: isActive
-                                ? cfg.bg
-                                : "transparent",
-                              borderRadius: 14,
-                              paddingVertical: 14,
-                              paddingHorizontal: 14,
-                              flexDirection: "row",
-                              alignItems: "center",
-                              borderWidth: 1,
-                              borderColor: isActive
-                                ? cfg.borderColor
-                                : "transparent",
-                            }}
-                          >
-                            <View
-                              style={{
-                                width: 42,
-                                height: 42,
-                                borderRadius: 12,
-                                backgroundColor: isActive
-                                  ? `${cfg.color}20`
-                                  : "rgba(42, 46, 56, 0.6)",
-                                alignItems: "center",
-                                justifyContent: "center",
-                                marginRight: 14,
-                              }}
-                            >
-                              <Ionicons
-                                name={isActive ? cfg.icon : cfg.iconOutline}
-                                size={22}
-                                color={isActive ? cfg.color : "#9BA1B0"}
-                              />
-                            </View>
-
-                            <View style={{ flex: 1 }}>
-                              <Text
-                                style={{
-                                  fontSize: 16,
-                                  fontWeight: "600",
-                                  color: isActive ? cfg.color : "#F1F3F7",
-                                }}
-                              >
-                                {cfg.label}
-                              </Text>
-                              <Text
-                                style={{
-                                  fontSize: 13,
-                                  color: isActive
-                                    ? `${cfg.color}99`
-                                    : "#8993A6",
-                                  marginTop: 2,
-                                }}
-                              >
-                                {cfg.description}
-                              </Text>
-                            </View>
-
-                            {isActive && (
-                              <View
-                                style={{
-                                  width: 26,
-                                  height: 26,
-                                  borderRadius: 13,
-                                  backgroundColor: `${cfg.color}20`,
-                                  alignItems: "center",
-                                  justifyContent: "center",
-                                }}
-                              >
-                                <Ionicons
-                                  name="checkmark"
-                                  size={16}
-                                  color={cfg.color}
-                                />
-                              </View>
-                            )}
-                          </View>
-                        </Pressable>
-                      );
-                    })}
                   </View>
-                </GlassSurface>
-              </Animated.View>
-            </GestureDetector>
+                </GestureDetector>
+                {STATUSES.map((status) => {
+                  const cfg = status === "finished" && displayStatus === "caught_up"
+                    ? STATUS_CONFIG.caught_up
+                    : STATUS_CONFIG[status];
+                  const active = status === activeSheetStatus;
+                  return (
+                    <Pressable
+                      key={status}
+                      onPress={() => handleSelectStatus(status)}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                      accessibilityLabel={cfg.label}
+                      accessibilityHint={active ? "Clear this status" : cfg.description}
+                      className="min-h-[60px] flex-row items-center gap-4 px-6 py-3 active:opacity-60 hover:bg-white/5"
+                    >
+                      <Ionicons name={active ? cfg.icon : cfg.iconOutline} size={24} color={active ? cfg.color : "#C8CED9"} />
+                      <View className="flex-1">
+                        <Text className="text-[17px] font-semibold text-text-primary">{cfg.label}</Text>
+                        <Text className="mt-0.5 text-[14px] text-text-secondary">
+                          {active ? "Tap again to clear" : cfg.description}
+                        </Text>
+                      </View>
+                      {active && <Ionicons name="checkmark" size={24} color={cfg.color} />}
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            </GlassSurface>
           </Animated.View>
         </View>
       </Modal>

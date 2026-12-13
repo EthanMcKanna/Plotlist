@@ -105,16 +105,14 @@ import { CatchUpSheet } from "../../components/CatchUpSheet";
 import { formatWatchedDateLabel } from "../../lib/watchLogDates";
 import { ImdbLogo } from "../../components/ImdbBadge";
 import {
-  SHOW_BACKDROP_HEIGHT,
+  useShowArtworkHeight,
   SHOW_DETAIL_MAX_WIDTH,
-  SHOW_POSTER_HEIGHT,
-  SHOW_POSTER_WIDTH,
   ShimmerBlock,
   ShowDetailSkeleton,
 } from "../../components/ShowDetailSkeleton";
 import { mapGenreIdsToNames } from "../../lib/plotlist/embeddingUtils";
 import { facetByKey, type FacetDef } from "../../lib/plotlist/facets";
-import { CategoryCard, CATEGORY_WIDTH } from "../../components/CategoryCard";
+import { CategoryRail } from "../../components/CategoryRow";
 import { useLoadFacetPreviews } from "../../lib/useFacetPosters";
 import { guardedPush } from "../../lib/navigation";
 import { getUserFacingApiErrorMessage } from "../../lib/api/client";
@@ -136,7 +134,6 @@ import {
 } from "../../lib/seasonGuide";
 
 const SHOW_PROGRESS_STALE_AFTER_MS = 30 * 1000;
-const BACKDROP_HEIGHT = SHOW_BACKDROP_HEIGHT;
 // Detail pages read best as a single centered column on desktop web. Shared
 // with the skeleton so the loading and loaded columns line up exactly.
 const WEB_SHOW_DETAIL_MAX_WIDTH = SHOW_DETAIL_MAX_WIDTH;
@@ -154,8 +151,6 @@ const SHEET_SNAP_SPRING = {
   mass: 0.85,
   overshootClamping: true,
 } as const;
-const POSTER_HEIGHT = SHOW_POSTER_HEIGHT;
-const POSTER_WIDTH = SHOW_POSTER_WIDTH;
 type WatchStatus =
   | "watchlist"
   | "watching"
@@ -550,10 +545,6 @@ const PREVIEW_IMDB_RATINGS: ImdbRatingsData = {
 // FlashList renderItems capture no component state, so they live at module
 // scope — stable references keep recycled rows from re-rendering on every
 // screen render.
-function renderFacetCardItem({ item }: { item: FacetDef }) {
-  return <View style={{ marginRight: 12 }}><CategoryCard facet={item} /></View>;
-}
-
 function renderCastItem({ item }: { item: any }) {
   return (
     <CastMember
@@ -1260,12 +1251,12 @@ export default function ShowScreen() {
   // Y offset (within the "px-5" content block, i.e. below the hero) of the
   // rating card that holds the review input, so we can scroll it clear of the
   // keyboard on focus.
-  const reviewCardYRef = useRef(0);
+  const activityYRef = useRef(0);
   const revealReviewInput = useCallback(() => {
     // The hero image is a full-width 16:9 block above the content, so the
-    // review card's absolute scroll offset is heroHeight + its layout Y.
+    // activity section's absolute scroll offset is heroHeight + its layout Y.
     const heroHeight = (episodeSheetWidth * 9) / 16;
-    const target = Math.max(heroHeight + reviewCardYRef.current - 12, 0);
+    const target = Math.max(heroHeight + activityYRef.current - 12, 0);
     // Let the keyboard begin animating so automaticallyAdjustKeyboardInsets has
     // expanded the scroll range before we scroll.
     setTimeout(() => {
@@ -2386,7 +2377,6 @@ export default function ShowScreen() {
     if (displayGenres.length > 0) {
       parts.push(
         displayGenres
-          .slice(0, 3)
           .map((g: any) => g.name)
           .join(", ")
       );
@@ -2447,10 +2437,20 @@ export default function ShowScreen() {
     }
     router.replace("/home");
   }, [router]);
+  const artworkHeight = useShowArtworkHeight();
+  const [failedArtwork, setFailedArtwork] = useState<string>();
+  const [failedStill, setFailedStill] = useState<string>();
   const backdropUri =
     activeDetails?.backdropPath ??
     show?.backdropUrl ??
     null;
+  const heroUri = backdropUri && failedArtwork !== backdropUri ? backdropUri : show?.posterUrl;
+  const status = activeDetails?.status === "Returning Series" ? "Returning" : activeDetails?.status;
+  const countLine = [
+    activeDetails?.numberOfSeasons && `${activeDetails.numberOfSeasons} season${activeDetails.numberOfSeasons === 1 ? "" : "s"}`,
+    activeDetails?.numberOfEpisodes && `${activeDetails.numberOfEpisodes} episode${activeDetails.numberOfEpisodes === 1 ? "" : "s"}`,
+    status,
+  ].filter(Boolean).join("  ·  ");
   // Title, artwork and overview can paint before live TMDB details arrive.
   // Only a direct link without a cached show needs the full skeleton.
   if (!showHasLoaded) {
@@ -2479,55 +2479,25 @@ export default function ShowScreen() {
         overScrollMode="never"
         contentContainerStyle={webPageStyle}
       >
-        {/* ─── Cinematic Hero ─── */}
-        {/* Backdrop */}
-        <View style={{ height: BACKDROP_HEIGHT, width: "100%" }}>
-          {backdropUri ? (
+        <View style={{ height: artworkHeight }}>
+          {heroUri ? (
             <Image
-              source={{ uri: backdropUri }}
-              accessibilityLabel={show?.title ? `${show.title} backdrop` : undefined}
-              style={{ width: "100%", height: BACKDROP_HEIGHT }}
+              source={{ uri: resizeTmdbImageUrl(heroUri, isWideLayout ? "w1280" : "w780") }}
+              recyclingKey={heroUri}
+              accessible={false}
+              style={StyleSheet.absoluteFill}
               contentFit="cover"
-              contentPosition={isWideLayout ? "top center" : "center"}
+              contentPosition={heroUri === show?.posterUrl ? "top center" : "center"}
+              onError={() => { if (heroUri === backdropUri) setFailedArtwork(heroUri); }}
               cachePolicy="memory-disk"
               priority="high"
-              transition={300}
+              transition={180}
             />
-          ) : (
-            <View
-              style={{ width: "100%", height: BACKDROP_HEIGHT }}
-              className="bg-dark-elevated"
-            />
-          )}
-          {/* Gradient overlay — dissolves backdrop into background */}
+          ) : <View style={StyleSheet.absoluteFill} className="bg-dark-elevated" />}
           <LinearGradient
-            colors={[
-              "rgba(13, 15, 20, 0)",
-              "rgba(13, 15, 20, 0.4)",
-              "rgba(13, 15, 20, 0.85)",
-              "rgba(13, 15, 20, 1)",
-            ]}
-            locations={[0, 0.45, 0.75, 1]}
-            style={{
-              position: "absolute",
-              left: 0,
-              right: 0,
-              bottom: 0,
-              height: BACKDROP_HEIGHT,
-            }}
-          />
-          {/* Subtle side vignette */}
-          <LinearGradient
-            colors={["rgba(13, 15, 20, 0.6)", "transparent", "rgba(13, 15, 20, 0.6)"]}
-            start={{ x: 0, y: 0.5 }}
-            end={{ x: 1, y: 0.5 }}
-            style={{
-              position: "absolute",
-              left: 0,
-              right: 0,
-              top: 0,
-              bottom: 0,
-            }}
+            colors={["rgba(8,10,16,0.44)", "rgba(13,15,20,0)", "rgba(13,15,20,0.08)", "rgba(13,15,20,0.84)", "#0D0F14"]}
+            locations={[0, 0.29, 0.52, 0.87, 1]}
+            style={StyleSheet.absoluteFill}
           />
         </View>
 
@@ -2638,297 +2608,59 @@ export default function ShowScreen() {
           </View>
         </View>
 
-        <View className="flex-row items-center gap-4 px-6" style={{ marginTop: -POSTER_HEIGHT / 2 }}>
-          <View
-            style={{
-              boxShadow: "0 12px 24px rgba(0,0,0,0.6)",
-              elevation: 8,
-            }}
+        <View className="items-center px-6" style={{ marginTop: -70 }}>
+          <Text
+            accessibilityRole="header"
+            className="text-center font-extrabold text-white"
+            style={{ fontSize: isWideLayout ? 44 : 34, letterSpacing: -1.2 }}
           >
-            {show?.posterUrl ? (
-              <Image
-                source={{ uri: show.posterUrl }}
-                accessibilityLabel={show?.title ? `${show.title} poster` : undefined}
-                style={{
-                  width: POSTER_WIDTH,
-                  height: POSTER_HEIGHT,
-                  borderRadius: 12,
-                  backgroundColor: "#1C2028",
-                  borderWidth: 1,
-                  borderColor: "rgba(255,255,255,0.08)",
-                }}
-                contentFit="cover"
-                cachePolicy="memory-disk"
-                priority="high"
-                transition={300}
-              />
-            ) : (
-              <View className="items-center justify-center rounded-xl bg-dark-elevated" style={{ width: POSTER_WIDTH, height: POSTER_HEIGHT }}>
-                <Ionicons name="tv-outline" size={30} color="#8993A6" />
+            {show?.title ?? "Loading..."}
+          </Text>
+          {!!metaLine && <Text className="mt-1.5 text-center text-[14px] leading-5 text-text-secondary">{metaLine}</Text>}
+          <View className="mt-2 flex-row flex-wrap items-center justify-center gap-x-3 gap-y-1">
+            {imdbShowLoading ? (
+              <ShimmerBlock width={64} height={16} radius={4} />
+            ) : imdbShowRating !== null ? (
+              <View className="flex-row items-center gap-1.5">
+                <ImdbLogo height={13} />
+                <Text className="text-sm font-semibold text-text-primary">{imdbShowRating.toFixed(1)}</Text>
+                {imdbShowVotes ? <Text className="text-xs text-text-tertiary">({imdbShowVotes.toLocaleString()})</Text> : null}
               </View>
-            )}
-          </View>
-          {/* ─── Title & Metadata ─── */}
-          <View className="flex-1 justify-center">
-            <Text
-              accessibilityRole="header"
-              className="text-[26px] font-extrabold leading-8 text-text-primary"
-              style={{ letterSpacing: -0.7 }}
-            >
-              {show?.title ?? "Loading..."}
-            </Text>
-
-            {metaLine ? (
-              <Text
-                className="mt-1.5 text-sm text-text-secondary"
-                style={{ lineHeight: 20 }}
-              >
-                {metaLine}
-              </Text>
             ) : null}
+            {!!activeDetails?.contentRating && (
+              <Text className="text-xs font-semibold text-text-secondary">{activeDetails.contentRating}</Text>
+            )}
+            {!!countLine && <Text className="text-center text-[13px] text-text-secondary">{countLine}</Text>}
+          </View>
+        </View>
 
-            {/* Rating & Content Rating */}
-            <View className="mt-3 flex-row flex-wrap items-center gap-2">
-              {imdbShowLoading ? (
-                <ShimmerBlock width={132} height={37} radius={999} />
-              ) : imdbShowRating !== null ? (
-                <GlassSurface
-                  radius={999}
-                  variant="surface"
-                  fallbackColor="rgba(245,197,24,0.10)"
-                  tintColor="rgba(245,197,24,0.10)"
-                  borderColor="rgba(245,197,24,0.18)"
-                  contentStyle={{
-                    alignItems: "center",
-                    flexDirection: "row",
-                    gap: 5,
-                    paddingHorizontal: 9,
-                    paddingVertical: 4,
-                  }}
-                >
-                  <ImdbLogo height={14} />
-                  <Text className="text-base font-bold text-text-primary">
-                    {imdbShowRating.toFixed(1)}
-                  </Text>
-                  {imdbShowVotes ? (
-                    <Text className="text-xs text-text-tertiary">
-                      ({imdbShowVotes.toLocaleString()})
-                    </Text>
-                  ) : null}
-                </GlassSurface>
-              ) : null}
-              {activeDetails?.contentRating && (
-                <GlassSurface
-                  radius={8}
-                  variant="surface"
-                  fallbackColor="rgba(255,255,255,0.06)"
-                  borderColor="rgba(255,255,255,0.16)"
-                  contentStyle={{ paddingHorizontal: 9, paddingVertical: 3 }}
-                >
-                  <Text
-                    className="text-xs font-bold text-text-secondary"
-                    style={{ letterSpacing: 0.5 }}
-                  >
-                    {activeDetails.contentRating}
-                  </Text>
-                </GlassSurface>
+        <View className="mt-5 px-6">
+          <View style={{ width: "100%", maxWidth: 440, alignSelf: "center" }}>
+            <StatusSelector
+              currentStatus={currentStatus as any}
+              onSelect={handleStatus}
+              onRemove={handleRemoveStatus}
+            />
+            <View className="mt-2 flex-row items-start">
+              <ShowAction icon="repeat" title="Log" label="Log a watch" onPress={openLogSheetForShow} />
+              <ShowAction icon="create-outline" title="Review" label="Write a review"
+                onPress={() => setReviewSheetVisible(true)} />
+              <ShowAction icon={memberSet.size ? "list" : "list-outline"} title="Lists" label="Add to list"
+                active={memberSet.size > 0}
+                onPressIn={() => setListsRequested(true)}
+                onPress={() => { setListsRequested(true); setListPickerVisible(true); }} />
+              {isAuthenticated && !isShowPreview && (episodeProgress?.length ?? 0) > 0 && (
+                <ShowAction icon="sparkles" title="Recap" label="Where was I? Get a spoiler-safe recap"
+                  active onPress={() => setCatchupVisible(true)} />
               )}
             </View>
           </View>
-        </View>
-
-        {/* ─── Status + Actions ─── */}
-        <View className="mt-6 px-6">
-          <View className={isWideLayout ? "flex-row items-center gap-3" : "gap-2.5"}>
-            <View style={isWideLayout ? { width: "36%" } : undefined}>
-              <StatusSelector
-                currentStatus={currentStatus as any}
-                onSelect={handleStatus}
-                onRemove={handleRemoveStatus}
-              />
-            </View>
-            <View className={isWideLayout ? "flex-1 flex-row gap-2" : "flex-row gap-2"}>
-              <GlassPressable
-                onPress={() => {
-                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                  openLogSheetForShow();
-                }}
-                accessibilityLabel="Log a watch"
-                accessibilityRole="button"
-                radius={13}
-                variant="surface"
-                style={{ flex: 1 }}
-                contentStyle={{
-                  flexDirection: "row",
-                  flexWrap: "wrap",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  gap: 5,
-                  alignContent: "center",
-                  minHeight: isWideLayout ? 52 : 46,
-                  paddingVertical: 6,
-                }}
-              >
-                <Ionicons name="repeat" size={18} color="#ABB4C5" />
-                <Text className="text-[13px] font-semibold text-text-primary">Log</Text>
-              </GlassPressable>
-              <GlassPressable
-                onPress={() => {
-                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                  setReviewSheetVisible(true);
-                }}
-                accessibilityLabel="Write a review"
-                accessibilityRole="button"
-                radius={13}
-                variant="surface"
-                style={{ flex: 1 }}
-                contentStyle={{
-                  flexDirection: "row",
-                  flexWrap: "wrap",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  gap: 5,
-                  alignContent: "center",
-                  minHeight: isWideLayout ? 52 : 46,
-                  paddingVertical: 6,
-                }}
-              >
-                <Ionicons name="create-outline" size={18} color="#ABB4C5" />
-                <Text className="text-[13px] font-semibold text-text-primary">Review</Text>
-              </GlassPressable>
-              <GlassPressable
-                onPressIn={() => setListsRequested(true)}
-                onPress={() => {
-                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                  setListsRequested(true);
-                  setListPickerVisible(true);
-                }}
-                accessibilityLabel="Add to list"
-                accessibilityRole="button"
-                radius={13}
-                variant={memberSet.size > 0 ? "accent" : "tinted"}
-                fallbackColor={
-                  memberSet.size > 0 ? "rgba(34,197,94,0.10)" : "rgba(255,255,255,0.06)"
-                }
-                tintColor={
-                  memberSet.size > 0 ? "rgba(34,197,94,0.10)" : undefined
-                }
-                borderColor={
-                  memberSet.size > 0 ? "rgba(34,197,94,0.22)" : undefined
-                }
-                style={{ flex: 1 }}
-                contentStyle={{
-                  flexDirection: "row",
-                  flexWrap: "wrap",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  gap: 5,
-                  alignContent: "center",
-                  minHeight: isWideLayout ? 52 : 46,
-                  paddingVertical: 6,
-                }}
-              >
-                <Ionicons
-                  name={memberSet.size > 0 ? "list" : "list-outline"}
-                  size={18}
-                  color={memberSet.size > 0 ? "#22C55E" : "#9BA1B0"}
-                />
-                <Text className="text-[13px] font-semibold text-text-primary">Lists</Text>
-              </GlassPressable>
-            </View>
-          </View>
-
-          {/* "Where was I?" — spoiler-safe catch-up for anyone with episode
-              progress on this show (a paused show months later is the hero
-              case, but a recap helps before any return). */}
-          {isAuthenticated && !isShowPreview && (episodeProgress?.length ?? 0) > 0 ? (
-            <View className="mt-2.5">
-              <GlassPressable
-                onPress={() => {
-                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                  setCatchupVisible(true);
-                }}
-                accessibilityLabel="Where was I? Get a spoiler-safe recap"
-                accessibilityRole="button"
-                radius={16}
-                variant="tinted"
-                fallbackColor="rgba(255,255,255,0.06)"
-                contentStyle={{
-                  alignItems: "center",
-                  flexDirection: "row",
-                  gap: 12,
-                  paddingHorizontal: 16,
-                  paddingVertical: 12,
-                }}
-              >
-                <Ionicons name="sparkles" size={18} color={accent.ramp[400]} />
-                <View className="flex-1">
-                  <Text className="text-[14px] font-bold text-text-primary">
-                    Where was I?
-                  </Text>
-                  <Text className="mt-0.5 text-[12px] text-text-tertiary">
-                    Spoiler-safe recap up to your last episode
-                  </Text>
-                </View>
-                <Ionicons name="chevron-forward" size={16} color="#6B7280" />
-              </GlassPressable>
-            </View>
-          ) : null}
-        </View>
-
-        {/* ─── Overview ─── */}
-        <View className="mt-5 px-6">
           {loadingPreview && !show?.overview ? (
             <ShimmerBlock width="100%" height={56} radius={10} />
-          ) : (
-            <Text
-              className="text-[15px] text-text-secondary"
-              style={[
-                { lineHeight: 23 },
-                Platform.OS === "web" && { userSelect: "text" as const },
-              ]}
-            >
-              {show?.overview ?? "No overview available."}
-            </Text>
-          )}
+          ) : show?.overview ? (
+            <ShowOverview key={showId} text={show.overview} />
+          ) : null}
         </View>
-
-        {/* ─── At a Glance ─── */}
-        {!activeDetails && (loadingPreview || extendedDetailsQuery.isLoading) && (
-          <View className="mx-6 mt-8">
-            <ShimmerBlock width="100%" height={76} radius={18} />
-          </View>
-        )}
-        {activeDetails && (
-          <GlassSurface
-            radius={18}
-            variant="surface"
-            fallbackColor="rgba(22,26,34,0.72)"
-            style={{ marginHorizontal: 24, marginTop: 20 }}
-            contentStyle={{ flexDirection: "row" }}
-          >
-            <GlanceItem
-              label="Seasons"
-              value={String(activeDetails.numberOfSeasons ?? "—")}
-              border
-            />
-            <GlanceItem
-              label="Episodes"
-              value={String(activeDetails.numberOfEpisodes ?? "—")}
-              border
-            />
-            <GlanceItem
-              label="Status"
-              value={
-                activeDetails.status === "Returning Series"
-                  ? "Returning"
-                  : activeDetails.status === "Ended"
-                    ? "Ended"
-                    : activeDetails.status ?? "—"
-              }
-            />
-          </GlassSurface>
-        )}
 
         {seasonsWithEpisodes.length > 0 && (
           <EpisodeGuide
@@ -3004,34 +2736,6 @@ export default function ShowScreen() {
           onPressProvider={handleProviderPress}
         />
 
-        {/* ─── Genres ─── */}
-        {displayGenres.length > 0 && (
-            <View className="mt-8 px-6">
-              <Text
-                accessibilityRole="header"
-                className="mb-3 text-xl font-bold tracking-tight text-text-primary"
-              >
-                Genres
-              </Text>
-              <View className="flex-row flex-wrap gap-2">
-                {displayGenres.map((genre: any) => (
-                  <GlassSurface
-                    key={genre.id}
-                    radius={999}
-                    variant="surface"
-                    fallbackColor="rgba(22,26,34,0.58)"
-                    borderColor="rgba(255,255,255,0.09)"
-                    contentStyle={{ paddingHorizontal: 14, paddingVertical: 6 }}
-                  >
-                    <Text className="text-xs font-medium text-text-secondary">
-                      {genre.name}
-                    </Text>
-                  </GlassSurface>
-                ))}
-              </View>
-            </View>
-          )}
-
         <RelatedShows
           key={showId}
           items={similarShowItems}
@@ -3048,17 +2752,7 @@ export default function ShowScreen() {
               >
                 Categories
               </Text>
-              <RailArrowsBox>
-                <FlashList
-                  data={facetCards}
-                  renderItem={renderFacetCardItem}
-                  keyExtractor={(item: FacetDef) => item.key}
-                  estimatedItemSize={CATEGORY_WIDTH + 12}
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={{ paddingHorizontal: 24, paddingBottom: 4 }}
-                />
-              </RailArrowsBox>
+              <CategoryRail facets={facetCards} label="Related categories" />
             </View>
           )}
 
@@ -3583,8 +3277,10 @@ export default function ShowScreen() {
             sheetImdbSeason?.episodes.find(
               (entry) => entry.episodeNumber === selectedEpisode.episode.episodeNumber,
             )?.rating ?? null;
-          const selectedStillPath =
-            selectedEpisode.episode.stillPath ?? selectedEpisode.episode.still_path ?? null;
+          const still = tmdbImageUrl(selectedEpisode.episode.stillPath ?? selectedEpisode.episode.still_path, "w780");
+          const selectedStillPath = still && still !== failedStill
+            ? still
+            : resizeTmdbImageUrl(heroUri, isWideLayout ? "w1280" : "w780");
           const sheetHistogram = Array.isArray(episodeStats?.histogram)
             ? episodeStats.histogram
             : null;
@@ -3619,10 +3315,10 @@ export default function ShowScreen() {
             typeof sheetNextEpisode?.stillPath === "string"
               ? resizeTmdbImageUrl(sheetNextEpisode.stillPath, "w300")
               : null;
-          const episodePosition =
-            episodeNavContext?.episodeCount
-              ? `Episode ${selectedEpisode.episode.episodeNumber} of ${episodeNavContext.episodeCount}`
-              : `Episode ${selectedEpisode.episode.episodeNumber}`;
+          const episodeMeta = [
+            selectedEpisode.episode.runtime ? `${selectedEpisode.episode.runtime} min` : null,
+            selectedEpisode.episode.airDate ? formatAirDate(selectedEpisode.episode.airDate) : null,
+          ].filter(Boolean).join("  ·  ");
 
           return (
           <View
@@ -3700,15 +3396,14 @@ export default function ShowScreen() {
                     // navigation; keying on the URI stops the previous
                     // episode's still from lingering while the new one loads.
                     recyclingKey={selectedStillPath}
-                    accessibilityLabel={`${selectedEpisode.episode.name} still`}
+                    accessible={false}
+                    onError={() => { if (still && still === selectedStillPath) setFailedStill(still); }}
                     style={{ width: "100%", height: "100%", backgroundColor: "#1C2028" }}
                     contentFit="cover"
                     transition={200}
                   />
                 ) : (
-                  <View className="h-full w-full items-center justify-center" style={{ backgroundColor: "#1C2028" }}>
-                    <Ionicons name="tv-outline" size={40} color="#3b3f4a" />
-                  </View>
+                  <LinearGradient colors={[accent.rgba(600, 0.26), "#0D0F14"]} style={StyleSheet.absoluteFill} />
                 )}
 
                 {/* Drag grabber overlaid on image (touch affordance — the
@@ -3815,111 +3510,66 @@ export default function ShowScreen() {
                   </GlassPressable>
                 </View>
 
-                {/* Episode code badge */}
-                <View className="absolute bottom-4 left-5 right-5">
-                  <GlassSurface
-                    radius={999}
-                    variant="surface"
-                    fallbackColor="rgba(0,0,0,0.42)"
-                    style={{ alignSelf: "flex-start" }}
-                    contentStyle={{
-                      alignItems: "center",
-                      flexDirection: "row",
-                      gap: 8,
-                      paddingHorizontal: 12,
-                      paddingVertical: 7,
-                    }}
-                  >
-                    <Text
-                      className="text-xs font-bold text-white"
-                      style={{ letterSpacing: 1.2 }}
-                    >
-                      {epCode}
-                    </Text>
-                    {selectedEpisode.episode.runtime ? (
-                      <>
-                        <View className="h-1 w-1 rounded-full bg-white/30" />
-                        <Text className="text-xs text-white/85">
-                          {selectedEpisode.episode.runtime} min
-                        </Text>
-                      </>
-                    ) : null}
-                    {selectedEpisode.episode.airDate ? (
-                      <>
-                        <View className="h-1 w-1 rounded-full bg-white/30" />
-                        <Text className="text-xs text-white/85">
-                          {formatAirDate(selectedEpisode.episode.airDate)}
-                        </Text>
-                      </>
-                    ) : null}
-                  </GlassSurface>
-                </View>
               </View>
-
-              {/* Seamless bridge: dissolves the still's dark bottom edge into the
-                  sheet material so there's no hard cutoff between thumbnail and
-                  content. Zero net layout height (negative margins cancel). */}
-              <LinearGradient
-                pointerEvents="none"
-                colors={["#0D0F14", "rgba(13, 15, 20, 0)"]}
-                style={{ height: 32, marginTop: -16, marginBottom: -16 }}
-              />
 
               <View className="px-5">
                 {/* Title, season context, and prev/next navigation */}
                 <View className="flex-row items-start gap-3">
                   <View className="min-w-0 flex-1">
-                    <Text className="text-2xl font-bold tracking-tight text-text-primary">
+                    <Text className="mb-1 text-[13px] font-semibold text-text-secondary">
+                      {epCode}{episodeNavContext && episodeNavContext.episodeCount > 1 ? ` of ${episodeNavContext.episodeCount}` : ""}
+                      {episodeMeta ? `  ·  ${episodeMeta}` : ""}
+                    </Text>
+                    <Text accessibilityRole="header" className="text-[26px] font-bold tracking-tight text-text-primary">
                       {selectedEpisode.episode.name}
                     </Text>
-                    <Text className="mt-1 text-[14px] text-text-secondary">
-                      {selectedEpisode.seasonName} · {episodePosition}
-                    </Text>
                   </View>
-                  <View className="flex-row items-center gap-1">
-                    <GlassPressable
-                      accessibilityLabel="Previous episode"
-                      accessibilityRole="button"
-                      disabled={!episodeNavContext?.prev}
-                      radius={22}
-                      variant="tinted"
-                      fallbackColor="rgba(255,255,255,0.05)"
-                      surfaceStyle={{ opacity: episodeNavContext?.prev ? 1 : 0.35 }}
-                      contentStyle={{
-                        alignItems: "center",
-                        height: 44,
-                        justifyContent: "center",
-                        width: 44,
-                      }}
-                      onPress={() => {
-                        if (!episodeNavContext?.prev) return;
-                        void goToEpisode(episodeNavContext.prev);
-                      }}
-                    >
-                      <Ionicons name="chevron-back" size={20} color="#D6DAE6" />
-                    </GlassPressable>
-                    <GlassPressable
-                      accessibilityLabel="Next episode"
-                      accessibilityRole="button"
-                      disabled={!episodeNavContext?.next}
-                      radius={22}
-                      variant="tinted"
-                      fallbackColor="rgba(255,255,255,0.05)"
-                      surfaceStyle={{ opacity: episodeNavContext?.next ? 1 : 0.35 }}
-                      contentStyle={{
-                        alignItems: "center",
-                        height: 44,
-                        justifyContent: "center",
-                        width: 44,
-                      }}
-                      onPress={() => {
-                        if (!episodeNavContext?.next) return;
-                        void goToEpisode(episodeNavContext.next);
-                      }}
-                    >
-                      <Ionicons name="chevron-forward" size={20} color="#D6DAE6" />
-                    </GlassPressable>
-                  </View>
+                  {(episodeNavContext?.prev || episodeNavContext?.next) && (
+                    <View className="flex-row items-center gap-1">
+                      <GlassPressable
+                        accessibilityLabel="Previous episode"
+                        accessibilityRole="button"
+                        disabled={!episodeNavContext?.prev}
+                        radius={22}
+                        variant="tinted"
+                        fallbackColor="rgba(255,255,255,0.05)"
+                        surfaceStyle={{ opacity: episodeNavContext?.prev ? 1 : 0.35 }}
+                        contentStyle={{
+                          alignItems: "center",
+                          height: 44,
+                          justifyContent: "center",
+                          width: 44,
+                        }}
+                        onPress={() => {
+                          if (!episodeNavContext?.prev) return;
+                          void goToEpisode(episodeNavContext.prev);
+                        }}
+                      >
+                        <Ionicons name="chevron-back" size={20} color="#D6DAE6" />
+                      </GlassPressable>
+                      <GlassPressable
+                        accessibilityLabel="Next episode"
+                        accessibilityRole="button"
+                        disabled={!episodeNavContext?.next}
+                        radius={22}
+                        variant="tinted"
+                        fallbackColor="rgba(255,255,255,0.05)"
+                        surfaceStyle={{ opacity: episodeNavContext?.next ? 1 : 0.35 }}
+                        contentStyle={{
+                          alignItems: "center",
+                          height: 44,
+                          justifyContent: "center",
+                          width: 44,
+                        }}
+                        onPress={() => {
+                          if (!episodeNavContext?.next) return;
+                          void goToEpisode(episodeNavContext.next);
+                        }}
+                      >
+                        <Ionicons name="chevron-forward" size={20} color="#D6DAE6" />
+                      </GlassPressable>
+                    </View>
+                  )}
                 </View>
 
                 {/* Ratings strip — visible to everyone, signed in or not */}
@@ -3928,41 +3578,17 @@ export default function ShowScreen() {
                   hasEpisodeRatingStats) && (
                   <View className="mt-4 flex-row flex-wrap items-center gap-2.5">
                     {sheetImdbLoading ? (
-                      <ShimmerBlock width={82} height={36} radius={999} />
+                      <ShimmerBlock width={76} height={18} radius={4} />
                     ) : sheetImdbRating !== null ? (
-                      <GlassSurface
-                        radius={999}
-                        variant="surface"
-                        fallbackColor="rgba(245,197,24,0.08)"
-                        borderColor="rgba(245,197,24,0.16)"
-                        contentStyle={{
-                          alignItems: "center",
-                          flexDirection: "row",
-                          gap: 6,
-                          paddingHorizontal: 12,
-                          paddingVertical: 8,
-                        }}
-                      >
+                      <View className="flex-row items-center gap-1.5">
                         <ImdbLogo height={13} />
                         <Text className="text-sm font-semibold" style={{ color: "#fcd34d" }}>
                           {sheetImdbRating.toFixed(1)}
                         </Text>
-                      </GlassSurface>
+                      </View>
                     ) : null}
                     {hasEpisodeRatingStats ? (
-                      <GlassSurface
-                        radius={999}
-                        variant="surface"
-                        fallbackColor="rgba(251,191,36,0.08)"
-                        borderColor="rgba(251,191,36,0.14)"
-                        contentStyle={{
-                          alignItems: "center",
-                          flexDirection: "row",
-                          gap: 5,
-                          paddingHorizontal: 12,
-                          paddingVertical: 8,
-                        }}
-                      >
+                      <View className="flex-row items-center gap-1.5">
                         <Ionicons name="star" size={12} color="#fbbf24" />
                         <Text className="text-sm font-semibold" style={{ color: "#fcd34d" }}>
                           {episodeStats.averageRating.toFixed(1)}
@@ -3970,35 +3596,21 @@ export default function ShowScreen() {
                         <Text className="text-xs text-text-tertiary">
                           ({episodeStats.reviewCount ?? episodeStats.count})
                         </Text>
-                      </GlassSurface>
+                      </View>
                     ) : null}
                   </View>
                 )}
 
                 {/* Action row: watched + log */}
                 {isAuthenticated && (
-                  <View className="mt-4 flex-row items-center gap-3">
-                    {/* Watched toggle */}
-                    <GlassPressable
+                  <View className="mt-5 flex-row flex-wrap items-center gap-5">
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityState={{ disabled: !sheetIsAvailable, selected: sheetIsWatched }}
+                      accessibilityLabel={sheetIsAvailable ? (sheetIsWatched ? "Unmark episode watched" : "Mark episode watched") : "Episode not yet available"}
                       disabled={!sheetIsAvailable}
-                      radius={999}
-                      variant="surface"
-                      fallbackColor={
-                        sheetIsWatched
-                          ? accent.rgba(500, 0.15)
-                          : "rgba(255,255,255,0.05)"
-                      }
-                      borderColor={
-                        sheetIsWatched ? accent.rgba(500, 0.28) : "rgba(255,255,255,0.08)"
-                      }
-                      surfaceStyle={{ opacity: sheetIsAvailable ? 1 : 0.5 }}
-                      contentStyle={{
-                        alignItems: "center",
-                        flexDirection: "row",
-                        gap: 8,
-                        paddingHorizontal: 16,
-                        paddingVertical: 10,
-                      }}
+                      className="min-h-[46px] flex-row items-center justify-center gap-2 rounded-full px-5 py-2 active:opacity-70 hover:opacity-80"
+                      style={{ backgroundColor: sheetIsWatched ? accent.rgba(500, 0.15) : sheetIsAvailable ? "#F1F3F7" : "#1C2028" }}
                       onPress={() => {
                         if (!sheetIsAvailable) return;
                         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
@@ -4014,11 +3626,11 @@ export default function ShowScreen() {
                       <Ionicons
                         name={sheetIsWatched ? "checkmark-circle" : "checkmark-circle-outline"}
                         size={18}
-                        color={sheetIsWatched ? accent.ramp[400] : "#6B7280"}
+                        color={sheetIsWatched ? accent.ramp[400] : sheetIsAvailable ? "#0D0F14" : "#9BA1B0"}
                       />
                       <Text
-                        className="text-sm font-semibold"
-                        style={{ color: sheetIsWatched ? accent.ramp[300] : "#9BA1B0" }}
+                        className="shrink text-center text-[15px] font-semibold"
+                        style={{ color: sheetIsWatched ? accent.ramp[300] : sheetIsAvailable ? "#0D0F14" : "#9BA1B0" }}
                       >
                         {sheetIsWatched
                           ? "Watched"
@@ -4028,23 +3640,12 @@ export default function ShowScreen() {
                               ? `Airs ${formatAirDate(selectedEpisode.episode.airDate)}`
                               : "Not yet available"}
                       </Text>
-                    </GlassPressable>
-
-                    {/* Log a viewing (rewatch, backdate, rate the viewing) */}
+                    </Pressable>
                     {sheetIsAvailable ? (
-                      <GlassPressable
+                      <Pressable
+                        accessibilityRole="button"
                         accessibilityLabel={sheetIsWatched ? "Log a rewatch" : "Log with details"}
-                        radius={999}
-                        variant="surface"
-                        fallbackColor={accent.rgba(500, 0.1)}
-                        borderColor={accent.rgba(500, 0.22)}
-                        contentStyle={{
-                          alignItems: "center",
-                          flexDirection: "row",
-                          gap: 8,
-                          paddingHorizontal: 16,
-                          paddingVertical: 10,
-                        }}
+                        className="min-h-[46px] min-w-[52px] flex-row items-center gap-2 active:opacity-60 hover:opacity-75"
                         onPress={() => {
                           Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
                           openLogSheetForEpisode(
@@ -4057,7 +3658,7 @@ export default function ShowScreen() {
                         <Text className="text-sm font-semibold" style={{ color: accent.ramp[300] }}>
                           Log
                         </Text>
-                      </GlassPressable>
+                      </Pressable>
                     ) : null}
 
                   </View>
@@ -4073,20 +3674,15 @@ export default function ShowScreen() {
                   </Text>
                 ) : null}
 
-                {/* ─── Your activity: rating, review, and viewings in one card ─── */}
                 {isAuthenticated && (sheetIsAvailable || sheetEpLogs.length > 0) && (
-                  <GlassSurface
-                    radius={18}
-                    variant="surface"
-                    fallbackColor="rgba(22,26,34,0.66)"
-                    style={{ marginTop: 24 }}
-                    contentStyle={{ padding: 16 }}
+                  <View
+                    className="mt-6 border-t border-dark-border/70 pt-5"
                     onLayout={(e) => {
-                      reviewCardYRef.current = e.nativeEvent.layout.y;
+                      activityYRef.current = e.nativeEvent.layout.y;
                     }}
                   >
                     <View className="flex-row items-center justify-between">
-                      <Text className="text-xs font-semibold uppercase text-text-tertiary" style={{ letterSpacing: 1.2 }}>
+                      <Text accessibilityRole="header" className="text-[19px] font-bold tracking-tight text-text-primary">
                         Your activity
                       </Text>
                       {myEpRating > 0 && (
@@ -4373,7 +3969,7 @@ export default function ShowScreen() {
                         </View>
                       </View>
                     )}
-                  </GlassSurface>
+                  </View>
                 )}
 
                 {/* ─── Friends who watched this ─── */}
@@ -4833,23 +4429,47 @@ function EpisodeReviewRow({ item, isLast }: { item: any; isLast: boolean }) {
   );
 }
 
-function GlanceItem({
-  label,
-  value,
-  border,
-}: {
+function ShowAction({ title, label, icon, active, onPress, onPressIn }: {
+  title: string;
   label: string;
-  value: string;
-  border?: boolean;
+  icon: React.ComponentProps<typeof Ionicons>["name"];
+  active?: boolean;
+  onPress: () => void;
+  onPressIn?: () => void;
 }) {
+  const accent = useAccent();
   return (
-    <View
-      className={`flex-1 items-center py-4 ${
-        border ? "border-r border-dark-border" : ""
-      }`}
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      onPressIn={onPressIn}
+      onPress={() => { void Haptics.selectionAsync(); onPress(); }}
+      className="min-h-[56px] flex-1 items-center justify-center gap-1 py-2 active:opacity-60 hover:opacity-75"
     >
-      <Text className="text-center text-base font-bold text-text-primary">{value}</Text>
-      <Text className="mt-1 text-xs text-text-tertiary">{label}</Text>
+      <Ionicons name={icon} size={22} color={active ? accent.ramp[400] : "#F1F3F7"} accessible={false} />
+      <Text className="text-center text-[13px] font-medium text-text-secondary">{title}</Text>
+    </Pressable>
+  );
+}
+
+function ShowOverview({ text }: { text: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const canExpand = text.length > 175;
+  const summary = canExpand && !expanded
+    ? text.slice(0, 174).replace(/\s+\S*$/, "").trimEnd() + "…"
+    : text;
+  return (
+    <View className="mt-3">
+      <Text selectable className="text-[15px] leading-[22px] text-text-secondary">
+        {summary}
+      </Text>
+      {canExpand && (
+        <Pressable accessibilityRole="button" accessibilityState={{ expanded }}
+          onPress={() => setExpanded((open) => !open)}
+          className="min-h-[44px] self-start justify-center pr-4 active:opacity-60">
+          <Text className="text-sm font-semibold text-brand-400">{expanded ? "Show less" : "Read more"}</Text>
+        </Pressable>
+      )}
     </View>
   );
 }

@@ -53,7 +53,7 @@ export type SignatureRailItem = {
   onLinkPress?: () => void;
 };
 
-type LayoutKind = "feature" | "poster";
+type LayoutKind = "feature" | "poster" | "chart";
 
 // Render caps per layout. Poster rails carry the deep discovery pools; the
 // rail mounts RAIL_INITIAL_WINDOW cards up front and reveals the rest as
@@ -75,7 +75,7 @@ type SignatureRailProps = {
   accent: string;
   /** Optional Ionicon shown beside the kicker. */
   icon?: IconName;
-  /** Layout: feature = wide editorial cards, poster = compact poster cards. */
+  /** Charts reserve space for the position beside each poster. */
   layout: LayoutKind;
   /** Items to render. */
   items: SignatureRailItem[];
@@ -137,6 +137,7 @@ export const SignatureRail = memo(function SignatureRail({
   limit,
   initialWindow = RAIL_INITIAL_WINDOW,
 }: SignatureRailProps) {
+  const posterWidth = POSTER_WIDTH + (layout === "chart" ? CHART_GUTTER : 0);
   const cap =
     limit ??
     (layout === "feature"
@@ -191,7 +192,7 @@ export const SignatureRail = memo(function SignatureRail({
           layout === "feature" ? styles.featureRail : styles.posterRail
         }
         snapToInterval={
-          layout === "feature" ? featureCardWidth + 14 : POSTER_WIDTH + 14
+          layout === "feature" ? featureCardWidth + 14 : posterWidth + POSTER_GAP
         }
         onEndReached={hasMore ? revealMore : undefined}
       >
@@ -209,6 +210,7 @@ export const SignatureRail = memo(function SignatureRail({
             />
           ) : (
             <PosterCard
+              chart={layout === "chart"}
               key={item.key}
               item={item}
               accent={accent}
@@ -348,6 +350,8 @@ const FeatureCard = memo(function FeatureCard({
   );
 });
 
+const CHART_GUTTER = 50;
+const POSTER_GAP = 12;
 const POSTER_WIDTH = 118;
 const POSTER_HEIGHT = 177;
 const FEATURE_CARD_HEIGHT = 168;
@@ -450,6 +454,7 @@ export function getPosterCardVisibleMetaLine(item: SignatureRailItem) {
 }
 
 const PosterCard = memo(function PosterCard({
+  chart,
   item,
   accent,
   index,
@@ -458,6 +463,7 @@ const PosterCard = memo(function PosterCard({
   item: SignatureRailItem;
   accent: string;
   index: number;
+  chart: boolean;
   onPress: (item: SignatureRailItem) => void;
 }) {
   // The meta line and accessibility label run several regexes each, so they
@@ -486,7 +492,7 @@ const PosterCard = memo(function PosterCard({
     className: "active:opacity-85 hover:opacity-90 web:transition-opacity",
   };
 
-  const cardBody = (
+  const poster = (
     <View style={styles.posterFrame}>
       {shouldShowImage ? (
         <Image
@@ -505,6 +511,20 @@ const PosterCard = memo(function PosterCard({
       ) : null}
     </View>
   );
+  // The numeral belongs to the poster's tap target. The parent already
+  // announces its rank, so it can scale as artwork without clipping titles.
+  const cardBody = chart ? (
+    <View style={styles.chartItem}>
+      <Text
+        accessible={false}
+        allowFontScaling={false}
+        style={[styles.position, (item.rank ?? 0) >= 10 && styles.twoDigits]}
+      >
+        {item.rank}
+      </Text>
+      {poster}
+    </View>
+  ) : poster;
 
   return (
     <Animated.View
@@ -513,7 +533,7 @@ const PosterCard = memo(function PosterCard({
           ? FadeInRight.delay(index * 25).duration(280)
           : undefined
       }
-      style={{ width: POSTER_WIDTH }}
+      style={{ width: POSTER_WIDTH + (chart ? CHART_GUTTER : 0) }}
     >
       {item.href ? (
         // The link owns navigation. A card may prime its detail view here.
@@ -615,7 +635,7 @@ const styles = StyleSheet.create({
     paddingTop: 12,
   },
   posterRail: {
-    gap: 12,
+    gap: POSTER_GAP,
     paddingHorizontal: 24,
     paddingTop: 12,
   },
@@ -661,6 +681,18 @@ const styles = StyleSheet.create({
     marginHorizontal: 5,
     width: 3,
   },
+  chartItem: { flexDirection: "row", alignItems: "flex-end" },
+  position: {
+    width: CHART_GUTTER,
+    color: "#D6DEEE",
+    fontSize: 74,
+    fontWeight: "900",
+    letterSpacing: -4,
+    lineHeight: 78,
+    textAlign: "center",
+    includeFontPadding: false,
+  },
+  twoDigits: { fontSize: 40, letterSpacing: -2, lineHeight: 48 },
   posterFrame: {
     backgroundColor: "#161A22",
     borderColor: "rgba(255,255,255,0.06)",

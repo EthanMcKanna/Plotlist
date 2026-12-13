@@ -186,12 +186,12 @@ function EpisodeGuideComponent({
         Episodes
       </Text>
       {seasons.length > 1 ? (
-        <View className="mt-3">
+        <View className="mt-1">
           <HorizontalRail
             sideControls
             scrollRef={railRef}
             accessibilityLabel="Choose a season"
-            contentContainerStyle={{ paddingHorizontal: 24, gap: 8 }}
+            contentContainerStyle={{ paddingHorizontal: 24, gap: 20 }}
           >
             {seasons.map((item) => {
               const selected = item.season_number === number;
@@ -208,11 +208,8 @@ function EpisodeGuideComponent({
                   accessibilityRole="button"
                   accessibilityState={{ selected }}
                   accessibilityLabel={item.name}
-                  className="min-h-[44px] justify-center rounded-full border px-4 active:opacity-70 hover:opacity-80"
-                  style={{
-                    backgroundColor: selected ? accent.rgba(500, 0.15) : "#161A22",
-                    borderColor: selected ? accent.rgba(400, 0.5) : "#2A2E38",
-                  }}
+                  className="min-h-[44px] justify-center py-2 active:opacity-70 hover:opacity-80"
+                  style={{ borderBottomWidth: 2, borderBottomColor: selected ? accent.ramp[400] : "transparent" }}
                   onPress={() => {
                     if (selected) return;
                     Haptics.selectionAsync();
@@ -222,7 +219,7 @@ function EpisodeGuideComponent({
                 >
                   <Text
                     className="text-sm font-semibold"
-                    style={{ color: selected ? accent.ramp[300] : "#ABB4C5" }}
+                    style={{ color: selected ? "#F1F3F7" : "#9BA1B0" }}
                   >
                     {item.name}
                   </Text>
@@ -279,7 +276,7 @@ function EpisodeGuideComponent({
               accessibilityRole="button"
               accessibilityLabel={seasonAction}
               {...(Platform.OS === "web" ? { title: seasonAction } : {})}
-              className="h-11 w-11 items-center justify-center rounded-full bg-dark-elevated active:opacity-60 hover:bg-dark-hover"
+              className="h-11 w-11 items-center justify-center active:opacity-60 hover:opacity-75"
               onPress={() => {
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
                 if (complete) onUnmarkSeasonWatched(number);
@@ -299,7 +296,7 @@ function EpisodeGuideComponent({
           ) : null}
         </View>
         {pages > 1 ? (
-          <View className="mt-3 flex-row items-center justify-between rounded-xl bg-dark-card">
+          <View className="mt-3 flex-row items-center justify-between border-y border-dark-border/60">
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Previous episodes"
@@ -313,14 +310,14 @@ function EpisodeGuideComponent({
                 color={page === 0 ? "#596172" : accent.ramp[400]}
               />
             </Pressable>
-            <Text className="text-sm font-medium tabular-nums text-text-secondary">
+            <Text className="shrink text-center text-sm font-medium tabular-nums text-text-secondary">
               {start + 1}–{end} of {episodes.length}
             </Text>
             {nextIndex >= 0 && nextPage !== page ? (
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={`Jump to first unwatched episode, E${episodes[nextIndex].episodeNumber}`}
-                className="min-h-[44px] justify-center px-2 active:opacity-70"
+                className="min-h-[44px] shrink justify-center px-2 active:opacity-70"
                 onPress={() => setSelection({ number, page: nextPage })}
               >
                 <Text className="text-[13px] font-semibold text-brand-300">
@@ -396,26 +393,21 @@ function EpisodeGuideComponent({
                       onSelectEpisode(season.name, number, episode);
                     }}
                   >
-                    <View
-                      className="items-center justify-center overflow-hidden rounded-lg bg-dark-elevated"
-                      style={{ width: "30%", maxWidth: 168, aspectRatio: 16 / 9 }}
-                    >
-                      {episode.cardStillUri ? (
-                        <Image
-                          source={{ uri: episode.cardStillUri }}
-                          recyclingKey={episode.cardStillUri}
-                          contentFit="cover"
-                          style={{ width: "100%", height: "100%" }}
-                        />
-                      ) : (
-                        <Ionicons name="tv-outline" size={20} color="#8993A6" />
-                      )}
-                      {logs >= 2 ? (
-                        <Text className="absolute bottom-1 left-1 rounded bg-black/80 px-1 text-xs font-semibold text-white">
-                          ×{logs}
-                        </Text>
-                      ) : null}
-                    </View>
+                    {episode.cardStillUri ? (
+                      <Image
+                        source={{ uri: episode.cardStillUri }}
+                        recyclingKey={episode.cardStillUri}
+                        contentFit="cover"
+                        style={{ width: "30%", maxWidth: 168, aspectRatio: 16 / 9, borderRadius: 8 }}
+                      />
+                    ) : (
+                      <Text
+                        className="text-center text-[22px] font-semibold tabular-nums"
+                        style={{ minWidth: 38, color: episodes[nextIndex] === episode ? accent.ramp[400] : "#9BA1B0" }}
+                      >
+                        {String(episode.episodeNumber).padStart(2, "0")}
+                      </Text>
+                    )}
                     <View className="flex-1 gap-1">
                       <View className="flex-row flex-wrap items-center gap-1.5">
                         {episodes[nextIndex] === episode ? (
@@ -426,9 +418,14 @@ function EpisodeGuideComponent({
                             accessibilityLabel="First unwatched"
                           />
                         ) : null}
-                        <Text className="text-xs font-bold text-brand-400">
-                          E{String(episode.episodeNumber).padStart(2, "0")}
-                        </Text>
+                        {episode.cardStillUri ? (
+                          <Text className="text-xs font-bold text-brand-400">
+                            E{String(episode.episodeNumber).padStart(2, "0")}
+                          </Text>
+                        ) : null}
+                        {logs >= 2 ? (
+                          <Text className="text-xs font-semibold tabular-nums text-text-secondary">×{logs}</Text>
+                        ) : null}
                         {date ? (
                           <Text className="text-xs text-text-tertiary">
                             {episode.isAvailable ? date : `Airs ${date}`}

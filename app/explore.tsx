@@ -8,7 +8,7 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { CategoryCard } from "../components/CategoryCard";
+import { CategoryRow } from "../components/CategoryRow";
 import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import * as Haptics from "expo-haptics";
@@ -16,7 +16,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { PageHeading } from "../components/PageHeading";
 import { GlassPressable } from "../components/NativeGlass";
-import { FacetGroupPills } from "../components/GenreExplorer";
+import { FacetGroupTabs } from "../components/GenreExplorer";
 import { api } from "../lib/plotlist/api";
 import { useAction } from "../lib/plotlist/react";
 import {
@@ -46,8 +46,8 @@ export default function ExploreScreen() {
   const { numColumns, itemWidth: tileWidth } = usePosterGridLayout({
     horizontalPadding: 48,
     gap: TILE_GAP,
-    minColumns: 2,
-    targetItemWidth: 260,
+    minColumns: 1,
+    targetItemWidth: 300,
   });
   const pageStyle = useWebPageStyle(WEB_PAGE_MAX_WIDTH);
   const isDesktopWeb = useIsDesktopWeb();
@@ -106,7 +106,7 @@ export default function ExploreScreen() {
     <View className="flex-1 bg-dark-bg">
       {/* Header (band is full-bleed; inner content tracks the page column) */}
       <View
-        className="pb-4 border-b border-dark-border"
+        className="pb-1"
         style={{ paddingTop: insets.top + 8 }}
       >
         <View className="px-6" style={pageStyle}>
@@ -134,9 +134,6 @@ export default function ExploreScreen() {
 
             <View className="flex-1">
               <PageHeading>Explore</PageHeading>
-              <Text className="text-xs font-semibold text-text-tertiary">
-                {FACET_DEFS.length} categories across the catalog
-              </Text>
             </View>
           </View>
 
@@ -187,7 +184,7 @@ export default function ExploreScreen() {
 
       {/* Group navigation (hidden while a filter cuts across groups) */}
       {!isFiltering ? (
-        <FacetGroupPills
+        <FacetGroupTabs
           selected={selectedGroup}
           onSelect={setSelectedGroup}
           style={styles.groupPills}
@@ -200,21 +197,20 @@ export default function ExploreScreen() {
           data={visibleFacets}
           keyExtractor={(item) => item.key}
           renderItem={({ item }) => (
-            <CategoryCard facet={item} count={showCounts?.get(item.key)} width={tileWidth} />
+            <CategoryRow facet={item} count={showCounts?.get(item.key)} width={tileWidth} />
           )}
           numColumns={numColumns}
           initialNumToRender={5}
           windowSize={3}
-          columnWrapperStyle={{ gap: TILE_GAP }}
-          contentContainerStyle={{ paddingBottom: insets.bottom + 40, paddingTop: 14, gap: TILE_GAP }}
+          columnWrapperStyle={numColumns > 1 ? { gap: TILE_GAP } : undefined}
+          contentContainerStyle={{ paddingBottom: insets.bottom + 40, paddingTop: 6 }}
           keyboardShouldPersistTaps="handled"
           automaticallyAdjustKeyboardInsets
-          ListHeaderComponent={
-            <Text className="text-[13px] font-semibold text-text-secondary">
-              {isFiltering ? `${filteredFacets.length} ${filteredFacets.length === 1 ? "match" : "matches"}`
-                : `${groupFacets.length} categories`}
+          ListHeaderComponent={isFiltering && filteredFacets.length ? (
+            <Text className="mb-2 text-[13px] font-semibold text-text-secondary">
+              {filteredFacets.length} {filteredFacets.length === 1 ? "match" : "matches"}
             </Text>
-          }
+          ) : null}
           ListEmptyComponent={
             <View className="items-center px-4 py-16">
               <Text className="text-[16px] font-bold text-text-primary">No categories match</Text>
@@ -235,9 +231,9 @@ const styles = StyleSheet.create({
     borderColor: "rgba(255,255,255,0.08)",
     borderRadius: 16,
     borderWidth: 1,
-    minHeight: 50,
+    minHeight: 46,
   },
   groupPills: {
-    paddingTop: 12,
+    paddingTop: 6,
   },
 });
