@@ -3,12 +3,13 @@ import {
   ActivityIndicator,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   View,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { Link, router, type Href } from "expo-router";
+import { router, type Href } from "expo-router";
 import * as Haptics from "expo-haptics";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -23,10 +24,9 @@ import { ActionSheet, type ActionSheetOption } from "../../components/ActionShee
 import { EmptyState } from "../../components/EmptyState";
 import { FlashList } from "../../components/FlashList";
 import { LinkPressable } from "../../components/LinkPressable";
-import { GlassPressable, GlassSurface } from "../../components/NativeGlass";
 import { Poster } from "../../components/Poster";
 import { Screen } from "../../components/Screen";
-import { SegmentedControl } from "../../components/SegmentedControl";
+import { DiscoveryFilters } from "../../components/DiscoveryFilters";
 import {
   buildDiaryFeed,
   computeDiaryPulse,
@@ -60,11 +60,11 @@ import { isOptimisticId, removeDiaryItem } from "../../lib/watchLogOptimistic";
 import type { Id } from "../../lib/plotlist/types";
 import { TabMountPlaceholder, useDeferredTabMount } from "../../lib/useDeferredTabMount";
 
-const FILTER_OPTIONS: { value: DiaryFilter; label: string }[] = [
-  { value: "all", label: "All" },
-  { value: "episodes", label: "Episodes" },
-  { value: "reviews", label: "Reviews" },
-  { value: "notes", label: "Notes" },
+const FILTER_OPTIONS: { key: DiaryFilter; title: string }[] = [
+  { key: "all", title: "All" },
+  { key: "episodes", title: "Episodes" },
+  { key: "reviews", title: "Reviews" },
+  { key: "notes", title: "Notes" },
 ];
 
 const DAY_RAIL_WIDTH = 44;
@@ -427,6 +427,7 @@ function DiaryHeader({
   days: DiaryDayActivity[];
   onChangeFilter: (value: DiaryFilter) => void;
 }) {
+  const accent = useAccent();
   return (
     <View className="px-6 pb-2 pt-5">
       <View className="flex-row items-end justify-between">
@@ -437,9 +438,12 @@ function DiaryHeader({
       </View>
       <Text className="mt-1 text-[14px] leading-5 text-text-tertiary">{headline}</Text>
       <View className="mt-4">
-        <SegmentedControl
-          options={FILTER_OPTIONS}
-          value={filter}
+        <DiscoveryFilters
+          label="Filter log"
+          inset={0}
+          accent={accent.ramp[400]}
+          choices={FILTER_OPTIONS}
+          selected={filter}
           onChange={(value) => onChangeFilter(value as DiaryFilter)}
         />
       </View>
@@ -467,67 +471,18 @@ function DiaryFooter({ hasMore }: { hasMore?: boolean }) {
 }
 
 function EmptyDiary() {
-  const accent = useAccent();
   return (
-    <View className="flex-1 px-6 pt-5">
+    <ScrollView contentContainerStyle={{ flexGrow: 1 }} className="px-6 pt-5">
       <PageHeading>Log</PageHeading>
-      <Text className="mt-1 text-[14px] leading-5 text-text-tertiary">
-        Everything you watch, remembered in order.
-      </Text>
-      <GlassSurface
-        radius={12}
-        variant="surface"
-        fallbackColor="rgba(22,26,34,0.72)"
-        style={styles.emptyCard}
-      >
-        <View className="items-center px-6 py-10">
-          <View className="h-14 w-14 items-center justify-center rounded-full border border-brand-500/25 bg-brand-500/10">
-            <Ionicons name="book-outline" size={24} color={accent.ramp[300]} />
-          </View>
-          <Text className="mt-4 text-[17px] font-bold text-text-primary">
-            Your diary starts here
-          </Text>
-          <Text className="mt-2 text-center text-[13px] leading-5 text-text-tertiary">
-            Mark an episode watched, jot a note, or review a show — every moment lands
-            here, day by day.
-          </Text>
-          {Platform.OS === "web" ? (
-            // Real link on web (cmd/middle-click, open in new tab); native
-            // keeps the glass pressable untouched below.
-            <Link href="/search" asChild push>
-              <GlassPressable
-                accessibilityLabel="Find something to watch"
-                onPress={lightHaptic}
-                radius={8}
-                variant="accent"
-                style={styles.emptyCta}
-                contentStyle={styles.emptyCtaContent}
-              >
-                <Text className="text-[14px] font-bold text-text-primary">
-                  Find something to watch
-                </Text>
-              </GlassPressable>
-            </Link>
-          ) : (
-            <GlassPressable
-              accessibilityLabel="Find something to watch"
-              onPress={() => {
-                lightHaptic();
-                router.push("/search");
-              }}
-              radius={8}
-              variant="accent"
-              style={styles.emptyCta}
-              contentStyle={styles.emptyCtaContent}
-            >
-              <Text className="text-[14px] font-bold text-text-primary">
-                Find something to watch
-              </Text>
-            </GlassPressable>
-          )}
-        </View>
-      </GlassSurface>
-    </View>
+      <View className="flex-1 justify-center pb-20">
+        <EmptyState
+          icon="book-outline"
+          title="No entries yet"
+          description="Log an episode or write a review to start your diary."
+          action={{ href: "/search", label: "Find something to watch" }}
+        />
+      </View>
+    </ScrollView>
   );
 }
 
@@ -811,16 +766,6 @@ const styles = StyleSheet.create({
     alignItems: "flex-start",
     paddingTop: 14,
     width: DAY_RAIL_WIDTH,
-  },
-  emptyCard: {
-    marginTop: 24,
-  },
-  emptyCta: {
-    marginTop: 20,
-  },
-  emptyCtaContent: {
-    paddingHorizontal: 20,
-    paddingVertical: 12,
   },
   rowDivider: {
     borderBottomColor: "rgba(255,255,255,0.07)",

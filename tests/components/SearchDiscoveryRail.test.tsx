@@ -56,6 +56,21 @@ describe("SearchDiscoveryRail", () => {
     expect(onPressItem).toHaveBeenCalledWith(section.items[0]);
   });
 
+  it("keeps the daily chart in feed order and announces each position with its show", () => {
+    const onPressItem = jest.fn();
+    render(
+      <SearchDiscoveryRail
+        section={{ ...section, key: "trending_day", label: "Trending Today" }}
+        accent="#38BDF8"
+        onPressItem={onPressItem}
+      />,
+    );
+    expect(screen.getByText("1")).toBeTruthy();
+    expect(screen.getByText("2")).toBeTruthy();
+    fireEvent.press(screen.getByLabelText("Open Long Bright River. Rank 2. 2025"));
+    expect(onPressItem).toHaveBeenCalledWith(section.items[1]);
+  });
+
   it("does not caption posters with a visible dot/year line", () => {
     render(
       <SearchDiscoveryRail

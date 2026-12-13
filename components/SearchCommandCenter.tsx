@@ -130,46 +130,13 @@ function ScopeAction({
       onPress={onPress}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
-      className={
-        isDesktopWeb
-          ? "flex-row items-center gap-3 rounded-2xl border border-dark-border bg-dark-card px-3.5 py-3 hover:bg-dark-hover active:bg-dark-hover web:transition-colors"
-          : "flex-row items-center gap-2 rounded-2xl border border-dark-border bg-dark-card px-2.5 py-2.5 hover:bg-dark-hover active:bg-dark-hover web:transition-colors"
-      }
-      // Phones split the row 50/50; the desktop column is wide enough that
-      // stretched cards look empty, so they hug their content instead.
+      className="flex-row items-center gap-2 active:opacity-60 hover:opacity-75"
       style={isDesktopWeb ? styles.scopeActionDesktop : styles.scopeActionFill}
     >
-      <View
-        style={{ backgroundColor: withAlpha(accent, 0.16) }}
-        className={
-          isDesktopWeb
-            ? "h-9 w-9 items-center justify-center rounded-xl"
-            : "h-8 w-8 items-center justify-center rounded-lg"
-        }
-      >
-        <Ionicons
-          name={icon}
-          size={18}
-          color={accent}
-          accessible={false}
-          accessibilityElementsHidden
-          aria-hidden={true}
-          importantForAccessibility="no"
-        />
-      </View>
-      <View className="min-w-0 flex-1">
-        <Text
-          className={
-            isDesktopWeb
-              ? "text-[14px] font-bold text-text-primary"
-              : "text-[13px] font-bold text-text-primary"
-          }
-        >
-          {title}
-        </Text>
-        {isDesktopWeb ? (
-          <Text className="mt-0.5 text-[13px] text-text-secondary">{subtitle}</Text>
-        ) : null}
+      <Ionicons name={icon} size={19} color={accent} accessible={false} />
+      <View className="min-w-0">
+        <Text className="text-[15px] font-semibold text-text-primary">{title}</Text>
+        {isDesktopWeb && <Text className="mt-0.5 text-[13px] text-text-secondary">{subtitle}</Text>}
       </View>
       {isDesktopWeb ? (
         <Ionicons
@@ -359,22 +326,10 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     width: 18,
   },
-  container: {
-    gap: 10,
-  },
-  scopeActionDesktop: {
-    flexBasis: "auto",
-    flexGrow: 0,
-    minWidth: 250,
-  },
-  scopeActionFill: {
-    flex: 1,
-    minHeight: 56,
-  },
-  scopeRow: {
-    flexDirection: "row",
-    gap: 8,
-  },
+  container: { gap: 5 },
+  scopeActionDesktop: { minHeight: 48, marginRight: 32 },
+  scopeActionFill: { minHeight: 44 },
+  scopeRow: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", columnGap: 12 },
   scopeToken: {
     alignItems: "center",
     borderRadius: 999,
@@ -386,9 +341,9 @@ const styles = StyleSheet.create({
   },
   searchField: {
     backgroundColor: "rgba(255,255,255,0.055)",
-    borderRadius: 16,
-    borderWidth: 1,
-    minHeight: 52,
+    borderRadius: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+    minHeight: 46,
   },
   trailingControls: {
     alignItems: "center",

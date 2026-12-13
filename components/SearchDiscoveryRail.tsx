@@ -26,9 +26,7 @@ function getSearchDiscoveryItemKey(item: SearchDiscoverItem, index: number) {
   return `${item.title ?? "show"}:${item.year ?? "unknown"}:${index}`;
 }
 
-// Thin adapter over the home SignatureRail so search discovery sections share
-// the exact rail treatment as home: clean title header (no icon chip) and
-// pure poster cards (no title/dot/year caption under the artwork).
+// Keep the daily TV chart in feed order. Other shelves may rotate pages.
 function SearchDiscoveryRailInner<Item extends SearchDiscoverItem>({
   index,
   section,
@@ -37,6 +35,7 @@ function SearchDiscoveryRailInner<Item extends SearchDiscoverItem>({
   actionLabel,
   onAction,
 }: SearchDiscoveryRailProps<Item>) {
+  const chart = section.key === "trending_day";
   const { railItems, itemByKey } = useMemo(() => {
     const byKey = new Map<string, Item>();
     const items: SignatureRailItem[] = section.items.map((item, itemIndex) => {
@@ -47,6 +46,7 @@ function SearchDiscoveryRailInner<Item extends SearchDiscoverItem>({
       return {
         key,
         title,
+        rank: chart ? itemIndex + 1 : null,
         href: showId ? `/show/${showId}` : undefined,
         onLinkPress: showId ? () => seedShowPreview(showId, { ...item, title }) : undefined,
         posterUrl: item.posterUrl ?? null,
@@ -54,7 +54,7 @@ function SearchDiscoveryRailInner<Item extends SearchDiscoverItem>({
       };
     });
     return { railItems: items, itemByKey: byKey };
-  }, [section.items]);
+  }, [section.items, chart]);
 
   const handlePressRailItem = useCallback(
     (railItem: SignatureRailItem) => {
@@ -74,7 +74,7 @@ function SearchDiscoveryRailInner<Item extends SearchDiscoverItem>({
       kicker="Discover"
       title={section.label}
       accent={accent}
-      layout="poster"
+      layout={chart ? "chart" : "poster"}
       items={railItems}
       featureCardWidth={280}
       limit={railItems.length}

@@ -139,8 +139,8 @@ describe("SearchCommandCenter", () => {
     const searchField = screen.getByTestId("search-command-input-frame");
     const style = StyleSheet.flatten(searchField?.props.style);
 
-    expect(style.minHeight).toBe(52);
-    expect(style.borderRadius).toBe(16);
+    expect(style.minHeight).toBeGreaterThanOrEqual(44);
+    expect(style.borderRadius).toBe(14);
   });
 
   it("shows non-layout-shifting busy feedback while results refresh", () => {

@@ -79,7 +79,7 @@ export function getHomeSectionHeaderAccessibilityLabel({
     .join(". ");
 }
 
-function getSectionHeadingWebProps(): Partial<TextProps> | undefined {
+export function getSectionHeadingWebProps(): Partial<TextProps> | undefined {
   if (Platform.OS !== "web") return undefined;
 
   return {
@@ -123,7 +123,7 @@ export function HomeSectionHeader({
         </Text>
       ) : null}
       <Ionicons
-        name={actionIcon ?? "arrow-forward"}
+        name={actionIcon ?? "chevron-forward"}
         size={actionLabelVisible ? 14 : 17}
         color={theme.ramp[400]}
         accessible={false}
@@ -148,7 +148,7 @@ export function HomeSectionHeader({
               title,
               accessibilityTitle,
             })}
-            className="text-[20px] font-bold leading-[25px] tracking-tight text-text-primary"
+            className="text-[22px] font-bold leading-[28px] tracking-tight text-text-primary"
           >
             {title}
           </Text>

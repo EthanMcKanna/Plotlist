@@ -6,6 +6,10 @@ import { StyleSheet } from "react-native";
 const mockMutation = jest.fn() as any;
 mockMutation.withOptimisticUpdate = jest.fn(() => mockMutation);
 
+jest.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 54, bottom: 34, left: 0, right: 0 }),
+}));
+
 jest.mock("expo-image", () => ({
   Image: "Image",
 }));
@@ -21,6 +25,10 @@ jest.mock("expo-router", () => ({
   router: {
     push: jest.fn(),
   },
+}));
+
+jest.mock("../../components/ShowDetailSkeleton", () => ({
+  ShimmerBlock: "ShimmerBlock",
 }));
 
 jest.mock("react-native-reanimated", () => ({
@@ -690,6 +698,45 @@ describe("ContinueWatchingRail held order", () => {
     screen
       .getAllByLabelText(/^(Continue (?!watching rail).+|.+ is caught up)$/)
       .map((node) => String(node.props.accessibilityLabel).replace(/^Continue /, "").replace(/\. .*$/, "").replace(/ is caught up$/, ""));
+
+  it("opens the exact next episode from the artwork and keeps marking watched independent", () => {
+    resetNavigationLock();
+    jest.mocked(router.push).mockClear();
+    mockMutation.mockClear().mockResolvedValue(true);
+    const alpha = card("show-alpha", "Alpha", { nextEpisodeName: "The Return" });
+    render(<ContinueWatchingRail items={[alpha]} spotlight={{ loading: false, fallback: [] }} />);
+
+    fireEvent.press(screen.getByRole("button", { name: /^Continue Alpha/ }));
+    expect(router.push).toHaveBeenCalledWith({
+      pathname: "/show/[id]",
+      params: { id: "show-alpha", openSeason: "1", openEpisode: "3", epName: "The Return" },
+    });
+    expect(mockMutation).not.toHaveBeenCalled();
+    fireEvent.press(screen.getByRole("button", { name: "Mark Alpha S01 · E03 watched" }));
+    expect(mockMutation).toHaveBeenCalledWith(
+      expect.objectContaining({ showId: "show-alpha", seasonNumber: 1, episodeNumber: 3 }),
+    );
+    expect(router.push).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "All shows" })).toBeTruthy();
+  });
+
+  it("shows trending artwork only after the queue resolves empty and never offers to log it", () => {
+    const onPress = jest.fn();
+    const spotlight = {
+      loading: false,
+      fallback: [{ key: "show-b", title: "Beta", context: "Trending", detail: "2026", label: "Open Beta", onPress }],
+    };
+    const { rerender } = render(<ContinueWatchingRail items={null} hideWhenEmpty spotlight={spotlight} />);
+    expect(screen.queryByLabelText("Open Beta")).toBeNull();
+    rerender(<ContinueWatchingRail items={[]} hideWhenEmpty spotlight={spotlight} />);
+    fireEvent.press(screen.getByRole("button", { name: "Open Beta" }));
+    expect(onPress).toHaveBeenCalledTimes(1);
+    expect(screen.queryByLabelText(/watched$/)).toBeNull();
+    expect(screen.queryByLabelText("All shows")).toBeNull();
+    rerender(<ContinueWatchingRail items={[card("show-a", "Alpha")]} hideWhenEmpty spotlight={spotlight} />);
+    expect(screen.queryByLabelText("Open Beta")).toBeNull();
+    expect(screen.getByRole("button", { name: /^Continue Alpha/ })).toBeTruthy();
+  });
 
   it("does not reorder cards under the user's finger after a mark, until the screen re-ranks", () => {
     mockMutation.mockResolvedValue(true);

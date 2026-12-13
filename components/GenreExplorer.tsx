@@ -1,6 +1,5 @@
 import { useMemo, useRef, useState } from "react";
 import {
-  FlatList,
   Platform,
   Pressable,
   ScrollView,
@@ -8,27 +7,23 @@ import {
   Text,
   View,
 } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 
-import { CATEGORY_WIDTH, CategoryCard } from "./CategoryCard";
+import { CategoryRail } from "./CategoryRow";
 import { HomeSectionHeader } from "./HomeSectionHeader";
-import { HorizontalRail, RailArrowsBox } from "./HorizontalRail";
+import { HorizontalRail } from "./HorizontalRail";
 import { useAccent } from "../lib/appearanceStore";
 import {
   GENRE_EXPLORER_GROUPS,
   getFacetsForGroup,
   getGenreExplorerGroup,
-  withAlpha,
 } from "../lib/genreExplorer";
 import { useLoadFacetPreviews } from "../lib/useFacetPosters";
 import { useIsDesktopWeb } from "../lib/webLayout";
-import { type FacetDef, type FacetGroupKey } from "../lib/plotlist/facets";
+import { type FacetGroupKey } from "../lib/plotlist/facets";
 
-// Horizontal row of facet-group pills (icon + title, tinted by the group
-// accent when active). Shared between the search page explorer and /explore
-// so group navigation looks identical everywhere.
-export function FacetGroupPills({
+// Keep the chosen group in view when navigating from Search to Explore.
+export function FacetGroupTabs({
   selected,
   onSelect,
   style,
@@ -63,34 +58,13 @@ export function FacetGroupPills({
           if (x > 24) scroll.current?.scrollTo({ x: x - 24, animated: false });
         }}
         accessibilityLabel={`Show ${candidate.title} categories`}
-        style={[
-          styles.pill,
-          {
-            backgroundColor: isActive
-              ? withAlpha(candidate.accent, 0.16)
-              : "rgba(255,255,255,0.06)",
-            borderColor: isActive
-              ? withAlpha(candidate.accent, 0.55)
-              : "rgba(255,255,255,0.09)",
-          },
-        ]}
-        className="active:opacity-75"
+        style={styles.tab}
+        className="active:opacity-60 hover:opacity-75"
       >
-        <Ionicons
-          name={candidate.icon}
-          size={13}
-          color={isActive ? candidate.accent : "#9BA1B0"}
-          accessible={false}
-          accessibilityElementsHidden
-          aria-hidden={true}
-          importantForAccessibility="no"
-        />
-        <Text
-          className="text-[13px] font-semibold"
-          style={{ color: isActive ? candidate.accent : "#9BA1B0" }}
-        >
+        <Text className="text-[15px] font-semibold" style={{ color: isActive ? "#F1F3F7" : "#9BA1B0" }}>
           {candidate.title}
         </Text>
+        {isActive && <View style={[styles.line, { backgroundColor: candidate.accent }]} />}
       </Pressable>
     );
   });
@@ -126,10 +100,6 @@ export function FacetGroupPills({
   );
 }
 
-function renderCategory({ item }: { item: FacetDef }) {
-  return <CategoryCard facet={item} />;
-}
-
 export function GenreExplorer() {
   const [selectedGroup, setSelectedGroup] = useState<FacetGroupKey>("mood");
 
@@ -151,51 +121,17 @@ export function GenreExplorer() {
         actionHref={{ pathname: "/explore", params: { group: selectedGroup } }}
       />
 
-      <FacetGroupPills selected={selectedGroup} onSelect={setSelectedGroup} />
+      <FacetGroupTabs selected={selectedGroup} onSelect={setSelectedGroup} />
 
-      <RailArrowsBox>
-        <FlatList
-          horizontal
-          key={selectedGroup}
-          data={facets}
-          renderItem={renderCategory}
-          keyExtractor={(item) => item.key}
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.cardRow}
-          getItemLayout={(_, index) => ({
-            index, length: CATEGORY_WIDTH + 12, offset: index * (CATEGORY_WIDTH + 12),
-          })}
-          initialNumToRender={4}
-          maxToRenderPerBatch={4}
-          windowSize={3}
-          accessibilityLabel={`${group.title} categories`}
-        />
-      </RailArrowsBox>
+      <CategoryRail key={selectedGroup} facets={facets} label={`${group.title} categories`} />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  cardRow: {
-    paddingHorizontal: 24,
-    paddingTop: 12,
-    gap: 12,
-  },
-  pill: {
-    alignItems: "center",
-    borderRadius: 999,
-    borderWidth: StyleSheet.hairlineWidth,
-    flexDirection: "row",
-    gap: 6,
-    marginRight: 8,
-    minHeight: 42,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-  },
-  pillRow: {
-    paddingHorizontal: 24,
-    paddingTop: 6,
-  },
+  tab: { justifyContent: "center", minHeight: 44, paddingVertical: 9 },
+  line: { position: "absolute", bottom: 0, left: 0, right: 0, height: 2, borderRadius: 1 },
+  pillRow: { paddingHorizontal: 24, gap: 20, paddingBottom: 6 },
   pillScroller: {
     flexGrow: 0,
     flexShrink: 0,

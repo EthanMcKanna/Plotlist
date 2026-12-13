@@ -75,9 +75,9 @@ function GridSkeleton() {
   });
   const pageStyle = useWebPageStyle(WEB_PAGE_MAX_WIDTH);
   return (
-    <View className="flex-1 px-6 pt-5" style={pageStyle}>
-      <View className="mb-5 h-[214px] rounded-[20px] bg-dark-elevated" />
-      <View className="flex-row flex-wrap">
+    <View className="flex-1" style={pageStyle}>
+      <View className="mb-5 h-[252px] bg-dark-elevated" />
+      <View className="flex-row flex-wrap px-6">
         {Array.from({ length: 9 }, (_, index) => (
           <View
             key={index}
@@ -217,30 +217,15 @@ export default function FacetScreen() {
             transition={220}
           />
           <LinearGradient
-            colors={["transparent", "rgba(13,15,20,0.55)", "rgba(13,15,20,0.94)"]}
+            colors={["transparent", "rgba(13,15,20,0.08)", "rgba(13,15,20,0.88)", "#0D0F14"]}
+            locations={[0, 0.28, 0.76, 1]}
             start={{ x: 0.5, y: 0 }}
             end={{ x: 0.5, y: 1 }}
             style={StyleSheet.absoluteFill}
           />
           <View style={[styles.heroContent, wide && { maxWidth: 590 }]}>
-            <View
-              style={[styles.heroBadge, { backgroundColor: group.accent }]}
-            >
-              <Ionicons
-                name="star"
-                size={10}
-                color="#0D0F14"
-                accessible={false}
-                accessibilityElementsHidden
-                aria-hidden={true}
-                importantForAccessibility="no"
-              />
-              <Text className="text-[10px] font-black uppercase text-text-inverse">
-                Top pick
-              </Text>
-            </View>
             <Text
-              className="mt-2 text-[22px] font-black leading-[26px] text-text-primary"
+              className="text-[26px] font-bold leading-[30px] tracking-tight text-white"
               numberOfLines={2}
             >
               {hero.show.title}
@@ -348,7 +333,7 @@ export default function FacetScreen() {
       {isLoading ? (
         <GridSkeleton />
       ) : (
-        <View className="flex-1 px-6 pt-5" style={pageStyle}>
+        <View className="flex-1" style={pageStyle}>
           <FlashList
             key={`grid-${numColumns}-${facetKey}-${selected}`}
             {...(Platform.OS === "web" ? { windowSize: 3, initialNumToRender: 4, maxToRenderPerBatch: 4 } : {})}
@@ -356,7 +341,7 @@ export default function FacetScreen() {
             renderItem={renderItem}
             numColumns={numColumns}
             estimatedItemSize={itemWidth * 1.5 + 48}
-            contentContainerStyle={{ paddingBottom: insets.bottom + 40 }}
+            contentContainerStyle={{ paddingHorizontal: 24, paddingBottom: insets.bottom + 40, paddingTop: hero ? 0 : 16 }}
             keyExtractor={(item: FacetItem) => item._id}
             ListHeaderComponent={listHeader}
             ListEmptyComponent={
@@ -387,27 +372,17 @@ export default function FacetScreen() {
 }
 
 const styles = StyleSheet.create({
-  heroBadge: {
-    alignItems: "center",
-    alignSelf: "flex-start",
-    borderRadius: 999,
-    flexDirection: "row",
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-  },
   heroCard: {
     backgroundColor: "#161A22",
-    borderColor: "rgba(255,255,255,0.08)",
-    borderRadius: 20,
-    borderWidth: StyleSheet.hairlineWidth,
-    minHeight: 214,
+    minHeight: 252,
+    marginHorizontal: -24,
     overflow: "hidden",
   },
   wideHero: { minHeight: 300 },
   heroContent: {
     flex: 1,
     justifyContent: "flex-end",
-    padding: 16,
+    paddingHorizontal: 24,
+    paddingVertical: 10,
   },
 });
