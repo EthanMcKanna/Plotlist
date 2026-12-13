@@ -127,6 +127,37 @@ describeSqlite("embedding discovery against the migrated catalog", () => {
     expect(stats.reads).toBe(0);
   });
 
+  it("bounds date-only reads to ten unique titles and honors local edges, rewatches and account boundaries", async () => {
+    const start = Date.UTC(2024, 1, 1, 6);
+    const end = Date.UTC(2024, 2, 1, 6);
+    const log = sqlite.prepare("insert into watch_logs (id,user_id,show_id,watched_at) values (?,?,?,?)");
+    log.run("before", "viewer", "s1", start - 1);
+    log.run("start", "viewer", "s2", start);
+    log.run("rewatch", "viewer", "s2", end + 100);
+    log.run("end", "viewer", "s3", end);
+    log.run("other", "someone-else", "s4", end - 1);
+    sqlite.prepare("insert into episode_progress values ('e','viewer','s5',1,1,?)").run(end - 1);
+    sqlite.exec(`insert into watch_states (id,user_id,show_id,status,updated_at) values
+      ('w1','viewer','s5','paused',0),('w2','viewer','s2','watchlist',0),('w3','other','s2','finished',0)`);
+    const read = () => searchMemory({ id: "viewer" } as Parameters<typeof searchMemory>[0], {
+      text: "What shows did I watch in February 2024?", utcOffsetMinutes: -360,
+    });
+    const first = await read();
+    expect(first.matches.map(({ showId, status, watchedLabel }) => [showId, status, watchedLabel])).toEqual([
+      ["s5", "paused", "Watched Feb 2024"], ["s2", null, "Watched Feb 2024"],
+    ]);
+    for (let i = 6; i < 50; i++) log.run(String(i), "viewer", "s" + i, start + i);
+    log.run("same", "viewer", "s49", start + 999);
+    log.run("both", "viewer", "s5", start + 1000);
+    const reads: number[] = [];
+    initDb(createD1Binding(sqlite, stats, (_, rows) => { reads.push(rows.length); }));
+    const latest = await read();
+    expect(reads).toEqual([10]);
+    expect(latest.matches.map(({ showId }) => showId)).toEqual([
+      "s5", "s49", "s48", "s47", "s46", "s45", "s44", "s43", "s42", "s41",
+    ]);
+  });
+
   it("reuses parsed constraints and the actual first pick in a signed Ask refinement", async () => {
     process.env.GEMINI_API_KEY = "test";
     const vector = Array(EMBEDDING_DIMENSIONS).fill(0);

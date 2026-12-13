@@ -193,42 +193,67 @@ export function seasonCacheKey(externalId: string, seasonNumber: number) {
   return `${externalId}:${seasonNumber}`;
 }
 
+type SeasonRequest = { externalId: string; seasonNumber: number };
+
+// Match exact pairs in bounded chunks, shared by the full guide and the
+// much narrower runtime projection. Each caller chooses its own columns.
+function seasonCacheConditions(requests: SeasonRequest[]) {
+  const unique = new Map(
+    requests.map((request) => [seasonCacheKey(request.externalId, request.seasonNumber), request]),
+  );
+  return chunkForSqlParams([...unique.values()], 2, 80).map((chunk) =>
+    and(
+      eq(tmdbSeasonCache.externalSource, "tmdb"),
+      sql`(${tmdbSeasonCache.externalId}, ${tmdbSeasonCache.seasonNumber}) IN (VALUES ${sql.join(
+        chunk.map((request) => sql`(${request.externalId}, ${request.seasonNumber})`),
+        sql`, `,
+      )})`,
+    ),
+  );
+}
+
+// Stats can touch hundreds of seasons. Keep synopses, stills, guest stars
+// and credits in D1. Preserve all episode runtimes for the season median.
+export async function readSeasonRuntimes(requests: SeasonRequest[]) {
+  const rows = (await Promise.all(
+    seasonCacheConditions(requests).map((condition) =>
+      db
+        .select({
+          externalId: tmdbSeasonCache.externalId,
+          seasonNumber: tmdbSeasonCache.seasonNumber,
+          runtimes: sql<string>`(
+            select json_group_array(json_array(
+              json_extract(e.value, '$.episodeNumber'), json_extract(e.value, '$.runtime')
+            ))
+            from json_each(${tmdbSeasonCache.payload}, '$.episodes') e
+            where e.type = 'object' and json_extract(e.value, '$.runtime') is not null
+          )`,
+        })
+        .from(tmdbSeasonCache)
+        .where(condition),
+    ),
+  )).flat();
+
+  const results = new Map<string, Array<{ episodeNumber: number; runtime: number }>>();
+  for (const row of rows) {
+    const pairs: [number, number][] = JSON.parse(row.runtimes);
+    if (pairs.length > 0) {
+      results.set(
+        seasonCacheKey(row.externalId, row.seasonNumber),
+        pairs.map(([episodeNumber, runtime]) => ({ episodeNumber, runtime })),
+      );
+    }
+  }
+  return results;
+}
+
 export async function readSeasonCacheEntries(
-  requests: Array<{ externalId: string; seasonNumber: number }>,
+  requests: SeasonRequest[],
 ): Promise<Map<string, SeasonCacheEntry>> {
   const results = new Map<string, SeasonCacheEntry>();
-  if (requests.length === 0) {
-    return results;
-  }
-
-  // Row-value IN matches exact (show, season) pairs — the old ids×numbers
-  // cross-product could fetch up to chunk² rows to use chunk. Batches stay
-  // under D1's 100-bound-parameter cap, run in parallel.
-  const uniqueRequests = Array.from(
-    new Map(
-      requests.map((request) => [seasonCacheKey(request.externalId, request.seasonNumber), request]),
-    ).values(),
-  );
-  const rows = (
-    await Promise.all(
-      chunkForSqlParams(uniqueRequests, 2, 80).map((requestChunk) =>
-        db
-          .select()
-          .from(tmdbSeasonCache)
-          .where(
-            and(
-              eq(tmdbSeasonCache.externalSource, "tmdb"),
-              sql`(${tmdbSeasonCache.externalId}, ${tmdbSeasonCache.seasonNumber}) IN (VALUES ${sql.join(
-                requestChunk.map(
-                  (request) => sql`(${request.externalId}, ${request.seasonNumber})`,
-                ),
-                sql`, `,
-              )})`,
-            ),
-          ),
-      ),
-    )
-  ).flat();
+  const rows = (await Promise.all(
+    seasonCacheConditions(requests).map((condition) => db.select().from(tmdbSeasonCache).where(condition)),
+  )).flat();
 
   for (const row of rows) {
     const key = seasonCacheKey(row.externalId, row.seasonNumber);

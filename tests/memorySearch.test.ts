@@ -6,6 +6,8 @@ import {
   rankMemoryCandidates,
 } from "../lib/memorySearch";
 
+import { toggleMemoryTime } from "../lib/memoryTime";
+
 // Fixed "now": 2026-07-25 12:00 local at UTC (offset 0 keeps math readable).
 const NOW = Date.UTC(2026, 6, 25, 12);
 const OPTS = { now: NOW, utcOffsetMinutes: 0 };
@@ -64,6 +66,41 @@ describe("parseMemoryQuery time windows", () => {
     expect(march.startMs).toBe(Date.UTC(2026, 2, 1));
     const december = parseMemoryQuery("the special from last december", OPTS).window!;
     expect(december.startMs).toBe(Date.UTC(2025, 11, 1));
+  });
+
+  it("uses a local calendar day and week even after UTC has rolled over", () => {
+    const options = { now: Date.UTC(2026, 6, 27, 2), utcOffsetMinutes: -300 };
+    expect(parseMemoryQuery("What shows did we watch yesterday?", options)).toMatchObject({
+      timeOnly: true,
+      window: { startMs: Date.UTC(2026, 6, 25, 5), endMs: Date.UTC(2026, 6, 26, 5) },
+    });
+    expect(parseMemoryQuery("last week", options).window).toMatchObject({
+      startMs: Date.UTC(2026, 6, 13, 5), endMs: Date.UTC(2026, 6, 20, 5),
+    });
+    expect(parseMemoryQuery("a spy thriller I watched this week", options)).toMatchObject({
+      timeOnly: false,
+      semanticQuery: "a spy thriller",
+      window: { startMs: Date.UTC(2026, 6, 20, 5), endMs: Date.UTC(2026, 6, 27, 5) },
+    });
+  });
+
+  it("recognizes a named month with a year and preserves the rest of the clue", () => {
+    expect(parseMemoryQuery("Which shows did I watch in February 2024?", OPTS)).toMatchObject({
+      timeOnly: true,
+      window: { label: "February 2024", startMs: Date.UTC(2024, 1, 1), endMs: Date.UTC(2024, 2, 1) },
+    });
+    expect(parseMemoryQuery("space opera from December 2021", OPTS)).toMatchObject({
+      semanticQuery: "space opera", timeOnly: false, window: { label: "December 2021" },
+    });
+  });
+
+  it("keeps one time chip, clears it on a second press and never truncates a clue", () => {
+    expect(toggleMemoryTime("", "last year")).toBe("last year");
+    expect(toggleMemoryTime("the loop show?", "recently")).toBe("the loop show recently?");
+    expect(toggleMemoryTime("the loop show recently?", "last month")).toBe("the loop show last month?");
+    expect(toggleMemoryTime("the loop show last month?", "last month")).toBe("the loop show?");
+    expect(toggleMemoryTime("in July 2024 I watched a mystery", "last year")).toBe("last year I watched a mystery");
+    expect(toggleMemoryTime("z".repeat(299), "recently")).toBe("z".repeat(299));
   });
 
   it("parses holiday phrases to the most recent holiday span", () => {

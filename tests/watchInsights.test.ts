@@ -31,6 +31,28 @@ function episode(overrides: Partial<Record<string, unknown>> = {}) {
 }
 
 describe("buildWatchInsights", () => {
+  it("splits watches in one UTC hour at the local New Year and uses the series median", () => {
+    const now = Date.parse("2026-12-31T18:55:00Z");
+    const insights = buildWatchInsights({
+      now, utcOffsetMinutes: 330, shows: [SHOW],
+      episodes: [25, 30, 31].map((minute, i) => episode({
+        episodeNumber: i + 1,
+        seasonNumber: 3,
+        watchedAt: Date.UTC(2026, 11, 31, 18, minute),
+      })),
+      seasonRuntimes: [{
+        externalId: SHOW.externalId, seasonNumber: 1,
+        episodes: [{ episodeNumber: 1, runtime: 30 }, { episodeNumber: 2, runtime: 50 }],
+      }],
+      showRuntimes: [{ externalId: SHOW.externalId, runtimeMinutes: 55 }],
+    });
+    expect(insights.totals.minutes).toBe(120);
+    expect(insights.yearToDate).toMatchObject({ year: 2027, minutes: 80, episodes: 2, activeDays: 1 });
+    expect(insights.monthlyActivity.slice(-2)).toMatchObject([
+      { key: "2026-12", episodes: 1 }, { key: "2027-01", episodes: 2 },
+    ]);
+  });
+
   it("returns an empty payload for no input", () => {
     const insights = buildWatchInsights({ now: NOW });
     expect(insights.totals.episodes).toBe(0);

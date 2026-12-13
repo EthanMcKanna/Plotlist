@@ -14,7 +14,7 @@ import {
   isWatchTierStatus,
   reconcileWatchStatus,
   type LegacyWatchStatus,
-  type ShowProgressFacts,
+  type WatchTierFacts,
   type WatchStatus,
 } from "./watchStatusTransitions";
 
@@ -73,7 +73,7 @@ export function selectWatchStatesToReconcile<Row extends ReconcilableWatchState>
  */
 export function planWatchStatusReconciliation<Row extends ReconcilableWatchState>(
   rows: ReadonlyArray<Row>,
-  factsFor: (row: Row) => ShowProgressFacts | null,
+  factsFor: (row: Row) => WatchTierFacts | null,
 ): WatchStatusReconciliationPlan<Row> {
   const changes: WatchStatusChange[] = [];
   const reconciledRows = rows.map((row) => {
