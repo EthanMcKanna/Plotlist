@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { PageHeading } from "../../components/PageHeading";
 import { FlashList } from "../../components/FlashList";
 import { useAuth, usePaginatedQuery, useQuery } from "../../lib/plotlist/react";
 import { useLocalSearchParams } from "expo-router";
@@ -68,7 +69,7 @@ const sortOptions: { value: SortOption; label: string }[] = [
 
 const statusLabels: Record<string, string> = {
   watchlist: "Want to watch",
-  watching: "Currently watching",
+  watching: "Watching",
   caught_up: "Caught up",
   finished: "Finished",
   completed: "Finished",
@@ -210,7 +211,7 @@ export default function WatchlistScreen() {
               alt={item.show.title ?? undefined}
             />
             <Text
-              className="mt-2 text-xs font-medium text-text-primary"
+              className="mt-2 text-[13px] font-semibold leading-[18px] text-text-primary"
               numberOfLines={2}
             >
               {item.show.title ?? "Unknown"}
@@ -278,7 +279,7 @@ export default function WatchlistScreen() {
       <View className="flex-1 px-6 pt-6">
         <View className="flex-row items-start justify-between gap-3">
           <View className="flex-1">
-            <Text className="text-2xl font-semibold text-text-primary">My Shows</Text>
+            <PageHeading>My Shows</PageHeading>
             <Text className="mt-1 text-sm text-text-tertiary">
               Track what you're watching
             </Text>
@@ -293,7 +294,7 @@ export default function WatchlistScreen() {
               sortOptions.find((option) => option.value === sortBy)?.label ?? "Recently added"
             }`}
             hitSlop={8}
-            className="h-10 w-10 items-center justify-center rounded-full border border-dark-border bg-dark-card active:bg-dark-hover"
+            className="h-11 w-11 items-center justify-center rounded-full border border-dark-border bg-dark-card active:bg-dark-hover"
           >
             <Ionicons name="swap-vertical" size={17} color="#9BA1B0" />
           </Pressable>
@@ -332,6 +333,7 @@ export default function WatchlistScreen() {
           ) : (
             <View className="mt-4">
               <EmptyState
+                icon="bookmark-outline"
                 title={emptyState.title}
                 description={emptyState.description}
               />

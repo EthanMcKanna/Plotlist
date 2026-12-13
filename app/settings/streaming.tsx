@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Pressable, Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
 import { router } from "expo-router";
 import * as Haptics from "expo-haptics";
 
 import { GlassPressable, GlassSurface } from "../../components/NativeGlass";
+import { PageHeading } from "../../components/PageHeading";
+import { PrimaryButton } from "../../components/PrimaryButton";
 import { Screen } from "../../components/Screen";
 import { useAccent } from "../../lib/appearanceStore";
 import { api } from "../../lib/plotlist/api";
@@ -97,9 +99,9 @@ export default function StreamingServicesScreen() {
           </GlassPressable>
           ) : null}
           <View className="flex-1">
-            <Text className="text-2xl font-black text-text-primary">My services</Text>
-            <Text className="mt-0.5 text-xs text-text-tertiary">
-              Home and search lean toward shows you can actually stream.
+            <PageHeading>My services</PageHeading>
+            <Text className="mt-0.5 text-[13px] leading-[18px] text-text-secondary">
+              Choose the services you use for recommendations on Home and Search.
             </Text>
           </View>
         </View>
@@ -113,7 +115,7 @@ export default function StreamingServicesScreen() {
                 onPress={() => toggle(option.key)}
                 accessibilityRole="checkbox"
                 accessibilityState={{ checked: isOn }}
-                className={`flex-row items-center gap-3 px-4 py-3.5 active:bg-dark-hover ${
+                className={`flex-row items-center gap-3 px-4 py-3.5 active:bg-dark-hover ${isOn ? "bg-brand-500/10" : ""} ${
                   index === STREAMING_PROVIDER_OPTIONS.length - 1
                     ? ""
                     : "border-b border-dark-border"
@@ -140,35 +142,16 @@ export default function StreamingServicesScreen() {
           })}
         </GlassSurface>
 
-        <Text className="mt-3 px-1 text-xs leading-4 text-text-tertiary">
-          Pick none to see everything. Your selection filters the streaming rooms on
-          Home and floats picks you can watch tonight to the front.
+        <Text className="mt-3 px-1 text-[13px] leading-[19px] text-text-secondary">
+          Leave all services unchecked to see everything.
         </Text>
-
-        <GlassPressable
+        <PrimaryButton
+          className="mt-5"
+          label="Save"
           onPress={save}
-          disabled={!isDirty || saving}
-          radius={12}
-          variant={isDirty ? "accent" : "tinted"}
-          style={{ marginTop: 20, opacity: !isDirty || saving ? 0.55 : 1 }}
-          contentStyle={{
-            alignItems: "center",
-            justifyContent: "center",
-            minHeight: 48,
-          }}
-        >
-          {saving ? (
-            <ActivityIndicator size="small" color="#F1F3F7" />
-          ) : (
-            <Text
-              className={`text-sm font-bold ${
-                isDirty ? "text-text-inverse" : "text-text-secondary"
-              }`}
-            >
-              Save
-            </Text>
-          )}
-        </GlassPressable>
+          disabled={!isDirty}
+          loading={saving}
+        />
       </View>
     </Screen>
   );

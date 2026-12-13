@@ -163,7 +163,7 @@ export default function CommentsScreen() {
             <Ionicons name="chevron-back" size={20} color="#F1F3F7" />
           </GlassPressable>
           ) : null}
-          <Text className="ml-3 flex-1 text-lg font-bold text-text-primary">Comments</Text>
+          <Text accessibilityRole="header" className="flex-1 text-[22px] font-bold tracking-tight text-text-primary">Comments</Text>
           {showLogActions ? (
             <View className="flex-row items-center gap-2">
               <LikeButton targetType="log" targetId={targetId} />
@@ -175,7 +175,7 @@ export default function CommentsScreen() {
                   }}
                   accessibilityRole="button"
                   accessibilityLabel="Watch log options"
-                  className="h-9 w-9 items-center justify-center rounded-full bg-dark-elevated active:bg-dark-hover"
+                  className="h-11 w-11 items-center justify-center rounded-full bg-dark-elevated active:bg-dark-hover"
                 >
                   <Ionicons name="ellipsis-horizontal" size={16} color="#9BA1B0" />
                 </Pressable>

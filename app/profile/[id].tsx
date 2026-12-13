@@ -134,12 +134,12 @@ function ProfileSkeleton() {
       >
         <View className="items-center px-6">
           <ShimmerBlock width={88} height={88} radius={44} />
-          <ShimmerBlock width={170} height={24} radius={8} style={{ marginTop: 14 }} />
+          <ShimmerBlock width={170} height={24} radius={16} style={{ marginTop: 14 }} />
           <ShimmerBlock width={110} height={14} radius={7} style={{ marginTop: 8 }} />
         </View>
       </LinearGradient>
       <View className="px-6">
-        <ShimmerBlock width="100%" height={62} radius={8} />
+        <ShimmerBlock width="100%" height={62} radius={16} />
         <ShimmerBlock width="34%" height={13} radius={7} style={{ marginTop: 30 }} />
         <View className="mt-3 flex-row" style={{ gap: 12 }}>
           <ShimmerBlock width={100} height={150} radius={12} />
@@ -241,7 +241,7 @@ function ProfileReviewRow({ item, isLast }: { item: any; isLast: boolean }) {
           ) : null}
           {review.spoiler ? (
             <View className="mt-1.5 flex-row items-center gap-1">
-              <Ionicons name="eye-off-outline" size={11} color="#5A6070" />
+              <Ionicons name="eye-off-outline" size={11} color="#8993A6" />
               <Text className="text-[11px] font-medium text-text-tertiary">Spoilers</Text>
             </View>
           ) : null}
@@ -646,7 +646,7 @@ export default function ProfileScreen() {
               label={profile?.user?.displayName ?? profile?.user?.name}
               size={88}
             />
-            <Text className="mt-3 text-2xl font-bold text-text-primary">
+            <Text className="mt-3 text-center text-[26px] font-extrabold tracking-tight text-text-primary">
               {profile?.user?.displayName ?? profile?.user?.name ?? "Profile"}
             </Text>
             <Text className="mt-0.5 text-sm text-text-tertiary">
@@ -668,7 +668,7 @@ export default function ProfileScreen() {
             <View className="mt-2.5 flex-row items-center gap-3">
               {memberSince ? (
                 <View className="flex-row items-center gap-1">
-                  <Ionicons name="calendar-outline" size={12} color="#5A6070" />
+                  <Ionicons name="calendar-outline" size={12} color="#8993A6" />
                   <Text className="text-xs text-text-tertiary">
                     Joined {memberSince}
                   </Text>
@@ -729,7 +729,7 @@ export default function ProfileScreen() {
         <View className="px-6" style={webPageStyle}>
           {/* ── Stats Bar ── */}
           <GlassSurface
-            radius={8}
+            radius={16}
             variant="surface"
             contentStyle={{ alignItems: "center", flexDirection: "row" }}
           >
@@ -765,7 +765,7 @@ export default function ProfileScreen() {
           {/* ── Blocked banner ── */}
           {isBlockedByViewer ? (
             <View className="mt-4">
-              <GlassSurface radius={8} variant="surface" contentStyle={{ padding: 16 }}>
+              <GlassSurface radius={16} variant="surface" contentStyle={{ padding: 16 }}>
                 <View className="flex-row items-center gap-2">
                   <Ionicons name="remove-circle" size={18} color="#EF4444" />
                   <Text className="flex-1 text-sm font-semibold text-text-primary">
@@ -784,25 +784,24 @@ export default function ProfileScreen() {
           {/* ── Follow / Request Button ── */}
           {me && !isOwnProfile && !isBlockedByViewer ? (
             <View className="mt-4">
-              <PrimaryButton
-                label={
-                  followState === "following"
-                    ? "Unfollow"
-                    : followState === "requested"
-                      ? "Requested · Tap to cancel"
-                      : profile?.user?.isPrivate
-                        ? "Request to follow"
-                        : "Follow"
-                }
-                onPress={handleToggleFollow}
-              />
+              {followState === "following" || followState === "requested" ? (
+                <SecondaryButton
+                  label={followState === "following" ? "Unfollow" : "Requested · Tap to cancel"}
+                  onPress={handleToggleFollow}
+                />
+              ) : (
+                <PrimaryButton
+                  label={profile?.user?.isPrivate ? "Request to follow" : "Follow"}
+                  onPress={handleToggleFollow}
+                />
+              )}
             </View>
           ) : null}
 
           {/* ── Private account lock ── */}
           {contentLocked ? (
             <View className="mt-4">
-              <GlassSurface radius={8} variant="surface" contentStyle={{ padding: 20 }}>
+              <GlassSurface radius={16} variant="surface" contentStyle={{ padding: 20 }}>
                 <View className="items-center">
                   <View className="h-12 w-12 items-center justify-center rounded-full bg-dark-elevated">
                     <Ionicons name="lock-closed" size={22} color="#9BA1B0" />

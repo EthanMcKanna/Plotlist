@@ -3,6 +3,7 @@ import { Platform, Pressable, ScrollView, Text, View } from "react-native";
 import * as Haptics from "expo-haptics";
 import { Ionicons } from "@expo/vector-icons";
 
+import { PageHeading } from "./PageHeading";
 import { PrimaryButton } from "./PrimaryButton";
 import { TextField } from "./TextField";
 import { useAccent } from "../lib/appearanceStore";
@@ -133,6 +134,7 @@ export function OnboardingPhoneStep({
   return (
     <ScrollView
       className="flex-1"
+      automaticallyAdjustKeyboardInsets
       keyboardShouldPersistTaps="handled"
       contentContainerStyle={{ paddingBottom: 32 }}
     >
@@ -144,7 +146,7 @@ export function OnboardingPhoneStep({
             accessibilityRole="button"
             accessibilityLabel="Skip phone verification for now"
             hitSlop={12}
-            className="rounded-full px-3 py-1.5 active:opacity-80"
+            className="min-h-[44px] justify-center rounded-full px-4 py-1.5 active:opacity-80"
           >
             <Text className="text-sm font-semibold text-text-tertiary">
               {skipping ? "Skipping..." : "Skip for now"}
@@ -154,10 +156,8 @@ export function OnboardingPhoneStep({
       ) : null}
 
       <View className="gap-3 px-6 pt-2">
-        <Text className="text-3xl font-bold tracking-tight text-text-primary">
-          Find friends from your contacts
-        </Text>
-        <Text className="text-sm leading-5 text-text-tertiary">
+        <PageHeading>Find friends from your contacts</PageHeading>
+        <Text className="text-[15px] leading-[22px] text-text-secondary">
           Verify your number once so friends who have you in their contacts can
           find you on Plotlist. We never store your number — only a scrambled
           code — and we'll never text you again after this.
@@ -166,7 +166,7 @@ export function OnboardingPhoneStep({
 
       <View className="items-center pt-8">
         <View
-          className="items-center justify-center rounded-full bg-dark-elevated"
+          className="items-center justify-center rounded-full bg-brand-500/10"
           style={{ width: 72, height: 72 }}
         >
           <Ionicons name="people" size={30} color={accent.ramp[400]} />

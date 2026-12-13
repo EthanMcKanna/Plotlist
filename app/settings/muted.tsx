@@ -3,6 +3,7 @@ import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import * as Haptics from "expo-haptics";
 import { Image } from "expo-image";
 
+import { PageHeading } from "../../components/PageHeading";
 import { EmptyState } from "../../components/EmptyState";
 import { FlashList } from "../../components/FlashList";
 import { LinkPressable } from "../../components/LinkPressable";
@@ -94,7 +95,7 @@ export default function MutedShowsScreen() {
   return (
     <Screen>
       <View className="flex-1 px-6 pt-6">
-        <Text className="text-2xl font-semibold text-text-primary">Muted shows</Text>
+        <PageHeading>Muted shows</PageHeading>
         <Text className="mt-1 text-sm text-text-tertiary">
           Muted shows never send episode, premiere, or streaming alerts. Mute a
           show from the bell on its page.
@@ -103,7 +104,7 @@ export default function MutedShowsScreen() {
         <View className="mt-6 flex-1">
           {mutedShows === undefined ? (
             <View className="mt-16 items-center">
-              <ActivityIndicator color="#5A6070" />
+              <ActivityIndicator color="#8993A6" />
             </View>
           ) : mutedShows.length > 0 ? (
             <FlashList
@@ -117,6 +118,7 @@ export default function MutedShowsScreen() {
           ) : (
             <View className="mt-4">
               <EmptyState
+                icon="notifications-off-outline"
                 title="No muted shows"
                 description="Everything you track can notify you. Mute noisy shows from the bell on their page."
               />

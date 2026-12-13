@@ -13,6 +13,7 @@ import { router } from "expo-router";
 import * as Haptics from "expo-haptics";
 import * as Sharing from "expo-sharing";
 
+import { PageHeading } from "../../components/PageHeading";
 import { captureCardToTmpFile, exportCardToPngDataUri } from "../../lib/exportCardImage";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -115,6 +116,7 @@ export default function StatsShareScreen() {
       <Screen webMaxWidth={null}>
         <View className="flex-1 justify-center px-6">
           <EmptyState
+            icon="stats-chart-outline"
             title="Sign in to share your stats"
             description="Your year-so-far cards are built from your watch history."
           />
@@ -160,6 +162,7 @@ export default function StatsShareScreen() {
       <Screen webMaxWidth={null}>
         <View className="flex-1 justify-center px-6">
           <EmptyState
+            icon="stats-chart-outline"
             title="Nothing to share yet"
             description={`Mark episodes watched and your ${ytd?.year ?? new Date().getFullYear()} cards will build themselves.`}
           />
@@ -262,9 +265,7 @@ export default function StatsShareScreen() {
             </GlassPressable>
           ) : null}
           <View>
-            <Text className="text-2xl font-black text-text-primary">
-              {ytd.year} so far
-            </Text>
+            <PageHeading>{ytd.year} so far</PageHeading>
             <Text className="text-xs text-text-tertiary">
               {cards.length > 1
                 ? Platform.OS === "web"

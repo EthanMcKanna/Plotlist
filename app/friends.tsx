@@ -11,6 +11,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
 import * as Haptics from "expo-haptics";
 
+import { PageHeading } from "../components/PageHeading";
 import { ContactsSyncCard } from "../components/ContactsSyncCard";
 import { EmptyState } from "../components/EmptyState";
 import { FlashList } from "../components/FlashList";
@@ -200,7 +201,7 @@ export default function FriendsScreen() {
           </GlassPressable>
           ) : null}
           <View className="flex-1">
-            <Text className="text-2xl font-black text-text-primary">Friends</Text>
+            <PageHeading>Friends</PageHeading>
             <Text className="mt-0.5 text-xs text-text-tertiary">
               What people you follow are watching
             </Text>
@@ -291,6 +292,7 @@ export default function FriendsScreen() {
             <View className="pt-2">
               {listHeader}
               <EmptyState
+                icon="people-outline"
                 title="No activity yet"
                 description="Follow people to see what they watch, rate, and review — it all lands here."
               />

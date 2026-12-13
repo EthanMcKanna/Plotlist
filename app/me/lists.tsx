@@ -16,6 +16,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter, type Href } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { PageHeading } from "../../components/PageHeading";
 import { ActionSheet, type ActionSheetOption } from "../../components/ActionSheet";
 import { FanPreviewCard } from "../../components/FanPreviewCard";
 import { ListForm } from "../../components/ListForm";
@@ -495,7 +496,7 @@ export default function ListsScreen() {
               </Pressable>
             ) : null}
             <View className="flex-1">
-              <Text className="text-2xl font-bold text-text-primary">Lists</Text>
+              <PageHeading>Lists</PageHeading>
               <Text className="mt-0.5 text-sm text-text-tertiary">
                 Curate your favorite shows into shareable lists
               </Text>
@@ -584,6 +585,7 @@ export default function ListsScreen() {
             </View>
           ) : (
             <EmptyState
+              icon="albums-outline"
               title="No lists yet"
               description="Tap + to create your first list and start curating shows."
             />

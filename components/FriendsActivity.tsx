@@ -271,7 +271,7 @@ export function FriendActivityRow({
               <Ionicons
                 name="eye-off-outline"
                 size={11}
-                color="#5A6070"
+                color="#8993A6"
                 accessible={false}
                 accessibilityElementsHidden
                 aria-hidden={true}
@@ -320,7 +320,7 @@ export function FriendActivityRow({
           {...(Platform.OS === "web" ? { title: "View comments" } : null)}
           className="active:opacity-70 hover:opacity-70 web:transition-opacity"
         >
-          <Ionicons name="chatbubble-outline" size={16} color="#5A6070" />
+          <Ionicons name="chatbubble-outline" size={16} color="#8993A6" />
         </LinkPressable>
       ) : null}
     </View>
@@ -552,7 +552,7 @@ export function PersonChip({
       >
         <Avatar uri={person.avatarUrl ?? null} label={label} size={56} />
         <Text
-          className="mt-3 text-center text-[13px] font-bold text-text-primary"
+          className="mt-3 text-center text-[14px] font-bold text-text-primary"
           numberOfLines={1}
         >
           {label}
@@ -564,7 +564,7 @@ export function PersonChip({
         ) : null}
         {subtitle ? (
           <Text
-            className="mt-1 text-center text-[11px] font-semibold text-text-secondary"
+            className="mt-1 text-center text-xs font-semibold text-text-secondary"
             style={{ color: ACCENT }}
             numberOfLines={1}
           >
@@ -608,7 +608,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     backgroundColor: "#161A22",
     borderColor: "rgba(255,255,255,0.06)",
-    borderRadius: 8,
+    borderRadius: 16,
     borderWidth: 1,
     gap: 12,
     padding: 14,
@@ -654,7 +654,7 @@ const styles = StyleSheet.create({
   emptyCard: {
     backgroundColor: "#161A22",
     borderColor: "rgba(255,255,255,0.06)",
-    borderRadius: 8,
+    borderRadius: 16,
     borderWidth: 1,
     gap: 12,
     paddingHorizontal: 14,

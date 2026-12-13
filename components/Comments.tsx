@@ -316,14 +316,14 @@ const CommentRow = memo(function CommentRowInner({
                   {label}
                 </Text>
               )}
-              <Text className="text-[11px] text-text-tertiary">
+              <Text className="text-xs text-text-tertiary">
                 {pending
                   ? "Posting…"
                   : thread.timeLabels.get(comment._id) ??
                     formatRelativeTime(comment.createdAt)}
               </Text>
             </View>
-            <Text className="mt-0.5 text-[15px] leading-5 text-text-primary">{comment.text}</Text>
+            <Text className="mt-1 text-[15px] leading-[22px] text-text-primary">{comment.text}</Text>
             {!pending ? (
               <View className="mt-1.5 flex-row items-center gap-5">
                 <Pressable
@@ -400,7 +400,7 @@ export function CommentThreadList({
     <View>
       {loading ? (
         <View className="items-center py-6">
-          <ActivityIndicator color="#5A6070" />
+          <ActivityIndicator color="#8993A6" />
         </View>
       ) : entries.length > 0 ? (
         entries.map((entry) => (
@@ -428,7 +428,7 @@ export function CommentThreadList({
       ) : null}
       {status === "LoadingMore" ? (
         <View className="items-center py-2">
-          <ActivityIndicator size="small" color="#5A6070" />
+          <ActivityIndicator size="small" color="#8993A6" />
         </View>
       ) : null}
     </View>
@@ -542,7 +542,7 @@ export function CommentComposer({
           label={viewer?.displayName ?? viewer?.username}
           size={32}
         />
-        <View className="min-h-[40px] flex-1 flex-row items-end rounded-3xl border border-dark-border bg-dark-card pl-4 pr-1.5 py-1">
+        <View className="min-h-[48px] flex-1 flex-row items-end rounded-3xl border border-dark-border bg-dark-card pl-4 pr-1.5 py-1">
           <TextInput
             ref={inputRef}
             value={text}
@@ -559,7 +559,7 @@ export function CommentComposer({
             autoFocus={autoFocus}
             onFocus={onFocus}
             maxLength={COMMENT_MAX_LENGTH}
-            placeholderTextColor="#5A6070"
+            placeholderTextColor="#8993A6"
             // Comments are chat-like: return sends (submitBehavior keeps the
             // multiline field from inserting a newline and keeps focus).
             returnKeyType="send"
@@ -594,14 +594,14 @@ export function CommentComposer({
             disabled={!canSend}
             accessibilityRole="button"
             accessibilityLabel="Post comment"
-            className={`mb-0.5 h-8 w-8 items-center justify-center rounded-full ${
+            className={`mb-0.5 h-9 w-9 items-center justify-center rounded-full ${
               canSend ? "bg-brand-500" : "bg-dark-elevated"
             }`}
           >
             {sending ? (
               <ActivityIndicator size="small" color="#F1F3F7" />
             ) : (
-              <Ionicons name="arrow-up" size={16} color={canSend ? "#FFFFFF" : "#5A6070"} />
+              <Ionicons name="arrow-up" size={16} color={canSend ? "#FFFFFF" : "#8993A6"} />
             )}
           </Pressable>
         </View>
@@ -685,9 +685,9 @@ export function CommentsSection({
   if (!enabled) {
     return (
       <View>
-        <Text className="text-base font-semibold text-text-primary">Comments</Text>
+        <Text className="text-xl font-bold tracking-tight text-text-primary">Comments</Text>
         <View className="mt-3 flex-row items-center gap-2.5 rounded-2xl border border-dark-border bg-dark-card px-4 py-3.5">
-          <Ionicons name="chatbubble-outline" size={16} color="#5A6070" />
+          <Ionicons name="chatbubble-outline" size={16} color="#8993A6" />
           <Text className="flex-1 text-sm text-text-tertiary">
             {isOwner
               ? "Comments are off. Turn them on from Edit list."
@@ -701,7 +701,7 @@ export function CommentsSection({
   return (
     <View>
       <View className="flex-row items-baseline gap-2">
-        <Text className="text-base font-semibold text-text-primary">Comments</Text>
+        <Text className="text-xl font-bold tracking-tight text-text-primary">Comments</Text>
         {countLabel ? (
           <Text className="text-sm text-text-tertiary">{countLabel}</Text>
         ) : null}
@@ -709,7 +709,7 @@ export function CommentsSection({
 
       {loading ? (
         <View className="items-center py-5">
-          <ActivityIndicator size="small" color="#5A6070" />
+          <ActivityIndicator size="small" color="#8993A6" />
         </View>
       ) : (
         <View className="mt-1">
@@ -759,7 +759,7 @@ export function CommentsSection({
           ) : null}
           {showAll && status === "LoadingMore" ? (
             <View className="items-center py-2">
-              <ActivityIndicator size="small" color="#5A6070" />
+              <ActivityIndicator size="small" color="#8993A6" />
             </View>
           ) : null}
 

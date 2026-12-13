@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import * as Haptics from "expo-haptics";
 import { useRouter } from "expo-router";
+import { PageHeading } from "../../components/PageHeading";
 import { FlashList } from "../../components/FlashList";
 import { useMutation, usePaginatedQuery, useQuery } from "../../lib/plotlist/react";
 
@@ -34,7 +35,7 @@ export default function ReportsAdminScreen() {
   return (
     <Screen>
       <View className="flex-1 px-6 pt-6">
-        <Text className="text-2xl font-semibold text-text-primary">Reports</Text>
+        <PageHeading>Reports</PageHeading>
         <Text className="mt-1 text-sm text-text-tertiary">Open content reports.</Text>
 
         <View className="mt-6 flex-1">
@@ -55,7 +56,7 @@ export default function ReportsAdminScreen() {
                   <Text className="text-xs uppercase tracking-wide text-text-tertiary">
                     {item.targetType} · {formatDate(item.createdAt)}
                   </Text>
-                  <Text className="mt-2 text-sm text-text-primary">
+                  <Text className="mt-2 text-[15px] leading-[22px] text-text-primary">
                     Reason: {item.reason ?? "No reason provided"}
                   </Text>
                   <Text className="mt-2 text-xs text-text-tertiary">
@@ -74,10 +75,10 @@ export default function ReportsAdminScreen() {
                           setResolvingId(null);
                         }
                       }}
-                      className="flex-1 items-center rounded-full border border-dark-border py-2"
+                      className="min-h-[44px] flex-1 items-center justify-center rounded-2xl border border-dark-border py-2"
                       disabled={resolvingId === item._id}
                     >
-                      <Text className="text-xs font-semibold uppercase tracking-wide text-text-secondary">
+                      <Text className="text-center text-[13px] font-semibold text-text-secondary">
                         Dismiss
                       </Text>
                     </Pressable>
@@ -87,9 +88,9 @@ export default function ReportsAdminScreen() {
                           Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                           router.push(`/profile/${item.targetId}`);
                         }}
-                        className="flex-1 items-center rounded-full bg-brand-500 py-2"
+                        className="min-h-[44px] flex-1 items-center justify-center rounded-2xl bg-brand-500 py-2"
                       >
-                        <Text className="text-xs font-semibold uppercase tracking-wide text-white">
+                        <Text className="text-center text-[13px] font-semibold text-white">
                           View profile
                         </Text>
                       </Pressable>
@@ -114,10 +115,10 @@ export default function ReportsAdminScreen() {
                           },
                         });
                       }}
-                      className="flex-1 items-center rounded-full bg-red-600 py-2"
+                      className="min-h-[44px] flex-1 items-center justify-center rounded-2xl bg-red-600 py-2"
                       disabled={resolvingId === item._id}
                     >
-                      <Text className="text-xs font-semibold uppercase tracking-wide text-white">
+                      <Text className="text-center text-[13px] font-semibold text-white">
                         Delete
                       </Text>
                     </Pressable>

@@ -173,7 +173,7 @@ export const ReviewRow = memo(function ReviewRow({
       onPress={() => {
         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
       }}
-      className="flex-row gap-4 rounded-2xl border border-dark-border bg-dark-card p-3 web:transition-colors active:bg-dark-hover hover:bg-dark-hover"
+      className="flex-row gap-4 rounded-2xl border border-dark-border bg-dark-card p-4 web:transition-colors active:bg-dark-hover hover:bg-dark-hover"
     >
       {authorName ? (
         <Avatar uri={authorAvatarUrl} label={authorName} size={40} />
@@ -215,7 +215,7 @@ export const ReviewRow = memo(function ReviewRow({
 
         <View className="mt-3">
           <SpoilerShield active={spoiler}>
-            <Text className="text-sm text-text-secondary" numberOfLines={3}>
+            <Text className="text-[15px] leading-[22px] text-text-secondary" numberOfLines={3}>
               {reviewText}
             </Text>
           </SpoilerShield>

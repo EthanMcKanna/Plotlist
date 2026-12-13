@@ -15,7 +15,7 @@ export function SpoilerShield({ active, children }: { active: boolean; children:
   }
 
   return (
-    <View className="overflow-hidden rounded-xl" style={{ minHeight: 40 }}>
+    <View className="overflow-hidden rounded-xl" style={{ minHeight: 48 }}>
       {children}
       <Pressable
         onPress={() => {
@@ -30,7 +30,7 @@ export function SpoilerShield({ active, children }: { active: boolean; children:
         <View className="flex-1 items-center justify-center">
           <View className="flex-row items-center gap-1.5 rounded-full bg-black/45 px-2.5 py-1">
             <Ionicons name="eye-off-outline" size={11} color="#F1F3F7" />
-            <Text className="text-[10px] font-semibold text-text-primary">
+            <Text className="text-[12px] font-semibold text-text-primary">
               Spoiler · tap to reveal
             </Text>
           </View>

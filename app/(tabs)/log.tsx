@@ -12,6 +12,7 @@ import { Link, router, type Href } from "expo-router";
 import * as Haptics from "expo-haptics";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { PageHeading } from "../../components/PageHeading";
 import { useAccent } from "../../lib/appearanceStore";
 import { confirmAction, notifyError } from "../../lib/dialogs";
 import { guardedPush } from "../../lib/navigation";
@@ -160,7 +161,7 @@ function DayRail({ label }: { label: DiaryDayLabel | null }) {
           >
             {label.day}
           </Text>
-          <Text className="text-[10px] font-semibold tracking-widest text-text-tertiary">
+          <Text className="text-[11px] font-semibold tracking-wide text-text-tertiary">
             {label.weekday}
           </Text>
         </>
@@ -321,13 +322,13 @@ const EntryRow = memo(function EntryRow({
       <View className="min-w-0 flex-1 justify-center">
         <View className="flex-row items-center justify-between gap-3">
           <Text
-            className="flex-1 text-[15px] font-semibold text-text-primary"
+            className="flex-1 text-base font-bold text-text-primary"
             numberOfLines={1}
           >
             {title}
           </Text>
           {timeLabel ? (
-            <Text className="text-[11px] font-medium text-text-tertiary">{timeLabel}</Text>
+            <Text className="text-xs font-medium text-text-tertiary">{timeLabel}</Text>
           ) : null}
         </View>
 
@@ -362,15 +363,15 @@ const EntryRow = memo(function EntryRow({
         )}
 
         {text ? (
-          <Text className="mt-1.5 text-[13px] leading-5 text-text-secondary" numberOfLines={3}>
+          <Text className="mt-1.5 text-[14px] leading-[21px] text-text-secondary" numberOfLines={3}>
             {text}
           </Text>
         ) : null}
 
         {isReview && item.review.spoiler ? (
           <View className="mt-1.5 flex-row items-center gap-1">
-            <Ionicons name="eye-off-outline" size={11} color="#5A6070" />
-            <Text className="text-[11px] font-medium text-text-tertiary">Spoilers</Text>
+            <Ionicons name="eye-off-outline" size={11} color="#8993A6" />
+            <Text className="text-xs font-medium text-text-tertiary">Spoilers</Text>
           </View>
         ) : null}
       </View>
@@ -391,12 +392,12 @@ const BingeRow = memo(function BingeRow({ row }: { row: DiaryBingeRow }) {
       <View className="min-w-0 flex-1 justify-center">
         <View className="flex-row items-center justify-between gap-3">
           <Text
-            className="flex-1 text-[15px] font-semibold text-text-primary"
+            className="flex-1 text-base font-bold text-text-primary"
             numberOfLines={1}
           >
             {row.title}
           </Text>
-          <Text className="text-[11px] font-medium text-text-tertiary">
+          <Text className="text-xs font-medium text-text-tertiary">
             {formatTime(row.timestamp)}
           </Text>
         </View>
@@ -429,7 +430,7 @@ function DiaryHeader({
   return (
     <View className="px-6 pb-2 pt-5">
       <View className="flex-row items-end justify-between">
-        <Text className="text-[34px] font-bold text-text-primary">Log</Text>
+        <PageHeading>Log</PageHeading>
         <View className="pb-2">
           <WeekSparkline days={days} />
         </View>
@@ -469,7 +470,7 @@ function EmptyDiary() {
   const accent = useAccent();
   return (
     <View className="flex-1 px-6 pt-5">
-      <Text className="text-[34px] font-bold text-text-primary">Log</Text>
+      <PageHeading>Log</PageHeading>
       <Text className="mt-1 text-[14px] leading-5 text-text-tertiary">
         Everything you watch, remembered in order.
       </Text>
@@ -652,7 +653,7 @@ export function LogSurface({
         }
         ListEmptyComponent={
           <View className="px-6 pt-4">
-            <EmptyState title={emptyCopy.title} description={emptyCopy.description} />
+            <EmptyState icon="journal-outline" title={emptyCopy.title} description={emptyCopy.description} />
           </View>
         }
         ListFooterComponent={rows.length > 0 ? <DiaryFooter hasMore={hasMore} /> : null}

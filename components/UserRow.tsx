@@ -136,12 +136,12 @@ export const UserRow = memo(function UserRow({
               {nameLabel}
             </Text>
             {usernameLabel ? (
-              <Text className="text-xs text-text-tertiary" numberOfLines={1}>
+              <Text className="text-[13px] text-text-secondary" numberOfLines={1}>
                 {usernameLabel}
               </Text>
             ) : null}
             {relationshipSubtitle ? (
-              <Text className="mt-1 text-xs text-text-tertiary" numberOfLines={1}>
+              <Text className="mt-1 text-xs leading-4 text-text-tertiary" numberOfLines={2}>
                 {relationshipSubtitle}
               </Text>
             ) : null}
@@ -154,15 +154,15 @@ export const UserRow = memo(function UserRow({
             accessibilityLabel={
               isFollowing ? "Unfollow" : isRequested ? "Withdraw follow request" : "Follow"
             }
-            className={`items-center justify-center rounded-full px-4 py-2 web:transition ${
+            className={`min-h-[44px] items-center justify-center rounded-full px-3.5 py-2 web:transition ${
               isFollowing || isRequested
                 ? "border border-dark-border bg-dark-card hover:bg-dark-hover"
-                : "bg-brand-500 hover:opacity-90"
+                : "bg-brand-400 hover:opacity-90"
             }`}
           >
             <Text
               className={`text-xs font-semibold ${
-                isFollowing || isRequested ? "text-text-primary" : "text-white"
+                isFollowing || isRequested ? "text-text-primary" : "text-text-inverse"
               }`}
             >
               {isFollowing

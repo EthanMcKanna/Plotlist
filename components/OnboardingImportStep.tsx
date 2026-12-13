@@ -3,6 +3,7 @@ import { Pressable, ScrollView, Text, View } from "react-native";
 import * as Haptics from "expo-haptics";
 import { Ionicons } from "@expo/vector-icons";
 
+import { PageHeading } from "./PageHeading";
 import { PrimaryButton } from "./PrimaryButton";
 import { useAccent } from "../lib/appearanceStore";
 
@@ -47,6 +48,7 @@ export function OnboardingImportStep({
   return (
     <ScrollView
       className="flex-1"
+      automaticallyAdjustKeyboardInsets
       keyboardShouldPersistTaps="handled"
       contentContainerStyle={{ paddingBottom: 32 }}
     >
@@ -57,7 +59,7 @@ export function OnboardingImportStep({
           accessibilityRole="button"
           accessibilityLabel="Skip importing for now"
           hitSlop={12}
-          className="rounded-full px-3 py-1.5 active:opacity-80"
+          className="min-h-[44px] justify-center rounded-full px-4 py-1.5 active:opacity-80"
         >
           <Text className="text-sm font-semibold text-text-tertiary">
             {skipping ? "Skipping..." : "Skip for now"}
@@ -66,10 +68,8 @@ export function OnboardingImportStep({
       </View>
 
       <View className="gap-3 px-6 pt-2">
-        <Text className="text-3xl font-bold tracking-tight text-text-primary">
-          Already track your shows?
-        </Text>
-        <Text className="text-sm leading-5 text-text-tertiary">
+        <PageHeading>Already track your shows?</PageHeading>
+        <Text className="text-[15px] leading-[22px] text-text-secondary">
           If you use Trakt, Plotlist can import your watched episodes, viewing
           diary, ratings, and watchlist in a couple of minutes — so you start
           with your history instead of a blank slate.
@@ -78,7 +78,7 @@ export function OnboardingImportStep({
 
       <View className="items-center pt-8">
         <View
-          className="items-center justify-center rounded-full bg-dark-elevated"
+          className="items-center justify-center rounded-full bg-brand-500/10"
           style={{ width: 72, height: 72 }}
         >
           <Ionicons name="swap-vertical" size={30} color={accent.ramp[400]} />

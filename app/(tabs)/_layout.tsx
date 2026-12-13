@@ -49,8 +49,9 @@ function JsTabsLayout() {
     <Tabs
       screenOptions={{
         headerShown: false,
-        tabBarActiveTintColor: accent.ramp[500],
-        tabBarInactiveTintColor: "#5A6070",
+        tabBarActiveTintColor: accent.ramp[400],
+        tabBarLabelStyle: { fontSize: 11, fontWeight: "600" },
+        tabBarInactiveTintColor: "#8993A6",
         tabBarStyle: {
           position: "absolute",
           backgroundColor: "transparent",

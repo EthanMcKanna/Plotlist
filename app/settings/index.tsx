@@ -8,6 +8,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useRouter, type Href } from "expo-router";
 import * as Sharing from "expo-sharing";
 
+import { PageHeading } from "../../components/PageHeading";
 import { ActionSheet } from "../../components/ActionSheet";
 import { AvatarCropModal } from "../../components/AvatarCropModal";
 import { ContactsSyncCard } from "../../components/ContactsSyncCard";
@@ -95,9 +96,9 @@ function SettingsRow({
         {label}
       </Text>
       {loading ? (
-        <ActivityIndicator size="small" color="#5A6070" />
+        <ActivityIndicator size="small" color="#8993A6" />
       ) : (
-        <Ionicons name="chevron-forward" size={16} color="#5A6070" />
+        <Ionicons name="chevron-forward" size={16} color="#8993A6" />
       )}
     </>
   );
@@ -154,7 +155,7 @@ function NotificationToggleRow({
     >
       <View className="flex-1">
         <Text className="text-base font-medium text-text-primary">{label}</Text>
-        <Text className="mt-0.5 text-xs text-text-tertiary">{description}</Text>
+        <Text className="mt-0.5 text-[13px] leading-[18px] text-text-secondary">{description}</Text>
       </View>
       <Switch
         value={value}
@@ -810,6 +811,9 @@ export default function SettingsScreen() {
           onCancel={() => setCropImage(null)}
         />
 
+        <View className="mb-5">
+          <PageHeading>Settings</PageHeading>
+        </View>
         {/* ── Profile header ── */}
         <View className="items-center gap-1.5">
           <Pressable
@@ -849,7 +853,7 @@ export default function SettingsScreen() {
               )}
             </View>
           </Pressable>
-          <Text className="text-xs text-text-tertiary">
+          <Text className="text-[13px] leading-[18px] text-text-secondary">
             {uploading
               ? "Uploading..."
               : Platform.OS === "web"
@@ -885,8 +889,8 @@ export default function SettingsScreen() {
                 />
               ) : (
                 <View className="flex-1 items-center justify-center bg-dark-elevated">
-                  <Ionicons name="image-outline" size={20} color="#5A6070" />
-                  <Text className="mt-1 text-xs text-text-tertiary">
+                  <Ionicons name="image-outline" size={20} color="#8993A6" />
+                  <Text className="mt-1 text-[13px] leading-[18px] text-text-secondary">
                     Add a profile backdrop
                   </Text>
                 </View>
@@ -976,7 +980,7 @@ export default function SettingsScreen() {
 
         <View className="mt-10">
           <SectionHeader title="Privacy" />
-          <GlassSurface radius={8} variant="surface" style={{ marginTop: 8 }}>
+          <GlassSurface radius={16} variant="surface" style={{ marginTop: 8 }}>
             <SettingsRow
               icon={me?.isPrivate ? "lock-closed-outline" : "shield-outline"}
               iconColor={accent.ramp[400]}
@@ -994,7 +998,7 @@ export default function SettingsScreen() {
         {/* ── Streaming ── */}
         <View className="mt-10">
           <SectionHeader title="Streaming" />
-          <GlassSurface radius={8} variant="surface" style={{ marginTop: 8 }}>
+          <GlassSurface radius={16} variant="surface" style={{ marginTop: 8 }}>
             <SettingsRow
               icon="tv-outline"
               iconColor={accent.ramp[400]}
@@ -1013,7 +1017,7 @@ export default function SettingsScreen() {
         {PURCHASES_SUPPORTED ? (
           <View className="mt-10">
             <SectionHeader title="Plotlist Pro" />
-            <GlassSurface radius={8} variant="surface" style={{ marginTop: 8 }}>
+            <GlassSurface radius={16} variant="surface" style={{ marginTop: 8 }}>
               {isPro ? (
                 <SettingsRow
                   icon="sparkles"
@@ -1065,11 +1069,11 @@ export default function SettingsScreen() {
         {/* ── Appearance ── */}
         <View className="mt-10">
           <SectionHeader title="Appearance" />
-          <GlassSurface radius={8} variant="surface" style={{ marginTop: 8 }}>
+          <GlassSurface radius={16} variant="surface" style={{ marginTop: 8 }}>
             <AccentThemeRow isPro={isPro} ensurePro={ensurePro} />
           </GlassSurface>
           {APP_ICONS_SUPPORTED ? (
-            <GlassSurface radius={8} variant="surface" style={{ marginTop: 8 }}>
+            <GlassSurface radius={16} variant="surface" style={{ marginTop: 8 }}>
               <AppIconRow isPro={isPro} ensurePro={ensurePro} />
             </GlassSurface>
           ) : null}
@@ -1084,7 +1088,7 @@ export default function SettingsScreen() {
         {/* ── Notifications ── */}
         <View className="mt-10">
           <SectionHeader title="Notifications" />
-          <GlassSurface radius={8} variant="surface" style={{ marginTop: 8 }}>
+          <GlassSurface radius={16} variant="surface" style={{ marginTop: 8 }}>
             <NotificationToggleRow
               label="New episodes"
               description="A heads-up the evening a show you're watching drops an episode."
@@ -1129,7 +1133,7 @@ export default function SettingsScreen() {
               isLast
             />
           </GlassSurface>
-          <GlassSurface radius={8} variant="surface" style={{ marginTop: 8 }}>
+          <GlassSurface radius={16} variant="surface" style={{ marginTop: 8 }}>
             <Pressable
               onPress={() => {
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -1144,7 +1148,7 @@ export default function SettingsScreen() {
                 <Text className="text-base font-medium text-text-primary">
                   Alert time · Pro
                 </Text>
-                <Text className="mt-0.5 text-xs text-text-tertiary">
+                <Text className="mt-0.5 text-[13px] leading-[18px] text-text-secondary">
                   When "new episode tonight" alerts arrive.
                 </Text>
               </View>
@@ -1189,7 +1193,7 @@ export default function SettingsScreen() {
           <SectionHeader title="Contacts" />
           {me && me.hasVerifiedPhone === false ? (
             <>
-              <GlassSurface radius={8} variant="surface" style={{ marginTop: 8 }}>
+              <GlassSurface radius={16} variant="surface" style={{ marginTop: 8 }}>
                 <SettingsRow
                   icon="call-outline"
                   iconColor={accent.ramp[400]}
@@ -1225,7 +1229,7 @@ export default function SettingsScreen() {
         {/* ── Help ── */}
         <View className="mt-10">
           <SectionHeader title="Help" />
-          <GlassSurface radius={8} variant="surface" style={{ marginTop: 8 }}>
+          <GlassSurface radius={16} variant="surface" style={{ marginTop: 8 }}>
             <SettingsRow
               icon="sparkles-outline"
               iconColor={accent.ramp[500]}
@@ -1244,7 +1248,7 @@ export default function SettingsScreen() {
         {/* ── Legal ── */}
         <View className="mt-10">
           <SectionHeader title="Legal" />
-          <GlassSurface radius={8} variant="surface" style={{ marginTop: 8 }}>
+          <GlassSurface radius={16} variant="surface" style={{ marginTop: 8 }}>
             <SettingsRow
               icon="document-text-outline"
               label="Terms of Service"
@@ -1268,7 +1272,7 @@ export default function SettingsScreen() {
         {/* ── Account ── */}
         <View className="mt-10">
           <SectionHeader title="Account" />
-          <GlassSurface radius={8} variant="surface" style={{ marginTop: 8 }}>
+          <GlassSurface radius={16} variant="surface" style={{ marginTop: 8 }}>
             {me?.isAdmin ? (
               <>
                 <SettingsRow
@@ -1304,7 +1308,7 @@ export default function SettingsScreen() {
 
         {/* ── Danger zone ── */}
         <View className="mt-10">
-          <GlassSurface radius={8} variant="surface">
+          <GlassSurface radius={16} variant="surface">
             <SettingsRow
               icon="trash-outline"
               label="Delete my account"
@@ -1315,7 +1319,7 @@ export default function SettingsScreen() {
         </View>
 
         {/* Footer */}
-        <Text className="mt-8 text-center text-xs text-text-tertiary">
+        <Text className="mt-8 text-center text-[13px] leading-[18px] text-text-secondary">
           {signInPhoneLabel
             ? `Signed in as ${signInPhoneLabel}`
             : `Signed in as @${me?.username ?? "you"}`}

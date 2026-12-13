@@ -1,5 +1,6 @@
 import { useCallback, useMemo } from "react";
 import { Text, View } from "react-native";
+import { PageHeading } from "../../components/PageHeading";
 import { FlashList } from "../../components/FlashList";
 import { useLocalSearchParams } from "expo-router";
 import { usePaginatedQuery, useQuery } from "../../lib/plotlist/react";
@@ -52,7 +53,7 @@ export default function FollowingScreen() {
   return (
     <Screen>
       <View className="flex-1 px-6 pt-6">
-        <Text className="text-2xl font-semibold text-text-primary">Following</Text>
+        <PageHeading>Following</PageHeading>
         <Text className="mt-1 text-sm text-text-tertiary">
           {profileName
             ? `People ${profileName} follows`
@@ -80,6 +81,7 @@ export default function FollowingScreen() {
           ) : (
             <View className="mt-4">
               <EmptyState
+                icon="people-outline"
                 title="Not following anyone yet"
                 description="Follow a few people to see them here."
               />

@@ -68,7 +68,7 @@ export function StarRating({
             <Ionicons
               name={starType}
               size={size}
-              color={starType === "star-outline" ? "#5A6070" : "#FBBF24"}
+              color={starType === "star-outline" ? "#8993A6" : "#FBBF24"}
             />
           </Pressable>
         );

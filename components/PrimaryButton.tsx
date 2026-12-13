@@ -1,11 +1,4 @@
-import {
-  ActivityIndicator,
-  Platform,
-  StyleSheet,
-  Text,
-  View,
-  type ViewStyle,
-} from "react-native";
+import { ActivityIndicator, Platform, StyleSheet, Text, View, type ViewStyle } from "react-native";
 import * as Haptics from "expo-haptics";
 
 import type { AccentTheme } from "../lib/appearance";
@@ -65,17 +58,17 @@ export function PrimaryButton({
       className={className}
       radius={999}
       variant="accent"
-      fallbackColor={
-        disabled || loading ? accent.rgba(500, 0.12) : accent.rgba(500, 0.88)
+      fallbackColor={disabled || loading ? "#1C2028" : accent.ramp[400]}
+      borderColor={disabled || loading ? "#2A2E38" : accent.ramp[400]}
+      surfaceStyle={
+        disabled || loading ? undefined : getPrimaryButtonSurfaceShadowStyle(Platform.OS, accent)
       }
-      surfaceStyle={getPrimaryButtonSurfaceShadowStyle(Platform.OS, accent)}
       contentStyle={styles.content}
     >
       <View className="flex-row items-center gap-2">
         {loading ? <ActivityIndicator color="#fff" /> : null}
         <Text
-          className="text-base font-semibold text-white"
-          style={disabled || loading ? styles.disabledText : null}
+          className={`text-center text-base font-bold ${disabled || loading ? "text-text-secondary" : "text-text-inverse"}`}
         >
           {label}
         </Text>
@@ -91,8 +84,5 @@ const styles = StyleSheet.create({
     minHeight: 50,
     paddingHorizontal: 20,
     paddingVertical: 12,
-  },
-  disabledText: {
-    color: "rgba(255,255,255,0.62)",
   },
 });

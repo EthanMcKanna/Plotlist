@@ -61,7 +61,7 @@ function StatButton({
       <Text className="text-lg font-bold tabular-nums text-text-primary">
         {value.toLocaleString()}
       </Text>
-      <Text className="mt-0.5 text-[11px] uppercase tracking-wide text-text-tertiary">
+      <Text className="mt-0.5 text-center text-[12px] font-medium text-text-secondary">
         {label}
       </Text>
     </>
@@ -98,17 +98,17 @@ function MenuRow({ item, isLast }: { item: MenuItemDef; isLast: boolean }) {
         <Ionicons name={item.icon} size={17} color={item.iconColor} />
       </View>
       <View className="flex-1">
-        <Text className="text-[15px] font-medium text-text-primary">{item.label}</Text>
+        <Text className="text-[16px] font-semibold text-text-primary">{item.label}</Text>
         {item.sublabel ? (
-          <Text className="mt-0.5 text-xs text-text-tertiary">{item.sublabel}</Text>
+          <Text className="mt-0.5 text-[13px] text-text-secondary">{item.sublabel}</Text>
         ) : null}
       </View>
       {item.count !== undefined && item.count > 0 ? (
-        <Text className="mr-1 text-sm tabular-nums text-text-tertiary">
+        <Text className="mr-1 rounded-full bg-dark-elevated px-2 py-1 text-xs font-semibold tabular-nums text-text-secondary">
           {item.count.toLocaleString()}
         </Text>
       ) : null}
-      <Ionicons name="chevron-forward" size={15} color="#5A6070" />
+      <Ionicons name="chevron-forward" size={15} color="#8993A6" />
     </LinkPressable>
   );
 }
@@ -228,7 +228,7 @@ function ProfileTabContent() {
           >
             <Avatar uri={avatarUrl} label={displayName} size={72} />
             <View className="flex-1">
-              <Text className="text-xl font-black text-text-primary" numberOfLines={1}>
+              <Text className="text-2xl font-extrabold tracking-tight text-text-primary" numberOfLines={1}>
                 {displayName ?? "Loading..."}
               </Text>
               <Text className="mt-0.5 text-sm text-text-tertiary" numberOfLines={1}>

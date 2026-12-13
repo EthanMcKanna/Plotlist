@@ -48,7 +48,7 @@ export const Poster = memo(function Poster({
         style={StyleSheet.absoluteFill}
         className="items-center justify-center"
       >
-        <Ionicons name="film-outline" size={Math.max(18, dimension * 0.24)} color="#5E6575" />
+        <Ionicons name="tv-outline" size={Math.max(18, dimension * 0.24)} color="#8993A6" />
       </View>
       {resizedUri && !failed ? (
         <Image

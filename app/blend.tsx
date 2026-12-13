@@ -4,6 +4,7 @@ import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { router } from "expo-router";
 
+import { PageHeading } from "../components/PageHeading";
 import { Avatar } from "../components/Avatar";
 import { EmptyState } from "../components/EmptyState";
 import { FlashList } from "../components/FlashList";
@@ -72,6 +73,7 @@ export default function BlendPickerScreen() {
       <Screen>
         <View className="flex-1 px-6 pt-6">
           <EmptyState
+            icon="people-outline"
             title="Sign in to make a blend"
             description="Blends mix your taste with a friend's to find shows neither of you has seen."
           />
@@ -106,7 +108,7 @@ export default function BlendPickerScreen() {
             </GlassPressable>
           ) : null}
           <View className="flex-1">
-            <Text className="text-2xl font-black text-text-primary">Blend</Text>
+            <PageHeading>Blend</PageHeading>
             <Text className="mt-0.5 text-xs text-text-tertiary">
               Pick a partner — get shows neither of you has seen
             </Text>
@@ -134,6 +136,7 @@ export default function BlendPickerScreen() {
           ) : (
             <View className="mt-4">
               <EmptyState
+                icon="people-outline"
                 title="Follow someone first"
                 description="Blends need a partner — follow a friend and their taste joins yours."
               />

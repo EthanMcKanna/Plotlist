@@ -47,10 +47,10 @@ export function ReportModal({
       >
         <Pressable onPress={(e) => e.stopPropagation()} style={sheetStyle}>
           <GlassSurface radius={8} variant="sheet" contentStyle={{ padding: 16 }}>
-          <Text className="text-lg font-semibold text-text-primary">
+          <Text className="text-xl font-bold tracking-tight text-text-primary">
             Report content
           </Text>
-          <Text className="mt-2 text-sm text-text-tertiary">
+          <Text className="mt-2 text-sm leading-5 text-text-secondary">
             Tell us what’s wrong (optional).
           </Text>
           <TextInput
@@ -60,8 +60,8 @@ export function ReportModal({
             multiline
             // Web: the dialog opened for exactly this field, so focus it.
             autoFocus={Platform.OS === "web"}
-            placeholderTextColor="#5A6070"
-            className="mt-3 min-h-[100px] rounded-xl border border-dark-border bg-dark-card px-4 py-3 text-[16px] text-text-primary"
+            placeholderTextColor="#8993A6"
+            className="mt-4 min-h-[120px] rounded-2xl border border-dark-border bg-dark-card px-4 py-3 text-[16px] text-text-primary"
           />
           <View className="mt-4 flex-row gap-3">
             <SecondaryButton label="Cancel" onPress={onClose} className="flex-1" />

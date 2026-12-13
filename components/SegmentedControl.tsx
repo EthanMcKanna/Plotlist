@@ -1,3 +1,4 @@
+import { useAccent } from "../lib/appearanceStore";
 import { useCallback, useEffect, useState } from "react";
 import {
   LayoutChangeEvent,
@@ -40,6 +41,7 @@ export function SegmentedControl({
   value,
   onChange,
 }: SegmentedControlProps) {
+  const accent = useAccent();
   const selectedIndex = options.findIndex((o) => o.value === value);
   const [containerWidth, setContainerWidth] = useState(0);
   const translateX = useSharedValue(0);
@@ -72,6 +74,7 @@ export function SegmentedControl({
           style={[
             indicatorStyle,
             styles.indicator,
+            { backgroundColor: accent.rgba(500, 0.16), borderColor: accent.rgba(400, 0.35) },
           ]}
         />
       )}
@@ -86,13 +89,13 @@ export function SegmentedControl({
             }}
             accessibilityRole="button"
             accessibilityState={{ selected: isActive }}
-            className={`z-10 flex-1 items-center justify-center rounded-lg py-2.5 web:transition-colors ${
+            className={`z-10 min-h-[44px] flex-1 items-center justify-center rounded-lg py-2.5 web:transition-colors ${
               isActive ? "" : "hover:bg-white/5"
             }`}
           >
             <Text
-              className={`text-sm font-semibold ${
-                isActive ? "text-text-primary" : "text-text-tertiary"
+              className={`text-center text-sm font-semibold ${
+                isActive ? "text-brand-300" : "text-text-secondary"
               }`}
             >
               {option.label}
@@ -114,8 +117,6 @@ const styles = {
     padding: PADDING,
   },
   indicator: {
-    backgroundColor: "rgba(241,243,247,0.10)",
-    borderColor: "rgba(255,255,255,0.12)",
     borderRadius: 8,
     borderWidth: 1,
     bottom: 4,

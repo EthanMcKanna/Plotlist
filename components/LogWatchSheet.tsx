@@ -128,6 +128,8 @@ function Chip({
         borderWidth: 1,
         borderColor: active ? accent.rgba(500, 0.45) : "rgba(255,255,255,0.10)",
         backgroundColor: active ? accent.rgba(500, 0.16) : "rgba(255,255,255,0.04)",
+        minHeight: compact ? 38 : 44,
+        justifyContent: "center",
         paddingHorizontal: compact ? 12 : 14,
         paddingVertical: compact ? 6 : 8,
       }}
@@ -144,7 +146,7 @@ function Chip({
 
 function SectionLabel({ children }: { children: string }) {
   return (
-    <Text className="mb-2 mt-6 text-[13px] font-semibold text-text-secondary">{children}</Text>
+    <Text className="mb-2.5 mt-6 text-[15px] font-bold text-text-primary">{children}</Text>
   );
 }
 
@@ -449,7 +451,7 @@ export function LogWatchSheet({
           <Pressable accessibilityLabel="Save entry" onPress={handleSave} disabled={saving}>
             <Text
               className="text-[16px] font-semibold"
-              style={{ color: saving ? "#5A6070" : accent.ramp[400] }}
+              style={{ color: saving ? "#8993A6" : accent.ramp[400] }}
             >
               {saving ? "Saving…" : "Save"}
             </Text>
@@ -467,7 +469,7 @@ export function LogWatchSheet({
           keyboardShouldPersistTaps="handled"
           automaticallyAdjustKeyboardInsets
         >
-          <Text className="text-[20px] font-bold text-text-primary" numberOfLines={1}>
+          <Text className="text-[22px] font-bold tracking-tight text-text-primary" numberOfLines={2}>
             {showTitle}
           </Text>
           {targetLabel ? (
@@ -618,7 +620,7 @@ export function LogWatchSheet({
               gap: 10,
             }}
           >
-            <Ionicons name="repeat" size={18} color={isRewatch ? accent.ramp[400] : "#5A6070"} />
+            <Ionicons name="repeat" size={18} color={isRewatch ? accent.ramp[400] : "#8993A6"} />
             <Text
               className="flex-1 text-[14px] font-medium"
               style={{ color: isRewatch ? accent.ramp[300] : "#9BA1B0" }}
@@ -643,7 +645,7 @@ export function LogWatchSheet({
                   setRating(0);
                 }}
               >
-                <Ionicons name="close-circle" size={18} color="#5A6070" />
+                <Ionicons name="close-circle" size={18} color="#8993A6" />
               </Pressable>
             ) : null}
           </View>
@@ -686,7 +688,7 @@ export function LogWatchSheet({
               value={note}
               onChangeText={setNote}
               placeholder="Anything you want to remember about this viewing…"
-              placeholderTextColor="#5A6070"
+              placeholderTextColor="#8993A6"
               multiline
               className="text-[16px] text-text-primary"
               style={{
@@ -700,7 +702,7 @@ export function LogWatchSheet({
 
           {!isEdit && scope && !scope.alreadyWatched && scope.markEpisodes && scope.markEpisodes.length > 0 ? (
             <View className="mt-4 flex-row items-center" style={{ gap: 6 }}>
-              <Ionicons name="checkmark-done-outline" size={14} color="#5A6070" />
+              <Ionicons name="checkmark-done-outline" size={14} color="#8993A6" />
               <Text className="text-[12px] text-text-tertiary">
                 Also marks {scope.markEpisodes.length} episode
                 {scope.markEpisodes.length === 1 ? "" : "s"} as watched

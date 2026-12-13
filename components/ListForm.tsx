@@ -45,7 +45,7 @@ export function ListForm({
         value={title}
         onChangeText={onChangeTitle}
         placeholder="List name"
-        placeholderTextColor="#5A6070"
+        placeholderTextColor="#8993A6"
         autoFocus={autoFocus}
         maxLength={100}
         // Web only: Enter submits. Native keeps the plain return key —
@@ -58,22 +58,22 @@ export function ListForm({
               },
             }
           : null)}
-        className="rounded-xl border border-dark-border bg-dark-bg px-4 py-3 text-[16px] text-text-primary"
+        className="rounded-2xl border border-dark-border bg-dark-bg px-4 py-3 text-[16px] text-text-primary"
       />
       <TextInput
         value={description}
         onChangeText={onChangeDescription}
         placeholder="Description (optional)"
-        placeholderTextColor="#5A6070"
+        placeholderTextColor="#8993A6"
         multiline
         maxLength={500}
-        className="mt-3 min-h-[72px] rounded-xl border border-dark-border bg-dark-bg px-4 py-3 text-[16px] leading-[22px] text-text-primary"
+        className="mt-3 min-h-[72px] rounded-2xl border border-dark-border bg-dark-bg px-4 py-3 text-[16px] leading-[22px] text-text-primary"
         style={{ textAlignVertical: "top" }}
       />
       {/* Comment toggle only matters for public lists — private lists are
           only ever seen by their owner. */}
       {isPublic && onToggleComments ? (
-        <View className="mt-3 flex-row items-center justify-between rounded-xl border border-dark-border bg-dark-bg py-2.5 pl-4 pr-3">
+        <View className="mt-3 flex-row items-center justify-between rounded-2xl border border-dark-border bg-dark-bg py-2.5 pl-4 pr-3">
           <View className="flex-1 flex-row items-center gap-2.5 pr-3">
             <Ionicons name="chatbubble-outline" size={16} color="#9BA1B0" />
             <View className="flex-1">
@@ -102,7 +102,7 @@ export function ListForm({
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
             onToggleVisibility();
           }}
-          className={`flex-row items-center gap-2 rounded-full border px-3.5 py-2 ${
+          className={`flex-row items-center gap-2 min-h-[44px] rounded-full border px-3.5 py-2 ${
             isPublic
               ? "border-green-600/40 bg-green-500/10"
               : "border-dark-border bg-dark-bg"
@@ -127,13 +127,13 @@ export function ListForm({
             onSubmit();
           }}
           disabled={!canSubmit}
-          className={`rounded-full px-5 py-2.5 ${
-            canSubmit ? "bg-brand-500 active:bg-brand-600" : "bg-dark-elevated"
+          className={`min-h-[44px] justify-center rounded-full px-5 py-2.5 ${
+            canSubmit ? "bg-brand-400 active:bg-brand-300" : "bg-dark-elevated"
           }`}
         >
           <Text
             className={`text-sm font-semibold ${
-              canSubmit ? "text-white" : "text-text-tertiary"
+              canSubmit ? "text-text-inverse" : "text-text-tertiary"
             }`}
           >
             {saving ? savingLabel : submitLabel}

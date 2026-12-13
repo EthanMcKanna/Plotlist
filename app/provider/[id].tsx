@@ -5,6 +5,7 @@ import {
   Text,
   View,
 } from "react-native";
+import { PageHeading } from "../../components/PageHeading";
 import { FlashList } from "../../components/FlashList";
 import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
@@ -187,15 +188,15 @@ export default function ProviderScreen() {
           >
             <Poster uri={item.posterUrl} width={itemWidth} alt={item.title} />
             <Text
-              className="mt-2 text-xs font-medium text-text-primary"
+              className="mt-2 text-[13px] font-semibold leading-[18px] text-text-primary"
               numberOfLines={2}
             >
               {item.title}
             </Text>
             {signalLabel ? (
               <Text
-                className="mt-1 text-[11px] font-semibold text-brand-300"
-                numberOfLines={1}
+                className="mt-1 text-xs font-semibold leading-4 text-brand-300"
+                numberOfLines={2}
               >
                 {signalLabel}
               </Text>
@@ -258,9 +259,7 @@ export default function ProviderScreen() {
               accessibilityLabel={`${provider.label} logo`}
             />
             <View className="flex-1">
-              <Text className="text-xl font-black text-text-primary">
-                {provider.label}
-              </Text>
+              <PageHeading>{provider.label}</PageHeading>
               <Text className="text-xs font-semibold text-text-tertiary">
                 What's on right now
               </Text>

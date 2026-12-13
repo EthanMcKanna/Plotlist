@@ -30,18 +30,21 @@ export function FilterChips({ options, value, onChange }: FilterChipsProps) {
             key={option.value}
             onPress={() => onChange(option.value)}
             radius={999}
-            variant={isSelected ? "prominent" : "control"}
-            fallbackColor={isSelected ? accent.rgba(500, 0.86) : undefined}
+            accessibilityRole="button"
+            accessibilityState={{ selected: isSelected }}
+            variant={isSelected ? "accent" : "surface"}
+            fallbackColor={isSelected ? accent.rgba(500, 0.16) : undefined}
             contentStyle={{
               alignItems: "center",
               flexDirection: "row",
+              minHeight: 44,
               paddingHorizontal: 16,
               paddingVertical: 8,
             }}
           >
             <Text
               className={`text-sm font-medium ${
-                isSelected ? "text-white" : "text-text-primary"
+                isSelected ? "text-brand-300" : "text-text-secondary"
               }`}
             >
               {option.label}

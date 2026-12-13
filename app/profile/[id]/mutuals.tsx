@@ -1,5 +1,6 @@
 import { useCallback, useMemo } from "react";
 import { Text, View } from "react-native";
+import { PageHeading } from "../../../components/PageHeading";
 import { FlashList } from "../../../components/FlashList";
 import { useLocalSearchParams } from "expo-router";
 import { usePaginatedQuery, useQuery } from "../../../lib/plotlist/react";
@@ -54,7 +55,7 @@ export default function MutualFollowersScreen() {
     <Screen>
       <PageTitle title="Mutuals" />
       <View className="flex-1 px-6 pt-6">
-        <Text className="text-2xl font-semibold text-text-primary">Mutuals</Text>
+        <PageHeading>Mutuals</PageHeading>
         <Text className="mt-1 text-sm text-text-tertiary">
           {profileName
             ? `People you follow who also follow ${profileName}`
@@ -82,6 +83,7 @@ export default function MutualFollowersScreen() {
           ) : (
             <View className="mt-4">
               <EmptyState
+                icon="people-outline"
                 title="No mutuals yet"
                 description="When people you follow also follow this profile, they'll show up here."
               />

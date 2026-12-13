@@ -15,6 +15,7 @@ import { useRouter } from "expo-router";
 import * as Haptics from "expo-haptics";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { PageHeading } from "../components/PageHeading";
 import { GlassPressable } from "../components/NativeGlass";
 import { FacetGroupPills } from "../components/GenreExplorer";
 import { LinkPressable } from "../components/LinkPressable";
@@ -108,7 +109,7 @@ const FacetTile = memo(function FacetTile({
         </Text>
         {countLabel ? (
           <Text
-            className="text-[11px] font-bold"
+            className="text-xs font-bold"
             style={{ color: accent, paddingRight: 40 }}
             numberOfLines={1}
           >
@@ -256,9 +257,7 @@ export default function ExploreScreen() {
             ) : null}
 
             <View className="flex-1">
-              <Text className="text-xl font-black text-text-primary">
-                Explore
-              </Text>
+              <PageHeading>Explore</PageHeading>
               <Text className="text-xs font-semibold text-text-tertiary">
                 {FACET_DEFS.length} categories across the catalog
               </Text>
@@ -279,7 +278,7 @@ export default function ExploreScreen() {
               value={filter}
               onChangeText={setFilter}
               placeholder="Filter categories"
-              placeholderTextColor="#6D7484"
+              placeholderTextColor="#8993A6"
               accessibilityLabel="Filter categories"
               className="ml-2 flex-1 py-2.5 text-[15px] text-text-primary"
               autoCorrect={false}
@@ -342,7 +341,7 @@ export default function ExploreScreen() {
             </View>
           ) : (
             <View>
-              <Text className="mb-3 text-[11px] font-bold uppercase text-text-tertiary">
+              <Text className="mb-3 text-xs font-bold uppercase text-text-tertiary">
                 {filteredFacets.length}{" "}
                 {filteredFacets.length === 1 ? "match" : "matches"}
               </Text>
@@ -368,9 +367,9 @@ const styles = StyleSheet.create({
   filterField: {
     backgroundColor: "rgba(255,255,255,0.055)",
     borderColor: "rgba(255,255,255,0.08)",
-    borderRadius: 8,
-    borderWidth: StyleSheet.hairlineWidth,
-    minHeight: 42,
+    borderRadius: 16,
+    borderWidth: 1,
+    minHeight: 50,
   },
   groupPills: {
     paddingTop: 12,
@@ -388,7 +387,7 @@ const styles = StyleSheet.create({
   tileContent: {
     flex: 1,
     justifyContent: "space-between",
-    padding: 11,
+    padding: 12,
   },
   tileGrid: {
     flexDirection: "row",

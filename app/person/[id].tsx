@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
+import { PageHeading } from "../../components/PageHeading";
 import { FlashList } from "../../components/FlashList";
 import { Image } from "expo-image";
 import { Ionicons } from "@expo/vector-icons";
@@ -187,7 +188,7 @@ export default function PersonScreen() {
           >
             <Poster uri={item.posterUrl ?? undefined} width={itemWidth} />
             <Text
-              className="mt-2 text-xs font-medium text-text-primary"
+              className="mt-2 text-[13px] font-semibold leading-[18px] text-text-primary"
               numberOfLines={2}
             >
               {item.title}
@@ -243,9 +244,7 @@ export default function PersonScreen() {
             </View>
           )}
           <View className="flex-1">
-            <Text className="text-2xl font-black text-text-primary">
-              {displayName}
-            </Text>
+            <PageHeading>{displayName}</PageHeading>
             {person?.knownForDepartment ? (
               <Text className="mt-1 text-[13px] font-semibold text-brand-400">
                 {person.knownForDepartment}
@@ -260,7 +259,7 @@ export default function PersonScreen() {
         {biography ? (
           <View className="mt-5">
             <Text
-              className="text-[13px] leading-5 text-text-secondary"
+              className="text-[15px] leading-[23px] text-text-secondary"
               numberOfLines={bioExpanded ? undefined : BIO_PREVIEW_LINES}
             >
               {biography}
@@ -296,14 +295,14 @@ export default function PersonScreen() {
                     }}
                     accessibilityRole="button"
                     accessibilityState={{ selected }}
-                    className={`rounded-full border px-3 py-1.5 ${
+                    className={`min-h-[42px] justify-center rounded-full border px-4 py-2 ${
                       selected
                         ? "border-brand-400 bg-brand-400/15"
                         : "border-dark-border bg-dark-elevated"
                     }`}
                   >
                     <Text
-                      className={`text-[11px] font-bold uppercase ${
+                      className={`text-[13px] font-bold ${
                         selected ? "text-brand-400" : "text-text-tertiary"
                       }`}
                     >
@@ -338,14 +337,13 @@ export default function PersonScreen() {
   return (
     <View className="flex-1 bg-dark-bg">
       <PageTitle title={displayName} />
-      {/* Header (band is full-bleed; inner content tracks the page column) */}
-      <View
-        className="pb-4 border-b border-dark-border"
-        style={{ paddingTop: insets.top + 8 }}
-      >
-        <View className="px-6" style={pageStyle}>
-          <View className="flex-row items-center gap-3">
-            {SHOW_BACK_BUTTON ? (
+      {SHOW_BACK_BUTTON ? (
+        <View
+          className="pb-4 border-b border-dark-border"
+          style={{ paddingTop: insets.top + 8 }}
+        >
+          <View className="px-6" style={pageStyle}>
+            <View className="flex-row items-center gap-3">
               <GlassPressable
                 onPress={() => {
                   Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -353,28 +351,27 @@ export default function PersonScreen() {
                 }}
                 accessibilityRole="button"
                 accessibilityLabel="Go back"
-                radius={20}
+                radius={22}
                 variant="control"
                 contentStyle={{
                   alignItems: "center",
-                  height: 40,
+                  height: 44,
                   justifyContent: "center",
-                  width: 40,
+                  width: 44,
                 }}
               >
                 <Ionicons name="chevron-back" size={20} color="#F1F3F7" />
               </GlassPressable>
-            ) : null}
-            <Text
-              className="flex-1 text-xl font-black text-text-primary"
-              numberOfLines={1}
-            >
-              {displayName}
-            </Text>
+              <Text
+                className="flex-1 text-xl font-black text-text-primary"
+                numberOfLines={1}
+              >
+                {displayName}
+              </Text>
+            </View>
           </View>
         </View>
-      </View>
-
+      ) : null}
       {isLoading ? (
         <View style={pageStyle}>
           <GridSkeleton numColumns={numColumns} itemWidth={itemWidth} />

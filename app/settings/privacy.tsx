@@ -4,6 +4,7 @@ import * as Haptics from "expo-haptics";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 
+import { PageHeading } from "../../components/PageHeading";
 import { GlassSurface } from "../../components/NativeGlass";
 import { Screen } from "../../components/Screen";
 import { SegmentedControl } from "../../components/SegmentedControl";
@@ -61,7 +62,7 @@ function VisibilityCard({
 }) {
   const copy = SECTION_COPY[section];
   return (
-    <GlassSurface radius={8} variant="surface" contentStyle={{ padding: 16 }}>
+    <GlassSurface radius={16} variant="surface" contentStyle={{ padding: 16 }}>
       <Text className="text-sm font-semibold text-text-primary">{copy.title}</Text>
       <Text className="mt-1 text-sm leading-5 text-text-tertiary">{copy.description}</Text>
       <View className={`mt-3 ${disabled ? "opacity-50" : ""}`} pointerEvents={disabled ? "none" : "auto"}>
@@ -146,7 +147,7 @@ export default function PrivacySettingsScreen() {
     return (
       <Screen>
         <View className="mt-24 items-center">
-          <ActivityIndicator color="#5A6070" />
+          <ActivityIndicator color="#8993A6" />
         </View>
       </Screen>
     );
@@ -155,7 +156,7 @@ export default function PrivacySettingsScreen() {
   return (
     <Screen scroll>
       <View className="px-6 pt-6 pb-12">
-        <Text className="text-2xl font-semibold text-text-primary">Privacy</Text>
+        <PageHeading>Privacy</PageHeading>
         <Text className="mt-1 text-sm leading-5 text-text-tertiary">
           Control who can follow you and what people see on your profile.
         </Text>
@@ -163,7 +164,7 @@ export default function PrivacySettingsScreen() {
         {/* ── Private account ── */}
         <View className="mt-8">
           <SectionHeader title="Account" />
-          <GlassSurface radius={8} variant="surface" contentStyle={{ padding: 16 }}>
+          <GlassSurface radius={16} variant="surface" contentStyle={{ padding: 16 }}>
             <View className="flex-row items-center gap-3">
               <View className="h-9 w-9 items-center justify-center rounded-full bg-dark-elevated">
                 <Ionicons
@@ -176,7 +177,7 @@ export default function PrivacySettingsScreen() {
                 <Text className="text-base font-medium text-text-primary">
                   Private account
                 </Text>
-                <Text className="mt-0.5 text-xs leading-4 text-text-tertiary">
+                <Text className="mt-0.5 text-[13px] leading-[18px] text-text-secondary">
                   New followers must be approved by you. Your shows, reviews, lists,
                   and followers are only visible to approved followers.
                 </Text>
@@ -192,7 +193,7 @@ export default function PrivacySettingsScreen() {
           </GlassSurface>
 
           {isPrivate || (incomingRequestCount ?? 0) > 0 ? (
-            <GlassSurface radius={8} variant="surface" style={{ marginTop: 10 }}>
+            <GlassSurface radius={16} variant="surface" style={{ marginTop: 10 }}>
               <Pressable
                 onPress={() => {
                   Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -211,7 +212,7 @@ export default function PrivacySettingsScreen() {
                     </Text>
                   </View>
                 ) : null}
-                <Ionicons name="chevron-forward" size={16} color="#5A6070" />
+                <Ionicons name="chevron-forward" size={16} color="#8993A6" />
               </Pressable>
             </GlassSurface>
           ) : null}
@@ -241,7 +242,7 @@ export default function PrivacySettingsScreen() {
         {/* ── Blocked accounts ── */}
         <View className="mt-10">
           <SectionHeader title="Moderation" />
-          <GlassSurface radius={8} variant="surface">
+          <GlassSurface radius={16} variant="surface">
             <Pressable
               onPress={() => {
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -253,10 +254,10 @@ export default function PrivacySettingsScreen() {
               <Text className="flex-1 text-base font-medium text-text-primary">
                 Blocked accounts
               </Text>
-              <Ionicons name="chevron-forward" size={16} color="#5A6070" />
+              <Ionicons name="chevron-forward" size={16} color="#8993A6" />
             </Pressable>
           </GlassSurface>
-          <Text className="mt-2 text-xs leading-4 text-text-tertiary">
+          <Text className="mt-2 text-[13px] leading-[18px] text-text-secondary">
             Blocked accounts can't follow you or interact with your content, and their
             activity is hidden from you.
           </Text>

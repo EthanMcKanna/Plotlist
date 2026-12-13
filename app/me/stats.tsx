@@ -5,6 +5,7 @@ import { router, useFocusEffect } from "expo-router";
 import * as Haptics from "expo-haptics";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { PageHeading } from "../../components/PageHeading";
 import { EmptyState } from "../../components/EmptyState";
 import { LinkPressable } from "../../components/LinkPressable";
 import { GlassPressable, GlassSurface } from "../../components/NativeGlass";
@@ -48,7 +49,7 @@ function StatChip({
     <View className="flex-1 items-center gap-1 py-3">
       <Ionicons name={icon} size={16} color={color} />
       <Text className="text-lg font-bold tabular-nums text-text-primary">{value}</Text>
-      <Text className="text-[11px] text-text-tertiary">{label}</Text>
+      <Text className="text-center text-[12px] leading-4 text-text-secondary">{label}</Text>
     </View>
   );
 }
@@ -75,7 +76,7 @@ function BarRow({
           {valueLabel ?? value.toLocaleString()}
         </Text>
       </View>
-      <View className="h-1.5 overflow-hidden rounded-full bg-white/[0.06]">
+      <View className="h-2 overflow-hidden rounded-full bg-white/10">
         <View
           className="h-full rounded-full"
           style={{ backgroundColor: color, width: `${Math.max(ratio * 100, value > 0 ? 3 : 0)}%` }}
@@ -109,7 +110,7 @@ function MonthlyChart({ months }: { months: WatchInsights["monthlyActivity"] }) 
               }}
             />
           </View>
-          <Text className="text-[9px] text-text-tertiary">{month.label}</Text>
+          <Text className="text-[10px] font-medium text-text-secondary">{month.label}</Text>
         </View>
       ))}
     </View>
@@ -225,6 +226,7 @@ export default function WatchStatsScreen() {
       <Screen>
         <View className="flex-1 justify-center px-6">
           <EmptyState
+            icon="stats-chart-outline"
             title="Couldn't load your stats"
             description="Check your connection and try again."
           />
@@ -249,6 +251,7 @@ export default function WatchStatsScreen() {
       <Screen>
         <View className="flex-1 justify-center px-6">
           <EmptyState
+            icon="stats-chart-outline"
             title="Sign in to see watch stats"
             description="Your watch stats are private and follow your Plotlist profile."
           />
@@ -311,7 +314,7 @@ export default function WatchStatsScreen() {
             </GlassPressable>
             ) : null}
             <View>
-              <Text className="text-2xl font-black text-text-primary">Watch Stats</Text>
+              <PageHeading>Watch Stats</PageHeading>
               <Text className="text-xs text-text-tertiary">
                 Private to you · updates as you watch
               </Text>
@@ -473,7 +476,7 @@ export default function WatchStatsScreen() {
                             {Math.round(show.minutes / 60).toLocaleString()}h
                           </Text>
                         </View>
-                        <Ionicons name="chevron-forward" size={15} color="#5A6070" />
+                        <Ionicons name="chevron-forward" size={15} color="#8993A6" />
                       </LinkPressable>
                     ))}
                   </GlassSurface>

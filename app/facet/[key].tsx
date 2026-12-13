@@ -7,6 +7,7 @@ import {
   Text,
   View,
 } from "react-native";
+import { PageHeading } from "../../components/PageHeading";
 import { FlashList } from "../../components/FlashList";
 import { Image } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
@@ -171,7 +172,7 @@ export default function FacetScreen() {
               alt={item.show.title}
             />
             <Text
-              className="mt-2 text-xs font-medium text-text-primary"
+              className="mt-2 text-[13px] font-semibold leading-[18px] text-text-primary"
               numberOfLines={2}
             >
               {item.show.title}
@@ -317,9 +318,7 @@ export default function FacetScreen() {
             ) : null}
 
             <View className="flex-1">
-              <Text className="text-xl font-black text-text-primary">
-                {facet.title}
-              </Text>
+              <PageHeading>{facet.title}</PageHeading>
               <View className="flex-row items-center gap-1.5">
                 <Ionicons
                   name={group.icon}

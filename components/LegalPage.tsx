@@ -3,6 +3,7 @@ import * as Haptics from "expo-haptics";
 import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
 
+import { PageHeading } from "./PageHeading";
 import { GlassPressable } from "./NativeGlass";
 import { Screen } from "./Screen";
 import { SHOW_BACK_BUTTON } from "../lib/webLayout";
@@ -54,17 +55,17 @@ export function LegalPage({
         showsVerticalScrollIndicator={false}
       >
         <View className="px-6 pb-16 pt-4">
-          <Text className="text-2xl font-bold text-text-primary">{title}</Text>
+          <PageHeading>{title}</PageHeading>
           <Text className="mt-1 text-xs text-text-tertiary">Last updated {updated}</Text>
 
           {intro ? (
-            <Text className="mt-4 text-[15px] leading-6 text-text-secondary">{intro}</Text>
+            <Text className="mt-5 text-base leading-6 text-text-primary">{intro}</Text>
           ) : null}
 
           {sections.map((section, index) => (
             <View key={index} className="mt-6">
               {section.heading ? (
-                <Text className="text-base font-semibold text-text-primary">
+                <Text accessibilityRole="header" className="text-lg font-bold tracking-tight text-text-primary">
                   {section.heading}
                 </Text>
               ) : null}

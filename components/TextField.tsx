@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { useAccent } from "../lib/appearanceStore";
 import { Text, TextInput, TextInputProps, View } from "react-native";
 
 import { GlassSurface } from "./NativeGlass";
@@ -43,6 +45,8 @@ export function TextField({
   returnKeyType?: TextInputProps["returnKeyType"];
   onSubmitEditing?: TextInputProps["onSubmitEditing"];
 }) {
+  const [focused, setFocused] = useState(false);
+  const accent = useAccent();
   return (
     <View className={className}>
       <Text className="mb-2 text-sm font-semibold text-text-secondary">
@@ -51,11 +55,12 @@ export function TextField({
       {/* Text fields live in the content layer, so they render the solid
           surface treatment — Liquid Glass is reserved for floating controls. */}
       <GlassSurface
-        radius={8}
+        radius={14}
         variant="surface"
-        borderColor={error ? "#EF4444" : "rgba(255,255,255,0.14)"}
+        borderColor={error ? "#F87171" : focused ? accent.ramp[400] : "rgba(255,255,255,0.14)"}
         fallbackColor="rgba(22,26,34,0.84)"
         contentStyle={{
+          minHeight: 50,
           alignItems: "center",
           flexDirection: "row",
         }}
@@ -65,10 +70,13 @@ export function TextField({
         ) : null}
         <TextInput
           accessibilityLabel={label}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
+          selectionColor={accent.ramp[400]}
           value={value}
           onChangeText={onChangeText}
           placeholder={placeholder}
-          placeholderTextColor="#5A6070"
+          placeholderTextColor="#8993A6"
           secureTextEntry={secureTextEntry}
           autoCapitalize={autoCapitalize}
           multiline={multiline}
@@ -89,7 +97,7 @@ export function TextField({
       {error ? (
         <Text className="mt-1.5 text-xs text-status-danger">{error}</Text>
       ) : hint ? (
-        <Text className="mt-1.5 text-xs text-text-tertiary">{hint}</Text>
+        <Text className="mt-1.5 text-[13px] leading-[18px] text-text-secondary">{hint}</Text>
       ) : null}
     </View>
   );

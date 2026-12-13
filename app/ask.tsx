@@ -308,7 +308,7 @@ function ModeSwitch({
         <Ionicons
           name="sparkles"
           size={14}
-          color={mode === "discover" ? accent.ramp[400] : "#5A6070"}
+          color={mode === "discover" ? accent.ramp[400] : "#8993A6"}
           accessible={false}
           accessibilityElementsHidden
           aria-hidden={true}
@@ -335,7 +335,7 @@ function ModeSwitch({
         <Ionicons
           name="play-back"
           size={14}
-          color={mode === "memory" ? MEMORY_AMBER : "#5A6070"}
+          color={mode === "memory" ? MEMORY_AMBER : "#8993A6"}
           accessible={false}
           accessibilityElementsHidden
           aria-hidden={true}
@@ -388,7 +388,7 @@ function PosterThumb({
   if (!uri) {
     return (
       <View style={[style, styles.pickPosterFallback]}>
-        <Ionicons name="tv-outline" size={iconSize} color="#5A6070" />
+        <Ionicons name="tv-outline" size={iconSize} color="#8993A6" />
       </View>
     );
   }
@@ -553,7 +553,7 @@ function ResultRow({
       <Ionicons
         name="chevron-forward"
         size={16}
-        color="#5A6070"
+        color="#8993A6"
         accessible={false}
         accessibilityElementsHidden
         aria-hidden={true}
@@ -856,6 +856,7 @@ export default function AskPlotlistScreen() {
         <PageTitle title="Ask Plotlist" />
         <View className="flex-1 px-6 pt-6">
           <EmptyState
+            icon="sparkles-outline"
             title="Sign in to ask"
             description="Ask Plotlist learns your taste to pick tonight's show for you."
           />
@@ -921,10 +922,10 @@ export default function AskPlotlistScreen() {
             </View>
           ) : null}
         </View>
-        <Text className="mt-1.5 text-[13px] leading-[18px] text-text-tertiary">
+        <Text className="mt-1.5 text-sm leading-5 text-text-secondary">
           {isDiscover
-            ? "Tell me what you're in the mood for — I'll pick tonight's show."
-            : "Describe a show you half-remember — I'll find it in your history."}
+            ? "What are you in the mood to watch?"
+            : "Find a show in your history from the details you remember."}
         </Text>
 
         <View className="mt-4">
@@ -959,10 +960,10 @@ export default function AskPlotlistScreen() {
             onBlur={() => setFocused(false)}
             placeholder={
               isDiscover
-                ? "Describe the vibe you're after…"
-                : "Describe what you remember…"
+                ? "Describe the mood…"
+                : "What do you remember?"
             }
-            placeholderTextColor="#6D7484"
+            placeholderTextColor="#8993A6"
             accessibilityLabel={
               isDiscover ? "Describe what you want to watch" : "Describe a show you watched"
             }
@@ -1187,6 +1188,7 @@ export default function AskPlotlistScreen() {
               <View className="mt-3">
                 {memoryResult.matches.length === 0 ? (
                   <EmptyState
+                    icon="sparkles-outline"
                     title="Nothing rang a bell"
                     description="Try describing the plot, setting, or a character — or widen the time frame."
                   />
@@ -1252,6 +1254,7 @@ export default function AskPlotlistScreen() {
               <View className="mt-3">
                 {result.picks.length === 0 ? (
                   <EmptyState
+                    icon="sparkles-outline"
                     title="Nothing matched"
                     description="Try loosening a filter or describing the vibe differently."
                   />
@@ -1344,6 +1347,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     flexDirection: "row",
     gap: 6,
+    minHeight: 42,
     paddingHorizontal: 12,
     paddingVertical: 8,
   },
@@ -1360,9 +1364,7 @@ const styles = StyleSheet.create({
     // ever grow.
     alignItems: "flex-start",
     backgroundColor: "rgba(255,255,255,0.055)",
-    // Between the app's input radius (8) and card radius (16): it shares this
-    // radius with the mode switch it stacks under.
-    borderRadius: 12,
+    borderRadius: 16,
     borderWidth: 1,
     paddingHorizontal: 12,
   },
@@ -1417,6 +1419,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     gap: 7,
     justifyContent: "center",
+    minHeight: 44,
     paddingVertical: 9,
   },
   modeThumb: {

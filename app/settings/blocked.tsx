@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import * as Haptics from "expo-haptics";
 
+import { PageHeading } from "../../components/PageHeading";
 import { Avatar } from "../../components/Avatar";
 import { EmptyState } from "../../components/EmptyState";
 import { FlashList } from "../../components/FlashList";
@@ -36,7 +37,7 @@ function BlockedUserRow({
             {nameLabel}
           </Text>
           {item.user.username ? (
-            <Text className="text-xs text-text-tertiary" numberOfLines={1}>
+            <Text className="text-[13px] leading-[18px] text-text-secondary" numberOfLines={1}>
               @{item.user.username}
             </Text>
           ) : null}
@@ -105,7 +106,7 @@ export default function BlockedAccountsScreen() {
   return (
     <Screen>
       <View className="flex-1 px-6 pt-6">
-        <Text className="text-2xl font-semibold text-text-primary">Blocked accounts</Text>
+        <PageHeading>Blocked accounts</PageHeading>
         <Text className="mt-1 text-sm text-text-tertiary">
           Blocked accounts can't follow you or see your activity, and you won't see
           theirs. They aren't notified when you block them.
@@ -114,7 +115,7 @@ export default function BlockedAccountsScreen() {
         <View className="mt-6 flex-1">
           {status === "LoadingFirstPage" ? (
             <View className="mt-16 items-center">
-              <ActivityIndicator color="#5A6070" />
+              <ActivityIndicator color="#8993A6" />
             </View>
           ) : visibleBlockedUsers.length > 0 ? (
             <FlashList
@@ -134,6 +135,7 @@ export default function BlockedAccountsScreen() {
           ) : (
             <View className="mt-4">
               <EmptyState
+                icon="ban-outline"
                 title="No blocked accounts"
                 description="You can block someone from the menu on their profile."
               />

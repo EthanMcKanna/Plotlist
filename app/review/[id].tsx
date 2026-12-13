@@ -133,7 +133,7 @@ export default function ReviewScreen() {
       <Screen>
         <ReviewHeader />
         <View className="flex-1 items-center justify-center">
-          <ActivityIndicator color="#5A6070" />
+          <ActivityIndicator color="#8993A6" />
         </View>
       </Screen>
     );
@@ -167,7 +167,7 @@ export default function ReviewScreen() {
     <>
       <Poster uri={show?.posterUrl ?? undefined} size="md" alt={show?.title} />
       <View className="flex-1 justify-center">
-        <Text className="text-xl font-bold text-text-primary" numberOfLines={2}>
+        <Text className="text-[22px] font-bold leading-7 tracking-tight text-text-primary" numberOfLines={3}>
           {show?.title ?? "Unknown show"}
         </Text>
         {typeof review.seasonNumber === "number" &&
@@ -192,7 +192,7 @@ export default function ReviewScreen() {
         <View className="mt-2">
           <RatingStars rating={review.rating} />
         </View>
-        <Text className="mt-2 text-xs text-text-tertiary">
+        <Text className="mt-2 text-[13px] text-text-secondary">
           {authorName} · {formatDate(review.createdAt)}
         </Text>
       </View>
@@ -239,7 +239,7 @@ export default function ReviewScreen() {
             {review.reviewText ? (
               <View className="mt-5">
                 <SpoilerShield active={Boolean(review.spoiler)}>
-                  <Text className="text-base leading-6 text-text-primary">
+                  <Text className="text-[17px] leading-[26px] text-text-primary">
                     {review.reviewText}
                   </Text>
                 </SpoilerShield>

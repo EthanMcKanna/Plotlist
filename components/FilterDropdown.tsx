@@ -111,8 +111,10 @@ export function FilterDropdown({ options, value, onChange }: FilterDropdownProps
   return (
     <>
       <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: sheetVisible }}
         onPress={handleOpen}
-        className="flex-row items-center justify-between rounded-xl border border-dark-border bg-dark-card px-4 py-3 web:transition-colors hover:bg-dark-hover active:bg-dark-hover"
+        className="flex-row min-h-[50px] items-center justify-between rounded-2xl border border-dark-border bg-dark-card px-4 py-3 web:transition-colors hover:bg-dark-hover active:bg-dark-hover"
       >
         <View className="flex-row items-center gap-2">
           <Text className="text-sm font-semibold text-text-primary">
@@ -225,6 +227,8 @@ export function FilterDropdown({ options, value, onChange }: FilterDropdownProps
                       return (
                         <Pressable
                           key={option.value}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected: isSelected }}
                           onPress={() => handleSelect(option)}
                           style={(state) => [
                             {

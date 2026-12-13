@@ -409,7 +409,7 @@ const styles = StyleSheet.create({
   },
   footerText: {
     fontSize: 14,
-    color: "#5A6070",
+    color: "#8993A6",
   },
   pointerNone: {
     pointerEvents: "none",

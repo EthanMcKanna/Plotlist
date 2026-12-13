@@ -7,6 +7,7 @@ import {
   Text,
   View,
 } from "react-native";
+import { PageHeading } from "../components/PageHeading";
 import { useAction, useAuth, useQuery } from "../lib/plotlist/react";
 import { getPrimaryWatchProvider } from "../lib/watchProviders";
 import { router } from "expo-router";
@@ -151,7 +152,7 @@ function DayRail({ label }: { label: ReleaseDiaryDayLabel | null }) {
           </Text>
           <Text
             className="text-[10px] font-semibold tracking-widest"
-            style={{ color: label.isToday ? accent.rgba(400, 0.75) : "#5A6070" }}
+            style={{ color: label.isToday ? accent.rgba(400, 0.75) : "#8993A6" }}
           >
             {label.isToday ? "TODAY" : label.weekday}
           </Text>
@@ -342,7 +343,7 @@ function ReleasesHeader({
       </Pressable>
       ) : null}
       <View className="mt-2 flex-row items-end justify-between">
-        <Text className="text-[34px] font-bold text-text-primary">Releases</Text>
+        <PageHeading>Releases</PageHeading>
         <View className="pb-2">
           <WeekAheadPulse days={days} />
         </View>
@@ -405,6 +406,7 @@ export function CalendarSurface({
       <Screen>
         <View className="flex-1 px-6 pt-6">
           <EmptyState
+            icon="calendar-outline"
             title="Sign in to see your release calendar"
             description="Your saved shows power upcoming episodes, premieres, and finales."
           />
@@ -438,6 +440,8 @@ export function CalendarSurface({
           ) : (
             <View className="px-6 pt-8">
               <EmptyState
+                icon="calendar-outline"
+                action={{ label: "Find shows", href: "/search" }}
                 title="No upcoming releases"
                 description="Add more shows to your watchlist or mark them as watching to build this calendar."
               />
