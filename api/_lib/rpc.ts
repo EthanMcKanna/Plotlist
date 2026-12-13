@@ -53,6 +53,7 @@ import { db } from "./db";
 import { ApiError } from "./errors";
 import { createId } from "./ids";
 import { moderateText } from "./moderation";
+import { preferEstablishedShows } from "./catalog-duplicates";
 import { askPlotlist, getAskStatus } from "./ask-plotlist";
 import { getCatchupBrief, getCatchupStatus } from "./catchup";
 import { getBlend, getBlendStatus } from "./blend";
@@ -2892,18 +2893,17 @@ async function searchCatalog(text: string, limit: number) {
 
   // Local-first: the bulk ingest keeps (nearly) the whole TMDB TV catalog in
   // D1, so live TMDB search is only a fallback for thin local results.
-  const localRows = await searchShowsLocal(normalized, limit).catch(() => []);
-  const local = localRows.map(catalogItemFromShowRow);
-  if (local.length >= Math.min(limit, 8)) {
+  const localRows = await searchShowsLocal(normalized, limit + 3).catch(() => []);
+  const local = preferEstablishedShows(localRows).slice(0, limit).map(catalogItemFromShowRow);
+  if (localRows.length >= Math.min(limit, 8)) {
     return local;
   }
   try {
     const remote = await searchCatalogRemote(normalized, limit);
     const seen = new Set(local.map((item) => item.externalId));
-    return [...local, ...remote.filter((item: any) => !seen.has(String(item.externalId)))].slice(
-      0,
-      limit,
-    );
+    return preferEstablishedShows([
+      ...local, ...remote.filter((item: any) => !seen.has(String(item.externalId))),
+    ]).slice(0, limit);
   } catch {
     return local;
   }
@@ -8582,11 +8582,12 @@ export const actionHandlers: Record<string, RpcHandler> = {
     }
     const seenExternalIds = new Set<string>([source.externalId, ...vectorSimilar.map((item) => item.externalId)]);
     const picks: any[] = [];
-    for (const candidate of candidates) {
-      const externalId = candidate?.id != null ? String(candidate.id) : "";
-      if (!externalId || seenExternalIds.has(externalId) || !candidate?.poster_path) {
-        continue;
-      }
+    const distinct = preferEstablishedShows(
+      candidates.filter((item) => item?.poster_path && item.id != null)
+        .map((item) => ({ ...catalogFromTmdb(item), item })), source,
+    );
+    for (const { item: candidate, externalId } of distinct) {
+      if (seenExternalIds.has(externalId)) continue;
       seenExternalIds.add(externalId);
       picks.push(candidate);
       if (vectorSimilar.length + picks.length >= limit) break;

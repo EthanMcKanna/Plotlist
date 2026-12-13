@@ -10,6 +10,7 @@ import { and, count, desc, eq, inArray, sql } from "drizzle-orm";
 
 import { showFacets, shows, tmdbDetailsCache } from "../../db/schema";
 import { db } from "./db";
+import { preferEstablishedShows } from "./catalog-duplicates";
 import { discoverShows, loadShowsByIds } from "./discovery";
 import {
   attributeRecommendationToSeed,
@@ -88,8 +89,10 @@ export async function getSimilarShowsV2(source: ShowRow, limit: number) {
     getFacetsForShows([source.id, ...matchIds]),
   ]);
 
+  const uniqueIds = new Set(preferEstablishedShows([...showsById.values()], source).map((row) => row.id));
   const sourceFacets = new Map((facetsById.get(source.id) ?? []).map(({ key, score }) => [key, score]));
   const candidates = matches
+    .filter((match) => uniqueIds.has(match.showId))
     .map((match) => {
       const row = showsById.get(match.showId);
       if (!row || !row.posterUrl || !row.title) return null;
