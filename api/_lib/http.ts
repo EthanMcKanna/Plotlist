@@ -30,11 +30,15 @@ function setCorsHeaders(res: ServerResponse) {
 }
 
 export function json(res: ServerResponse, status: number, body: unknown) {
+  return jsonEncoded(res, status, JSON.stringify(body));
+}
+
+export function jsonEncoded(res: ServerResponse, status: number, encoded: string) {
   setCorsHeaders(res);
   res.statusCode = status;
   res.setHeader("content-type", "application/json; charset=utf-8");
   res.setHeader("cache-control", "no-store, max-age=0");
-  res.end(JSON.stringify(body));
+  res.end(encoded);
 }
 
 export function methodNotAllowed(res: ServerResponse) {

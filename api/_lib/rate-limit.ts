@@ -23,9 +23,9 @@ export function getClientIp(req: IncomingMessage) {
     Array.isArray(value) ? value[0] : value?.split(",")[0];
 
   return (
+    firstForwardedIp(req.headers["cf-connecting-ip"]) ??
     firstForwardedIp(req.headers["x-forwarded-for"]) ??
     firstForwardedIp(req.headers["x-real-ip"]) ??
-    firstForwardedIp(req.headers["cf-connecting-ip"]) ??
     req.socket.remoteAddress ??
     "unknown"
   )
