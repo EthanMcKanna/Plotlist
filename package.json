@@ -27,7 +27,7 @@
     "test": "TZ=UTC jest --runInBand",
     "test:watch": "TZ=UTC jest --watch",
     "check": "npm run typecheck && npm run lint && node scripts/check-expo-dependencies.mjs && npm run test",
-    "check:release": "npm run check && npm run audit:prod && npm run check:homepage",
+    "check:release": "npm run check && npm audit && npm run check:homepage",
     "smoke:prod": "node scripts/smoke-production.mjs"
   },
   "dependencies": {
@@ -139,6 +139,6 @@
     "@sentry/cli@2.55.0": true
   },
   "engines": {
-    "node": ">=22.13.0"
+    "node": ">=22.19.0"
   }
 }

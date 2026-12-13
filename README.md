@@ -54,7 +54,7 @@ Plotlist combines personal tracking, social discovery, and release planning for 
 
 ### Prerequisites
 
-- Node.js 22.13 or newer and npm (run installs with project postinstall scripts enabled)
+- Node.js 22.19 or newer and npm (run installs with project postinstall scripts enabled)
 - An Expo-compatible simulator/device environment
 - A Cloudflare account (Workers, D1, R2) — `wrangler` is a dev dependency
 - TMDB, Twilio, and Gemini credentials for the full feature set
