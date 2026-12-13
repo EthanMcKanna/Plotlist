@@ -13,6 +13,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { FlashList } from "../../components/FlashList";
@@ -241,6 +242,7 @@ function SearchScreenContent() {
   const hasProfile = Boolean(me?._id);
   const params = useLocalSearchParams();
   const inputRef = useRef<TextInput>(null);
+  const compactSort = useWindowDimensions().width < 360;
   const isDesktopWeb = useIsDesktopWeb();
   const accent = useAccent();
 
@@ -659,7 +661,10 @@ function SearchScreenContent() {
             />
 
             {catalogViewState.surface === "results" && (
-              <View className="mb-2 flex-row flex-wrap gap-2">
+              <View
+                className="mb-2 flex-row flex-wrap"
+                style={{ gap: compactSort ? 4 : 8 }}
+              >
                 {CATALOG_SORT_OPTIONS.map((option) => {
                   const isActive = option.key === sortKey;
                   return (
@@ -673,7 +678,9 @@ function SearchScreenContent() {
                       }}
                       accessibilityRole="button"
                       accessibilityState={{ selected: isActive }}
-                      className={`min-h-[42px] justify-center rounded-full border px-3 py-2 active:opacity-75 web:transition-colors ${
+                      className={`min-h-[44px] min-w-[44px] items-center justify-center rounded-full border py-2 active:opacity-75 web:transition-colors ${
+                        compactSort ? "grow px-1.5" : "px-3"
+                      } ${
                         isActive
                           ? "border-brand-400/50 bg-brand-500/15"
                           : "border-dark-border bg-dark-card hover:bg-dark-hover"

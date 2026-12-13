@@ -1163,6 +1163,7 @@ const styles = StyleSheet.create({
     fontSize: 17,
     height: 56,
     letterSpacing: 0.3,
+    minWidth: 0,
     paddingHorizontal: 16,
   },
 });

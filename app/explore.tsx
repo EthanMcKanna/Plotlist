@@ -280,7 +280,7 @@ export default function ExploreScreen() {
               placeholder="Filter categories"
               placeholderTextColor="#8993A6"
               accessibilityLabel="Filter categories"
-              className="ml-2 flex-1 py-2.5 text-[15px] text-text-primary"
+              className="ml-2 min-w-0 flex-1 py-2.5 text-[16px] text-text-primary"
               autoCorrect={false}
               autoCapitalize="none"
               // Desktop web: filtering is keyboard-first, so the field is

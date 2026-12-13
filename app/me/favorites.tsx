@@ -303,7 +303,7 @@ export default function FavoritesScreen() {
           <View className="min-h-[48px] flex-row items-center gap-2 rounded-2xl border border-dark-border bg-dark-card px-3 py-2.5">
             <Ionicons name="search" size={18} color="#8993A6" />
             <TextInput
-              className="flex-1 text-[16px] text-text-primary"
+              className="min-w-0 flex-1 text-[16px] text-text-primary"
               placeholder="Search shows..."
               placeholderTextColor="#8993A6"
               value={searchText}

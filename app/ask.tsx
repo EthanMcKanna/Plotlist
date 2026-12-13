@@ -974,7 +974,7 @@ export default function AskPlotlistScreen() {
             // it caps growth, and there the field should grow with the text.
             {...(Platform.OS === "web" ? { numberOfLines: 1 } : null)}
             // fontSize only — text-base's lineHeight misaligns iOS inputs.
-            className="flex-1 text-[16px] text-text-primary"
+            className="min-w-0 flex-1 text-[16px] text-text-primary"
             style={[
               styles.composerInput,
               // The frame's border is the focus treatment; without this the

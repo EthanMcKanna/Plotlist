@@ -88,7 +88,7 @@ export function TextField({
           autoFocus={autoFocus}
           returnKeyType={returnKeyType}
           onSubmitEditing={onSubmitEditing}
-          className={`flex-1 py-3 text-[16px] text-text-primary ${
+          className={`min-w-0 flex-1 py-3 text-[16px] text-text-primary ${
             prefix ? "pl-1 pr-4" : "px-4"
           } ${multiline ? "min-h-[96px]" : ""}`}
           style={multiline ? { textAlignVertical: "top" } : undefined}

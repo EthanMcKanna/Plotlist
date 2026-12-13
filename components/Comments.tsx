@@ -586,7 +586,7 @@ export function CommentComposer({
             }
             // text-[16px] keeps iOS from zooming the page on focus and matches
             // the app-wide input convention.
-            className="flex-1 text-[16px] leading-5 text-text-primary"
+            className="min-w-0 flex-1 text-[16px] leading-5 text-text-primary"
             style={{ height: inputHeight, marginVertical: 6, paddingVertical: 0 }}
           />
           <Pressable

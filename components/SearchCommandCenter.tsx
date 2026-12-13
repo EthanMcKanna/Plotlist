@@ -263,7 +263,7 @@ export function SearchCommandCenter({
           placeholder={copy.placeholder}
           placeholderTextColor="#8993A6"
           accessibilityLabel={copy.accessibilityLabel}
-          className="ml-2.5 flex-1 py-3 text-[16px] text-text-primary"
+          className="ml-2.5 min-w-0 flex-1 py-3 text-[16px] text-text-primary"
           // The frame's accent border is the focus treatment; without this the
           // browser draws its default ring on the inner <input> too, nesting a
           // second rectangle inside the rounded field.
