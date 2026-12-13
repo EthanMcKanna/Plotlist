@@ -519,7 +519,11 @@ function OpenLogWatchSheet({
           {!isEdit && scopes && scopes.length > 1 ? (
             <>
               <SectionLabel>What did you watch?</SectionLabel>
-              <HorizontalRail accessibilityLabel="Choose what you watched" contentContainerStyle={{ gap: 8 }}>
+              <HorizontalRail
+                sideControls
+                accessibilityLabel="Choose what you watched"
+                contentContainerStyle={{ gap: 8 }}
+              >
                 {scopes.map((entry) => (
                   <Chip
                     key={entry.key}

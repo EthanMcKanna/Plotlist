@@ -1,4 +1,4 @@
-import { memo, useMemo, useRef, useState } from "react";
+import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Platform, Pressable, type ScrollView, Text, View } from "react-native";
 import * as Haptics from "expo-haptics";
 import { Ionicons } from "@expo/vector-icons";
@@ -104,10 +104,22 @@ function EpisodeGuideComponent({
 
   const [selection, setSelection] = useState<{ number: number; page: number }>();
   const railRef = useRef<ScrollView>(null);
+  const selectedChip = useRef<View>(null);
   const target = selection?.number ?? initialPosition?.seasonNumber;
   const season = seasons.find((item) => item.season_number === target) ?? seasons[0];
   const number = season?.season_number;
   const details = seasonDetailsByNumber[number];
+
+  // A progress response can change the target without resizing any chip.
+  // Scroll only this strip, never the document or a manually chosen season.
+  useLayoutEffect(() => {
+    if (Platform.OS !== "web" || selection || !number) return;
+    const chip = selectedChip.current as unknown as HTMLElement | null;
+    const viewport = railRef.current?.getScrollableNode?.() as HTMLElement | undefined;
+    if (!chip || !viewport) return;
+    const left = chip.getBoundingClientRect().left - viewport.getBoundingClientRect().left;
+    viewport.scrollLeft = Math.max(0, viewport.scrollLeft + left - 48);
+  }, [number, selection, seasons.length]);
 
   // Only normalize the active season. Neither a progress change nor ratings
   // arriving for another season should reparse all the stills and air dates.
@@ -176,6 +188,7 @@ function EpisodeGuideComponent({
       {seasons.length > 1 ? (
         <View className="mt-3">
           <HorizontalRail
+            sideControls
             scrollRef={railRef}
             accessibilityLabel="Choose a season"
             contentContainerStyle={{ paddingHorizontal: 24, gap: 8 }}
@@ -185,7 +198,8 @@ function EpisodeGuideComponent({
               return (
                 <Pressable
                   key={item.season_number}
-                  onLayout={selected && !selection && item !== seasons[0] ? (event) => {
+                  ref={selected && Platform.OS === "web" ? selectedChip : undefined}
+                  onLayout={Platform.OS !== "web" && selected && !selection && item !== seasons[0] ? (event) => {
                     railRef.current?.scrollTo({
                       x: Math.max(0, event.nativeEvent.layout.x - 48),
                       animated: false,
