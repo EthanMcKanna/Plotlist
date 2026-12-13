@@ -64,8 +64,14 @@ describeSqlite("RPC read budgets", () => {
     const preview = (facetKeys: string[]) => actionHandlers["embeddings:getFacetPreviews"]({
       req, args: { facetKeys },
     }) as Promise<Array<{ key: string; posters: string[] }>>;
+    // node:sqlite accepts far more compound terms than production D1.
+    initDb(createD1Binding(sqlite, stats, (sql, rows) => {
+      expect(sql.match(/\bunion\b/gi)?.length ?? 0).toBeLessThan(5);
+      expect(rows.length).toBeLessThanOrEqual(keys.length * 15);
+    }));
     const results = await preview(keys);
     expect(stats.statements).toBe(1);
+    initDb(createD1Binding(sqlite, stats));
     expect(results.map((row) => row.key)).toEqual(keys);
     expect(results[0].posters).toEqual([]);
     const page: any = await actionHandlers["embeddings:getFacetShows"]({
