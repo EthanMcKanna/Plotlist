@@ -30,6 +30,59 @@ function episode(overrides: Partial<Record<string, unknown>> = {}) {
   };
 }
 
+describe("viewing periods and comparisons", () => {
+  it("uses local days for both 30-day windows, including the year boundary", () => {
+    const now = Date.parse("2026-12-31T18:55:00Z"); // Jan 1, 00:25 local
+    const midnight = now - 25 * 60_000;
+    const offsets = [0, -1, -29 * DAY, -29 * DAY - 1, -59 * DAY, -59 * DAY - 1];
+    const stats = buildWatchInsights({
+      now, utcOffsetMinutes: 330, shows: [SHOW],
+      episodes: offsets.map((offset, i) => episode({ episodeNumber: i + 1, watchedAt: midnight + offset })),
+    });
+    const p = stats.periods!;
+    expect(p.recent).toMatchObject({ episodes: 3, activeDays: 3, estimatedEpisodes: 3 });
+    expect(p.previous.episodes).toBe(2);
+    expect(p.year.episodes).toBe(1);
+    expect(p.lifetime?.episodes).toBe(6);
+    expect(p.yearMonths.map(m => m.key)).toEqual(["2027-01"]);
+    expect(p.intervals.map(bucket => bucket.episodes)).toEqual([1, 0, 0, 0, 0, 2]);
+    expect(p.intervals[0].start).toBe("2026-12-03");
+    expect(p.intervals[5].end).toBe("2027-01-01");
+    const free = redactAllTimeInsights(stats);
+    expect(free.periods).not.toHaveProperty("lifetime");
+    expect(free.periods?.recent).toEqual(p.recent);
+    expect(free.periods?.year).toEqual(p.year);
+    expect(stats.periods?.lifetime).toBeDefined();
+  });
+
+  it("orders by watch time, counts active days per show and keeps one canonical mark", () => {
+    const other = { ...SHOW, id: "show_2", title: "Second", externalId: "2" };
+    const stats = buildWatchInsights({
+      now: NOW, shows: [SHOW, other],
+      episodes: [
+        episode({ episodeNumber: 1, watchedAt: NOW - DAY * 31 }),
+        episode({ episodeNumber: 1 }), episode({ episodeNumber: 2 }),
+        episode({ episodeNumber: 3, watchedAt: NOW }), episode({ episodeNumber: 4, watchedAt: NOW }),
+        episode({ showId: other.id, watchedAt: NOW }),
+      ],
+      seasonRuntimes: [
+        { externalId: SHOW.externalId, seasonNumber: 1,
+          episodes: [1, 2, 3, 4].map(episodeNumber => ({ episodeNumber, runtime: 15 })) },
+        { externalId: other.externalId, seasonNumber: 1, episodes: [{ episodeNumber: 1, runtime: 90 }] },
+      ],
+    });
+    const p = stats.periods!;
+    expect(p.recent).toMatchObject({ episodes: 5, activeDays: 2, minutes: 150, estimatedEpisodes: 0 });
+    expect(p.previous.episodes).toBe(0);
+    expect(p.recent.series).toMatchObject([
+      { showId: other.id, share: 60, minutesPerEpisode: 90, activeDays: 1, episodesPerDay: 1 },
+      { showId: SHOW.id, share: 40, minutesPerEpisode: 15, activeDays: 2, episodesPerDay: 2 },
+    ]);
+    expect(p.recent.biggestBinge).toMatchObject({ episodes: 4, days: 2, showId: SHOW.id });
+    expect(stats.yearToDate.topShows[0].showId).toBe(SHOW.id);
+  });
+});
+
 describe("buildWatchInsights", () => {
   it("splits watches in one UTC hour at the local New Year and uses the series median", () => {
     const now = Date.parse("2026-12-31T18:55:00Z");

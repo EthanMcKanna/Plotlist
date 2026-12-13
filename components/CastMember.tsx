@@ -55,7 +55,7 @@ export const CastMember = memo(function CastMember({
       >
         {name}
       </Text>
-      <Text className="text-xs text-text-tertiary" numberOfLines={2}>
+      <Text className="mt-1 text-[13px] leading-[17px] text-text-secondary" numberOfLines={2}>
         {role}
       </Text>
     </>

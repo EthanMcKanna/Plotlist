@@ -28,7 +28,7 @@ export function SecondaryButton({
       surfaceStyle={styles.surface}
       contentStyle={styles.content}
     >
-      <Text className="text-base font-semibold text-text-secondary">{label}</Text>
+      <Text className="text-center text-base font-semibold text-text-primary">{label}</Text>
     </GlassPressable>
   );
 }
@@ -37,11 +37,11 @@ const styles = StyleSheet.create({
   content: {
     alignItems: "center",
     justifyContent: "center",
-    minHeight: 46,
+    minHeight: 50,
     paddingHorizontal: 20,
     paddingVertical: 10,
   },
   surface: {
-    minHeight: 46,
+    minHeight: 50,
   },
 });

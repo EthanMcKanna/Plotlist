@@ -1,24 +1,15 @@
-import { memo, useMemo } from "react";
-import {
-  ActivityIndicator,
-  Platform,
-  Pressable,
-  Text,
-  View,
-} from "react-native";
+import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Platform, Pressable, type ScrollView, Text, View } from "react-native";
 import * as Haptics from "expo-haptics";
 import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
 
 import { useAccent } from "../lib/appearanceStore";
-import {
-  INITIAL_VISIBLE_SEASONS,
-  getSeasonToggleLabel,
-  type SeasonLoadState,
-} from "../lib/seasonGuide";
+import { EPISODES_PER_PAGE, episodePage, type GuidePosition, type SeasonLoadState } from "../lib/seasonGuide";
+import { useIsWideLayout } from "../lib/webLayout";
+import { formatAirDate } from "../lib/format";
 import { resizeTmdbImageUrl } from "../lib/tmdbImages";
 import { HorizontalRail } from "./HorizontalRail";
-import { GlassPressable, GlassSurface } from "./NativeGlass";
 import { ImdbLogo } from "./ImdbBadge";
 import { ShimmerBlock } from "./ShowDetailSkeleton";
 
@@ -55,7 +46,7 @@ type EpisodeGuideImdbSeason = {
 
 type EpisodeGuideProps = {
   seasons: EpisodeGuideSeason[];
-  visibleSeasonCount: number;
+  initialPosition?: GuidePosition | null;
   seasonDetailsByNumber: Record<number, { episodes?: EpisodeGuideEpisode[] } | undefined>;
   seasonLoadStateByNumber: Record<number, SeasonLoadState | undefined>;
   seasonLoadErrorByNumber: Record<number, string | undefined>;
@@ -68,7 +59,7 @@ type EpisodeGuideProps = {
   episodeLogCounts?: Map<string, number>;
   myEpisodeRatingMap: Map<string, { rating: number; reviewText?: string }>;
   isEpisodeAvailable: (airDate?: string | null) => boolean;
-  onLoadMoreSeasons: () => void;
+  onRequestSeason: (seasonNumber: number) => void;
   onRetrySeason: (seasonNumber: number) => void;
   onMarkSeasonWatched: (
     seasonNumber: number,
@@ -76,11 +67,7 @@ type EpisodeGuideProps = {
   ) => void;
   onUnmarkSeasonWatched: (seasonNumber: number) => void;
   onToggleEpisode: (seasonNumber: number, episode: EpisodeGuideEpisode) => void;
-  onSelectEpisode: (
-    seasonName: string,
-    seasonNumber: number,
-    episode: EpisodeGuideEpisode,
-  ) => void;
+  onSelectEpisode: (seasonName: string, seasonNumber: number, episode: EpisodeGuideEpisode) => void;
 };
 
 function tmdbImageUrl(path: unknown, size = "original") {
@@ -95,7 +82,7 @@ function tmdbImageUrl(path: unknown, size = "original") {
 
 function EpisodeGuideComponent({
   seasons,
-  visibleSeasonCount,
+  initialPosition,
   seasonDetailsByNumber,
   seasonLoadStateByNumber,
   seasonLoadErrorByNumber,
@@ -105,7 +92,7 @@ function EpisodeGuideComponent({
   episodeLogCounts,
   myEpisodeRatingMap,
   isEpisodeAvailable,
-  onLoadMoreSeasons,
+  onRequestSeason,
   onRetrySeason,
   onMarkSeasonWatched,
   onUnmarkSeasonWatched,
@@ -113,576 +100,386 @@ function EpisodeGuideComponent({
   onSelectEpisode,
 }: EpisodeGuideProps) {
   const accent = useAccent();
+  const wide = useIsWideLayout();
 
-  const visibleSeasons = useMemo(
-    () => seasons.slice(0, visibleSeasonCount),
-    [seasons, visibleSeasonCount],
-  );
+  const [selection, setSelection] = useState<{ number: number; page: number }>();
+  const railRef = useRef<ScrollView>(null);
+  const selectedChip = useRef<View>(null);
+  const target = selection?.number ?? initialPosition?.seasonNumber;
+  const season = seasons.find((item) => item.season_number === target) ?? seasons[0];
+  const number = season?.season_number;
+  const details = seasonDetailsByNumber[number];
 
-  // Per-season derivations are layered so cheap prop churn stays cheap:
-  // toggling an episode (watchedEpisodeSet) only recounts, and IMDb ratings
-  // arriving only rebuilds the rating maps — neither re-runs the episode
-  // normalization (map/filter/Date parsing) below.
-  const seasonRows = useMemo(
+  // A progress response can change the target without resizing any chip.
+  // Scroll only this strip, never the document or a manually chosen season.
+  useLayoutEffect(() => {
+    if (Platform.OS !== "web" || selection || !number) return;
+    const chip = selectedChip.current as unknown as HTMLElement | null;
+    const viewport = railRef.current?.getScrollableNode?.() as HTMLElement | undefined;
+    if (!chip || !viewport) return;
+    const left = chip.getBoundingClientRect().left - viewport.getBoundingClientRect().left;
+    viewport.scrollLeft = Math.max(0, viewport.scrollLeft + left - 48);
+  }, [number, selection, seasons.length]);
+
+  // Only normalize the active season. Neither a progress change nor ratings
+  // arriving for another season should reparse all the stills and air dates.
+  const episodes = useMemo(
     () =>
-      visibleSeasons.map((season) => {
-        const details = seasonDetailsByNumber[season.season_number];
-        const episodes = (details?.episodes ?? []).map((episode) => {
-          const airDate = episode.airDate ?? episode.air_date ?? null;
-          const stillPath =
-            episode.stillPath ?? tmdbImageUrl(episode.still_path, "w780");
-          return {
-            ...episode,
-            airDate,
-            episodeNumber: episode.episodeNumber ?? episode.episode_number,
-            stillPath,
-            // The 144pt card decodes ~7x fewer pixels at w300; the episode
-            // sheet keeps reading the full-size stillPath.
-            cardStillUri: resizeTmdbImageUrl(stillPath, "w300"),
-            isAvailable: isEpisodeAvailable(airDate),
-            voteAverage: episode.voteAverage ?? episode.vote_average ?? 0,
-            voteCount: episode.voteCount ?? episode.vote_count ?? 0,
-          };
-        });
-        const availableEpisodes = episodes.filter(
-          (episode) => episode.isAvailable,
-        );
+      (details?.episodes ?? []).map((episode) => {
+        const airDate = episode.airDate ?? episode.air_date ?? null;
+        const stillPath = episode.stillPath ?? tmdbImageUrl(episode.still_path, "w780");
         return {
-          season,
-          details,
-          episodes,
-          availableEpisodes,
-          seasonPosterPath:
-            season.posterPath ?? tmdbImageUrl(season.poster_path, "w342"),
-          // Date-only strings parse as UTC midnight; read the year straight
-          // off the text so a Jan 1 premiere doesn't read as last year west
-          // of UTC.
-          seasonYear:
-            season.air_date && /^\d{4}/.test(season.air_date)
-              ? Number(season.air_date.slice(0, 4))
-              : null,
+          ...episode,
+          airDate,
+          episodeNumber: episode.episodeNumber ?? episode.episode_number,
+          stillPath,
+          // Use a thumbnail in the row. The episode
+          // sheet keeps reading the full-size stillPath.
+          cardStillUri: resizeTmdbImageUrl(stillPath, "w300"),
+          isAvailable: isEpisodeAvailable(airDate),
+          voteAverage: episode.voteAverage ?? episode.vote_average ?? 0,
+          voteCount: episode.voteCount ?? episode.vote_count ?? 0,
         };
       }),
-    [isEpisodeAvailable, seasonDetailsByNumber, visibleSeasons],
+    [details, isEpisodeAvailable],
+  );
+  const available = useMemo(() => episodes.filter((e) => e.isAvailable), [episodes]);
+  const imdb = imdbSeasonRatings?.[number];
+  const ratings = useMemo(
+    () => new Map(imdb?.episodes.map((e) => [e.episodeNumber, e.rating])),
+    [imdb],
   );
 
-  const watchedCountBySeason = useMemo(() => {
-    const counts = new Map<number, number>();
-    for (const row of seasonRows) {
-      let watched = 0;
-      for (const episode of row.availableEpisodes) {
-        if (
-          watchedEpisodeSet.has(
-            `S${row.season.season_number}E${episode.episodeNumber}`,
-          )
-        ) {
-          watched += 1;
-        }
-      }
-      counts.set(row.season.season_number, watched);
-    }
-    return counts;
-  }, [seasonRows, watchedEpisodeSet]);
+  if (!season) return null;
 
-  const imdbEpisodeRatingsBySeason = useMemo(() => {
-    const maps = new Map<number, Map<number, number>>();
-    for (const [seasonNumber, imdbSeason] of Object.entries(
-      imdbSeasonRatings ?? {},
-    )) {
-      maps.set(
-        Number(seasonNumber),
-        new Map(
-          (imdbSeason?.episodes ?? []).map((entry) => [
-            entry.episodeNumber,
-            entry.rating,
-          ]),
-        ),
-      );
-    }
-    return maps;
-  }, [imdbSeasonRatings]);
-
-  if (seasons.length === 0) {
-    return null;
-  }
-
-  const hasMore = seasons.length > INITIAL_VISIBLE_SEASONS;
+  const watched = available.filter((e) =>
+    watchedEpisodeSet.has(`S${number}E${e.episodeNumber}`),
+  ).length;
+  const complete = available.length > 0 && watched === available.length;
+  const state = seasonLoadStateByNumber[number] ?? "idle";
+  const poster = season.posterPath ?? tmdbImageUrl(season.poster_path, "w342");
+  const seasonAction = `${complete ? "Unmark" : "Mark"} ${season.name} watched`;
+  const initialIndex = !selection && number === initialPosition?.seasonNumber
+    ? episodes.findIndex((e) => e.episodeNumber === initialPosition.episodeNumber)
+    : 0;
+  const { page, start, end, pages } = episodePage(
+    episodes.length,
+    selection?.number === number ? selection.page : Math.floor(initialIndex / EPISODES_PER_PAGE),
+  );
+  const count = episodes.length || season.episode_count || 0;
+  // A manual jump avoids unexpectedly moving the page under a tap when
+  // marking the last unwatched episode in a batch.
+  const nextIndex =
+    isAuthenticated && watched > 0 && !complete
+      ? episodes.findIndex(
+          (e) => e.isAvailable && !watchedEpisodeSet.has(`S${number}E${e.episodeNumber}`),
+        )
+      : -1;
+  const nextPage = Math.floor(nextIndex / EPISODES_PER_PAGE);
 
   return (
-    <View className="mt-10">
-      <View className="px-6">
-        <Text
-          className="text-xs font-bold uppercase text-text-tertiary"
-          style={{ letterSpacing: 1.5 }}
-        >
-          Episode Guide
-        </Text>
-        <Text className="mt-2 text-sm text-text-secondary" style={{ lineHeight: 21 }}>
-          Browse episodes by season.
-        </Text>
-      </View>
-
-      <View className="mt-4 gap-10">
-        {seasonRows.map(({
-          season,
-          details,
-          episodes,
-          availableEpisodes,
-          seasonPosterPath,
-          seasonYear,
-        }) => {
-          const watchedInSeason =
-            watchedCountBySeason.get(season.season_number) ?? 0;
-          const totalEpisodeCount =
-            availableEpisodes.length > 0
-              ? availableEpisodes.length
-              : episodes.length > 0
-                ? 0
-                : season.episode_count ?? 0;
-          const allWatched =
-            availableEpisodes.length > 0 &&
-            watchedInSeason === availableEpisodes.length;
-          const hasAvailableEpisodes = availableEpisodes.length > 0;
-          const loadState = seasonLoadStateByNumber[season.season_number] ?? "idle";
-          const isLoading =
-            loadState === "loading" || (loadState === "idle" && details === undefined);
-          const hasLoadError = loadState === "error" && details === undefined;
-          const imdbSeason = imdbSeasonRatings?.[season.season_number];
-          const imdbSeasonLoading = imdbSeason === undefined;
-          const imdbEpisodeRatingByNumber = imdbEpisodeRatingsBySeason.get(
-            season.season_number,
-          );
-
-          return (
-            <View key={season.id}>
-              <View className="mb-3 flex-row gap-3 px-6">
-                {seasonPosterPath ? (
-                  <Image
-                    source={{ uri: seasonPosterPath }}
-                    style={{
-                      width: 54,
-                      height: 81,
-                      borderRadius: 8,
-                      backgroundColor: "#1C2028",
-                    }}
-                    contentFit="cover"
-                    transition={200}
-                  />
-                ) : (
-                  <View
-                    style={{
-                      width: 54,
-                      height: 81,
-                      borderRadius: 8,
-                      backgroundColor: "#1C2028",
-                    }}
-                    className="items-center justify-center"
-                  >
-                    <Ionicons name="albums-outline" size={22} color="#5A6070" />
-                  </View>
-                )}
-
-                <View className="min-w-0 flex-1 justify-center">
-                  <View className="flex-row items-center gap-3">
-                    <Text
-                      className="shrink text-xs font-bold uppercase tracking-widest"
-                      numberOfLines={2}
-                      style={{ color: allWatched ? accent.ramp[500] : "#5A6070" }}
-                    >
-                      {season.name}
-                    </Text>
-                    <View
-                      className="h-px flex-1"
-                      style={{
-                        backgroundColor: allWatched
-                          ? accent.rgba(500, 0.2)
-                          : "rgba(42, 46, 56, 0.8)",
-                      }}
-                    />
-                    {episodes.length > 0 && isAuthenticated ? (
-                      <Pressable
-                        className="web:transition-opacity active:opacity-60 hover:opacity-80"
-                        disabled={!hasAvailableEpisodes}
-                        style={{ opacity: hasAvailableEpisodes ? 1 : 0.45 }}
-                        accessibilityRole="button"
-                        accessibilityLabel={
-                          allWatched
-                            ? `Unmark ${season.name} watched`
-                            : `Mark ${season.name} watched`
-                        }
-                        {...(Platform.OS === "web"
-                          ? {
-                              title: allWatched
-                                ? `Unmark ${season.name} watched`
-                                : `Mark ${season.name} watched`,
-                            }
-                          : null)}
-                        onPress={() => {
-                          if (!hasAvailableEpisodes) {
-                            return;
-                          }
-                          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-                          if (allWatched) {
-                            onUnmarkSeasonWatched(season.season_number);
-                            return;
-                          }
-                          onMarkSeasonWatched(
-                            season.season_number,
-                            availableEpisodes.map((episode) => ({
-                              episodeNumber: episode.episodeNumber,
-                              title: episode.name,
-                            })),
-                          );
-                        }}
-                      >
-                        <Ionicons
-                          name={allWatched ? "checkmark-circle" : "checkmark-circle-outline"}
-                          size={20}
-                          color={
-                            !hasAvailableEpisodes
-                              ? "#404654"
-                              : allWatched
-                                ? accent.ramp[500]
-                                : "#5A6070"
-                          }
-                        />
-                      </Pressable>
-                    ) : null}
-                  </View>
-
-                  <View className="mt-2 flex-row flex-wrap items-center gap-2">
-                    {episodes.length > 0 && isAuthenticated ? (
-                      <GlassSurface
-                        radius={999}
-                        variant="surface"
-                        fallbackColor={
-                          allWatched
-                            ? accent.rgba(500, 0.14)
-                            : "rgba(255,255,255,0.04)"
-                        }
-                        borderColor={
-                          allWatched
-                            ? accent.rgba(500, 0.24)
-                            : "rgba(255,255,255,0.07)"
-                        }
-                        contentStyle={{ paddingHorizontal: 8, paddingVertical: 2 }}
-                      >
-                        <Text
-                          className="text-xs font-medium"
-                          style={{
-                            color: allWatched ? accent.ramp[400] : "#5A6070",
-                          }}
-                        >
-                          {allWatched
-                            ? "Complete"
-                            : hasAvailableEpisodes
-                              ? `${watchedInSeason}/${totalEpisodeCount}`
-                              : "Upcoming"}
-                        </Text>
-                      </GlassSurface>
-                    ) : (
-                      <GlassSurface
-                        radius={999}
-                        variant="surface"
-                        fallbackColor="rgba(255,255,255,0.04)"
-                        borderColor="rgba(255,255,255,0.07)"
-                        contentStyle={{ paddingHorizontal: 8, paddingVertical: 2 }}
-                      >
-                        <Text className="text-xs font-medium text-text-tertiary">
-                          {totalEpisodeCount} eps
-                        </Text>
-                      </GlassSurface>
-                    )}
-                    {imdbSeasonLoading ? (
-                      <ShimmerBlock width={52} height={14} radius={7} />
-                    ) : imdbSeason?.averageRating != null ? (
-                      <View className="flex-row items-center gap-1">
-                        <ImdbLogo height={12} />
-                        <Text className="text-xs font-semibold text-text-secondary">
-                          {imdbSeason.averageRating.toFixed(1)}
-                        </Text>
-                      </View>
-                    ) : null}
-                    {seasonYear ? (
-                      <Text className="text-xs text-text-tertiary">
-                        {seasonYear}
-                      </Text>
-                    ) : null}
-                    {episodes.length > 0 && isAuthenticated ? (
-                      <Text className="text-xs text-text-tertiary">
-                        {totalEpisodeCount} episodes
-                      </Text>
-                    ) : null}
-                  </View>
-                </View>
-              </View>
-
-              {episodes.length > 0 && isAuthenticated && totalEpisodeCount > 0 && (watchedInSeason > 0 || allWatched) ? (
-                <View
-                  className="mx-6 mb-3 h-1 overflow-hidden rounded-full"
-                  style={{
-                    backgroundColor: allWatched
-                      ? accent.rgba(500, 0.15)
-                      : "#1E2028",
+    <View className="mt-8">
+      <Text
+        accessibilityRole="header"
+        className="px-6 text-xl font-bold tracking-tight text-text-primary"
+      >
+        Episodes
+      </Text>
+      {seasons.length > 1 ? (
+        <View className="mt-1">
+          <HorizontalRail
+            sideControls
+            scrollRef={railRef}
+            accessibilityLabel="Choose a season"
+            contentContainerStyle={{ paddingHorizontal: 24, gap: 20 }}
+          >
+            {seasons.map((item) => {
+              const selected = item.season_number === number;
+              return (
+                <Pressable
+                  key={item.season_number}
+                  ref={selected && Platform.OS === "web" ? selectedChip : undefined}
+                  onLayout={Platform.OS !== "web" && selected && !selection && item !== seasons[0] ? (event) => {
+                    railRef.current?.scrollTo({
+                      x: Math.max(0, event.nativeEvent.layout.x - 48),
+                      animated: false,
+                    });
+                  } : undefined}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  accessibilityLabel={item.name}
+                  className="min-h-[44px] justify-center py-2 active:opacity-70 hover:opacity-80"
+                  style={{ borderBottomWidth: 2, borderBottomColor: selected ? accent.ramp[400] : "transparent" }}
+                  onPress={() => {
+                    if (selected) return;
+                    Haptics.selectionAsync();
+                    setSelection({ number: item.season_number, page: 0 });
+                    onRequestSeason(item.season_number);
                   }}
                 >
-                  <View
-                    className="h-full rounded-full"
-                    style={{
-                      width: `${(watchedInSeason / totalEpisodeCount) * 100}%`,
-                      backgroundColor: accent.ramp[500],
-                    }}
-                  />
+                  <Text
+                    className="text-sm font-semibold"
+                    style={{ color: selected ? "#F1F3F7" : "#9BA1B0" }}
+                  >
+                    {item.name}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </HorizontalRail>
+        </View>
+      ) : null}
+
+      <View className="mx-6 mt-4">
+        <View className="flex-row items-center gap-3">
+          {poster ? (
+            <Image
+              source={{ uri: poster }}
+              recyclingKey={poster}
+              style={{ width: 48, height: 72, borderRadius: 8 }}
+              contentFit="cover"
+            />
+          ) : null}
+          <View className="flex-1 gap-1.5">
+            <View className="flex-row flex-wrap items-center gap-2">
+              <Text className="text-base font-bold text-text-primary">{season.name}</Text>
+              {imdb?.averageRating != null ? (
+                <View className="flex-row items-center gap-1">
+                  <ImdbLogo height={12} />
+                  <Text className="text-xs font-semibold text-text-secondary">
+                    {imdb.averageRating.toFixed(1)}
+                  </Text>
                 </View>
               ) : null}
+            </View>
+            <Text className="text-[13px] text-text-secondary">
+              {[
+                season.air_date?.slice(0, 4),
+                isAuthenticated && available.length > 0
+                  ? `${watched} of ${available.length} watched`
+                  : `${count} ${count === 1 ? "episode" : "episodes"}`,
+              ]
+                .filter(Boolean)
+                .join("  ·  ")}
+            </Text>
+            {isAuthenticated && available.length > 0 ? (
+              <View className="mt-1 h-1 overflow-hidden rounded-full bg-dark-border">
+                <View
+                  className="h-full rounded-full bg-brand-400"
+                  style={{ width: `${(100 * watched) / available.length}%` }}
+                />
+              </View>
+            ) : null}
+          </View>
+          {isAuthenticated && available.length > 0 ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={seasonAction}
+              {...(Platform.OS === "web" ? { title: seasonAction } : {})}
+              className="h-11 w-11 items-center justify-center active:opacity-60 hover:opacity-75"
+              onPress={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                if (complete) onUnmarkSeasonWatched(number);
+                else
+                  onMarkSeasonWatched(
+                    number,
+                    available.map((e) => ({ episodeNumber: e.episodeNumber, title: e.name })),
+                  );
+              }}
+            >
+              <Ionicons
+                name={complete ? "checkmark-done-circle" : "checkmark-done-circle-outline"}
+                size={26}
+                color={complete ? accent.ramp[400] : "#ABB4C5"}
+              />
+            </Pressable>
+          ) : null}
+        </View>
+        {pages > 1 ? (
+          <View className="mt-3 flex-row items-center justify-between border-y border-dark-border/60">
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Previous episodes"
+              disabled={page === 0}
+              onPress={() => setSelection({ number, page: page - 1 })}
+              className="h-11 w-11 items-center justify-center active:opacity-60"
+            >
+              <Ionicons
+                name="chevron-back"
+                size={20}
+                color={page === 0 ? "#596172" : accent.ramp[400]}
+              />
+            </Pressable>
+            <Text className="shrink text-center text-sm font-medium tabular-nums text-text-secondary">
+              {start + 1}–{end} of {episodes.length}
+            </Text>
+            {nextIndex >= 0 && nextPage !== page ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Jump to first unwatched episode, E${episodes[nextIndex].episodeNumber}`}
+                className="min-h-[44px] shrink justify-center px-2 active:opacity-70"
+                onPress={() => setSelection({ number, page: nextPage })}
+              >
+                <Text className="text-[13px] font-semibold text-brand-300">
+                  Go to E{episodes[nextIndex].episodeNumber}
+                </Text>
+              </Pressable>
+            ) : null}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Next episodes"
+              disabled={page === pages - 1}
+              onPress={() => setSelection({ number, page: page + 1 })}
+              className="h-11 w-11 items-center justify-center active:opacity-60"
+            >
+              <Ionicons
+                name="chevron-forward"
+                size={20}
+                color={page === pages - 1 ? "#596172" : accent.ramp[400]}
+              />
+            </Pressable>
+          </View>
+        ) : null}
 
-              {isLoading ? (
-                <View className="items-center justify-center py-12">
-                  <ActivityIndicator color={accent.ramp[400]} size="small" />
-                  <Text className="mt-2 text-sm text-text-tertiary">
-                    Loading episodes...
-                  </Text>
-                </View>
-              ) : hasLoadError ? (
-                <View className="items-center px-6 py-8">
-                  <Text className="text-center text-sm text-text-tertiary">
-                    {seasonLoadErrorByNumber[season.season_number] ??
-                      "Couldn't load episodes for this season."}
-                  </Text>
-                  <GlassPressable
-                    radius={10}
-                    variant="tinted"
-                    style={{ marginTop: 16 }}
-                    contentStyle={{ paddingHorizontal: 16, paddingVertical: 8 }}
+        {!details && state === "error" ? (
+          <View className="mt-4 items-start">
+            <Text className="text-sm text-text-secondary">
+              {seasonLoadErrorByNumber[number] ?? "Couldn't load episodes for this season."}
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              className="min-h-[44px] justify-center"
+              onPress={() => onRetrySeason(number)}
+            >
+              <Text className="font-semibold text-brand-400">Retry</Text>
+            </Pressable>
+          </View>
+        ) : !details && state !== "loaded" ? (
+          <View className="mt-4 gap-4" accessibilityLabel="Loading episodes">
+            {[0, 1, 2].map((i) => (
+              <ShimmerBlock key={i} width="100%" height={62} radius={10} />
+            ))}
+          </View>
+        ) : !episodes.length ? (
+          <Text className="mt-4 text-sm text-text-secondary">No episodes found for this season.</Text>
+        ) : (
+          <View className={wide ? "mt-2 flex-row flex-wrap justify-between" : "mt-2"}>
+            {episodes.slice(start, end).map((episode) => {
+              const key = `S${number}E${episode.episodeNumber}`;
+              const checked = watchedEpisodeSet.has(key);
+              const toggleLabel = `${checked ? "Unmark" : "Mark"} ${key} watched`;
+              const myRating = myEpisodeRatingMap.get(key)?.rating;
+              const rating = ratings.get(episode.episodeNumber);
+              const logs = episodeLogCounts?.get(key) ?? 0;
+              const date =
+                episode.airDate && Number.isFinite(Date.parse(episode.airDate))
+                  ? formatAirDate(episode.airDate)
+                  : null;
+              return (
+                <View
+                  key={key}
+                  className="flex-row items-center border-b border-dark-border/60"
+                  style={wide ? { width: "48%" } : undefined}
+                >
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Open ${key}: ${episode.name}`}
+                    accessibilityHint={
+                      episodes[nextIndex] === episode ? "First unwatched episode" : undefined
+                    }
+                    className="flex-1 flex-row items-center gap-3 py-3.5 active:opacity-70 hover:opacity-80"
                     onPress={() => {
                       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                      onRetrySeason(season.season_number);
+                      onSelectEpisode(season.name, number, episode);
                     }}
                   >
-                    <Text className="text-sm font-semibold text-text-secondary">Retry</Text>
-                  </GlassPressable>
-                </View>
-              ) : episodes.length > 0 ? (
-                <HorizontalRail
-                  contentContainerStyle={{
-                    paddingHorizontal: 24,
-                    gap: 14,
-                    paddingRight: 24,
-                  }}
-                >
-                  {episodes.map((episode) => {
-                    const stillPath = episode.cardStillUri ?? null;
-                    const imdbRating =
-                      imdbEpisodeRatingByNumber?.get(episode.episodeNumber)?.toFixed(1) ??
-                      null;
-                    const episodeKey = `S${season.season_number}E${episode.episodeNumber}`;
-                    const isWatched = watchedEpisodeSet.has(episodeKey);
-                    const isAvailable = episode.isAvailable;
-                    const myRatingData = myEpisodeRatingMap.get(episodeKey);
-                    const logCount = episodeLogCounts?.get(episodeKey) ?? 0;
-
-                    return (
-                      <Pressable
-                        key={episode.id}
-                        className="web:transition-opacity active:opacity-80 hover:opacity-90"
-                        style={{ width: 144 }}
-                        // Web: the card contains the watched-toggle button, and
-                        // HTML forbids nested <button> elements — keep the
-                        // RNW default (focusable div) there.
-                        accessibilityRole={
-                          Platform.OS === "web" ? undefined : "button"
-                        }
-                        // Web only: an aria-label for the card link. Native
-                        // keeps VoiceOver's derived announcement (title, air
-                        // date, meta) instead of overriding it.
-                        accessibilityLabel={
-                          Platform.OS === "web"
-                            ? `Open ${episodeKey}: ${episode.name}`
-                            : undefined
-                        }
-                        onPress={() => {
-                          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                          onSelectEpisode(season.name, season.season_number, episode);
-                        }}
+                    {episode.cardStillUri ? (
+                      <Image
+                        source={{ uri: episode.cardStillUri }}
+                        recyclingKey={episode.cardStillUri}
+                        contentFit="cover"
+                        style={{ width: "30%", maxWidth: 168, aspectRatio: 16 / 9, borderRadius: 8 }}
+                      />
+                    ) : (
+                      <Text
+                        className="text-center text-[22px] font-semibold tabular-nums"
+                        style={{ minWidth: 38, color: episodes[nextIndex] === episode ? accent.ramp[400] : "#9BA1B0" }}
                       >
-                        <View
-                          className="overflow-hidden rounded-xl border bg-dark-card"
-                          style={{
-                            width: 144,
-                            height: 180,
-                            borderColor: isWatched
-                              ? accent.rgba(500, 0.35)
-                              : "rgba(42, 46, 56, 0.8)",
-                          }}
-                        >
-                          <View>
-                            {stillPath ? (
-                              <Image
-                                source={{ uri: stillPath }}
-                                recyclingKey={stillPath}
-                                style={{
-                                  width: 144,
-                                  height: 81,
-                                  borderRadius: 0,
-                                  opacity: isWatched ? 0.55 : isAvailable ? 1 : 0.7,
-                                }}
-                                contentFit="cover"
-                                transition={200}
-                              />
-                            ) : (
-                              <View
-                                className="items-center justify-center bg-dark-elevated"
-                                style={{ width: 144, height: 81 }}
-                              >
-                                <Ionicons name="tv-outline" size={24} color="#5A6070" />
-                              </View>
-                            )}
-                            {logCount >= 2 ? (
-                              <View
-                                className="absolute bottom-1.5 left-1.5 flex-row items-center gap-1 rounded-full px-1.5 py-0.5"
-                                style={{ backgroundColor: "rgba(0,0,0,0.62)" }}
-                              >
-                                <Ionicons name="repeat" size={9} color={accent.ramp[300]} />
-                                <Text className="text-[9px] font-bold" style={{ color: accent.ramp[300] }}>
-                                  ×{logCount}
-                                </Text>
-                              </View>
-                            ) : null}
-                            {isAuthenticated && isAvailable ? (
-                              <GlassPressable
-                                radius={11}
-                                variant={isWatched ? "accent" : "tinted"}
-                                fallbackColor={
-                                  isWatched
-                                    ? accent.rgba(500, 0.82)
-                                    : "rgba(0,0,0,0.44)"
-                                }
-                                tintColor={isWatched ? accent.rgba(500, 0.18) : "rgba(255,255,255,0.08)"}
-                                style={{
-                                  position: "absolute",
-                                  right: 4,
-                                  top: 4,
-                                }}
-                                surfaceStyle={{ height: 22, width: 22 }}
-                                contentStyle={{
-                                  alignItems: "center",
-                                  height: 22,
-                                  justifyContent: "center",
-                                  width: 22,
-                                }}
-                                accessibilityRole="button"
-                                accessibilityLabel={
-                                  isWatched
-                                    ? `Unmark ${episodeKey} watched`
-                                    : `Mark ${episodeKey} watched`
-                                }
-                                // Pointer targets get a little extra reach on
-                                // web; touch hit areas are unchanged.
-                                {...(Platform.OS === "web"
-                                  ? {
-                                      title: isWatched
-                                        ? `Unmark ${episodeKey} watched`
-                                        : `Mark ${episodeKey} watched`,
-                                      hitSlop: 6,
-                                    }
-                                  : null)}
-                                onPress={(event) => {
-                                  event.stopPropagation();
-                                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                                  onToggleEpisode(season.season_number, episode);
-                                }}
-                              >
-                                <Ionicons
-                                  name={isWatched ? "checkmark" : "eye-outline"}
-                                  size={12}
-                                  color="white"
-                                />
-                              </GlassPressable>
-                            ) : null}
-                          </View>
-                          <View className="w-full flex-1 p-2">
-                            <Text
-                              className="text-sm font-semibold"
-                              numberOfLines={2}
-                              style={{ color: isWatched ? "#94a3b8" : "#E8ECF4" }}
-                            >
-                              {episode.name}
-                            </Text>
-                            <View className="mt-1 flex-row items-center gap-1">
-                              {myRatingData ? (
-                                <>
-                                  <Ionicons name="star" size={11} color="#FBBF24" />
-                                  <Text className="text-xs font-semibold text-amber-300">
-                                    {myRatingData.rating}
-                                  </Text>
-                                </>
-                              ) : imdbSeasonLoading ? (
-                                <ShimmerBlock width={48} height={12} radius={6} />
-                              ) : imdbRating ? (
-                                <>
-                                  <ImdbLogo height={11} />
-                                  <Text
-                                    className="text-xs font-medium"
-                                    style={{ color: isWatched ? "#64748b" : "#9BA1B0" }}
-                                  >
-                                    {imdbRating}
-                                  </Text>
-                                </>
-                              ) : (
-                                <Text className="text-xs text-text-tertiary">No rating</Text>
-                              )}
-                            </View>
-                            <Text
-                              className="mt-1 text-xs"
-                              numberOfLines={2}
-                              style={{ color: isWatched ? "#475569" : "#5A6070" }}
-                            >
-                              {episode.overview || "No synopsis available."}
-                            </Text>
-                          </View>
+                        {String(episode.episodeNumber).padStart(2, "0")}
+                      </Text>
+                    )}
+                    <View className="flex-1 gap-1">
+                      <View className="flex-row flex-wrap items-center gap-1.5">
+                        {episodes[nextIndex] === episode ? (
+                          <Ionicons
+                            name="play"
+                            size={12}
+                            color={accent.ramp[400]}
+                            accessibilityLabel="First unwatched"
+                          />
+                        ) : null}
+                        {episode.cardStillUri ? (
+                          <Text className="text-xs font-bold text-brand-400">
+                            E{String(episode.episodeNumber).padStart(2, "0")}
+                          </Text>
+                        ) : null}
+                        {logs >= 2 ? (
+                          <Text className="text-xs font-semibold tabular-nums text-text-secondary">×{logs}</Text>
+                        ) : null}
+                        {date ? (
+                          <Text className="text-xs text-text-tertiary">
+                            {episode.isAvailable ? date : `Airs ${date}`}
+                          </Text>
+                        ) : null}
+                      </View>
+                      <Text className="text-[15px] font-semibold leading-5 text-text-primary">
+                        {episode.name}
+                      </Text>
+                      {myRating != null || rating != null ? (
+                        <View className="flex-row flex-wrap items-center gap-1">
+                          {myRating != null ? (
+                            <>
+                              <Ionicons name="star" size={12} color="#FBBF24" />
+                              <Text className="mr-1 text-xs font-semibold text-amber-300">
+                                {myRating}
+                              </Text>
+                            </>
+                          ) : null}
+                          {rating != null ? (
+                            <>
+                              <ImdbLogo height={11} />
+                              <Text className="text-xs font-medium text-text-secondary">
+                                {rating.toFixed(1)}
+                              </Text>
+                            </>
+                          ) : null}
                         </View>
-                      </Pressable>
-                    );
-                  })}
-                </HorizontalRail>
-              ) : (
-                <View className="px-6">
-                  <Text className="text-sm text-text-tertiary">
-                    No episodes found for this season.
-                  </Text>
+                      ) : null}
+                    </View>
+                  </Pressable>
+                  {isAuthenticated && episode.isAvailable ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={toggleLabel}
+                      {...(Platform.OS === "web" ? { title: toggleLabel } : {})}
+                      className="h-11 w-11 items-center justify-center active:opacity-60 hover:opacity-80"
+                      onPress={() => {
+                        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                        onToggleEpisode(number, episode);
+                      }}
+                    >
+                      <Ionicons
+                        name={checked ? "checkmark-circle" : "ellipse-outline"}
+                        size={25}
+                        color={checked ? accent.ramp[400] : "#8993A6"}
+                      />
+                    </Pressable>
+                  ) : null}
                 </View>
-              )}
-            </View>
-          );
-        })}
-
-        {hasMore ? (
-          <GlassPressable
-            onPress={() => {
-              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-              onLoadMoreSeasons();
-            }}
-            radius={12}
-            variant="tinted"
-            style={{ marginHorizontal: 24 }}
-            contentStyle={{
-              alignItems: "center",
-              flexDirection: "row",
-              gap: 8,
-              justifyContent: "center",
-              paddingVertical: 12,
-            }}
-          >
-            <Text className="text-sm font-semibold text-text-secondary">
-              {getSeasonToggleLabel(visibleSeasonCount, seasons.length)}
-            </Text>
-            <Ionicons
-              name={visibleSeasonCount >= seasons.length ? "chevron-up" : "chevron-down"}
-              size={18}
-              color="#5A6070"
-            />
-          </GlassPressable>
-        ) : null}
+              );
+            })}
+          </View>
+        )}
       </View>
     </View>
   );

@@ -31,7 +31,8 @@ import {
 } from "../lib/continueWatchingOrder";
 import { getUpNextQueryArgs } from "../lib/upNextQueryArgs";
 import { HomeArtworkFallback } from "./HomeArtworkFallback";
-import { HomeSectionHeader } from "./HomeSectionHeader";
+import { HomeSpotlight, SPOTLIGHT_LIMIT, SpotlightSkeleton, type Spotlight } from "./HomeSpotlight";
+import { getHomeSectionHeaderAccessibilityLabel, getSectionHeadingWebProps, HomeSectionHeader } from "./HomeSectionHeader";
 import { HorizontalRail } from "./HorizontalRail";
 import { LinkPressable } from "./LinkPressable";
 import { RailSkeleton } from "./RailSkeleton";
@@ -78,6 +79,7 @@ type ContinueWatchingRailProps = {
    */
   activeItems?: ContinueWatchingItem[];
   hideWhenEmpty?: boolean;
+  spotlight?: { fallback: Spotlight[]; loading: boolean };
   index?: number;
   /**
    * Bumped by the screen whenever the rail may re-rank (tab focus,
@@ -373,6 +375,7 @@ export const ContinueWatchingRail = memo(function ContinueWatchingRail({
   items: providedItems,
   activeItems: providedActiveItems,
   hideWhenEmpty = false,
+  spotlight,
   index = 1,
   orderEpoch = 0,
 }: ContinueWatchingRailProps = {}) {
@@ -433,16 +436,16 @@ export const ContinueWatchingRail = memo(function ContinueWatchingRail({
   if (!items) {
     // Loading: hold the section's exact footprint with shimmer banners so the
     // headlining rail never pops in or shifts the surface below it.
-    return <ContinueWatchingRailSkeleton index={index} />;
+    return spotlight ? <SpotlightSkeleton /> : <ContinueWatchingRailSkeleton index={index} />;
   }
 
-  if (items.length === 0 && !shouldRenderContinueWatchingEmptyState(items, hideWhenEmpty)) {
+  if (!spotlight && items.length === 0 && !shouldRenderContinueWatchingEmptyState(items, hideWhenEmpty)) {
     return null;
   }
 
-  if (items.length === 0) {
+  if (!spotlight && items.length === 0) {
     return (
-      <View className="mt-8">
+      <View className="mt-4">
         <HomeSectionHeader
           index={index}
           kicker="Resume"
@@ -514,9 +517,59 @@ export const ContinueWatchingRail = memo(function ContinueWatchingRail({
   }
   visibleItemsRef.current = activeItems;
 
+  if (spotlight && activeItems.length > 0) {
+    const slides = activeItems.slice(0, SPOTLIGHT_LIMIT).map((item): Spotlight => {
+      const complete = isContinueWatchingComplete(item);
+      const episode = getContinueWatchingVisibleBadgeLabel(item);
+      const title = item.nextEpisodeName?.trim();
+      const runtime = formatContinueWatchingRuntime(item.nextEpisodeRuntime);
+      const progress = item.totalEpisodes && item.totalWatched
+        ? `${item.totalWatched} of ${item.totalEpisodes} watched`
+        : null;
+      return {
+        key: String(item.showId),
+        image: item.nextEpisodeStillUrl || item.show.backdropUrl || item.show.posterUrl,
+        title: item.show.title,
+        context: complete ? "Caught up" : item.isUpcoming ? "Coming up"
+          : [getContinueWatchingFreshnessLabel(item) ? "Just released" : item.totalWatched ? "Continue" : "Up next", progress]
+            .filter(Boolean).join("  ·  "),
+        detail: complete ? "All episodes watched" : [
+          episode, title, item.isUpcoming ? getContinueWatchingSubtitle(item) : runtime,
+        ].filter(Boolean).join("  ·  "),
+        label: getContinueWatchingAccessibilityLabel(item),
+        href: {
+          pathname: "/show/[id]",
+          params: complete ? { id: item.showId } : buildEpisodeDeepLinkParams(item, item.showId),
+        },
+        onPress: () => { void Haptics.selectionAsync(); },
+        mark: !complete && !item.isUpcoming ? {
+          label: getContinueWatchingMarkWatchedLabel(item), onPress: () => handleMarkWatched(item),
+        } : undefined,
+      };
+    });
+    // Announce one stable heading in the rotor, independent of which
+    // episode is on screen. Each page remains its own accessible link.
+    return (
+      <View>
+        <Text
+          className="sr-only"
+          accessibilityRole="header"
+          accessibilityLabel={getHomeSectionHeaderAccessibilityLabel({ index, kicker: "Resume", title: "Continue watching" })}
+          {...getSectionHeadingWebProps()}
+        >Continue</Text>
+        <HomeSpotlight slides={slides} resume />
+      </View>
+    );
+  }
+
+  if (spotlight && !activeItems.length) {
+    if (spotlight.fallback.length) return <HomeSpotlight slides={spotlight.fallback} />;
+    if (spotlight.loading) return <SpotlightSkeleton />;
+    if (hideWhenEmpty) return null;
+  }
   if (activeItems.length === 0) {
     return (
-      <View className="mt-8">
+      <View className="mt-4">
         <HomeSectionHeader
           index={index}
           kicker="Resume"
@@ -566,7 +619,7 @@ export const ContinueWatchingRail = memo(function ContinueWatchingRail({
   }
 
   return (
-    <View className="mt-8">
+    <View className="mt-4">
       <HomeSectionHeader
         index={index}
         kicker="Resume"
@@ -676,10 +729,10 @@ export const ContinueWatchingCard = memo(function ContinueWatchingCard({
             colors={[
               "rgba(13,15,20,0.34)",
               "rgba(13,15,20,0.02)",
-              "rgba(13,15,20,0.42)",
-              "rgba(13,15,20,0.92)",
+              "rgba(5,8,14,0.60)",
+              "rgba(5,8,14,0.98)",
             ]}
-            locations={[0, 0.3, 0.62, 1]}
+            locations={[0, 0.26, 0.59, 1]}
             style={[StyleSheet.absoluteFill, styles.pointerNone]}
           />
 
@@ -689,7 +742,7 @@ export const ContinueWatchingCard = memo(function ContinueWatchingCard({
               style={styles.epBadge}
             >
               <Text
-                className="text-[10px] font-bold text-white/85"
+                className="text-[11px] font-bold text-white"
                 style={{ letterSpacing: 0.2 }}
               >
                 {epLabel}
@@ -714,19 +767,19 @@ export const ContinueWatchingCard = memo(function ContinueWatchingCard({
             ]}
           >
             <Text
-              className="text-[11px] font-semibold text-white/60 uppercase"
+              className="text-[12px] font-bold text-white/90 uppercase"
               style={{ letterSpacing: 1 }}
               numberOfLines={1}
             >
               {item.show.title}
             </Text>
             <Text
-              className="text-[16px] font-black text-white mt-1"
+              className="text-[20px] font-extrabold tracking-tight text-white mt-0.5"
               numberOfLines={1}
             >
               {episodeTitle}
             </Text>
-            <Text className="text-[12px] font-semibold text-white/60 mt-0.5" numberOfLines={1}>
+            <Text className="text-[13px] font-medium text-white/85 mt-0.5" numberOfLines={1}>
               {metaLine}
             </Text>
           </View>
@@ -792,7 +845,7 @@ const styles = StyleSheet.create({
   rail: {
     gap: CARD_GAP,
     paddingHorizontal: 24,
-    paddingTop: 14,
+    paddingTop: 6,
   },
   cardWrap: {
     position: "relative",
@@ -842,7 +895,7 @@ const styles = StyleSheet.create({
   progressTrack: {
     backgroundColor: "rgba(255,255,255,0.22)",
     bottom: 0,
-    height: 3,
+    height: 4,
     left: 0,
     position: "absolute",
     right: 0,

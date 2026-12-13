@@ -260,7 +260,7 @@ function SortablePosterCard({
         </View>
       </View>
       <Text
-        className="mt-2 text-xs font-medium text-text-primary"
+        className="mt-2 text-[13px] font-semibold leading-[18px] text-text-primary"
         numberOfLines={2}
       >
         {show?.title ?? "Unknown"}
@@ -699,6 +699,7 @@ export default function ListScreen() {
           {list === null ? (
             <View className="mt-10">
               <EmptyState
+                icon="albums-outline"
                 title="List unavailable"
                 description="This list may be private or no longer exists."
               />
@@ -718,7 +719,7 @@ export default function ListScreen() {
             </View>
           ) : list === undefined ? (
             <View className="mt-16 items-center">
-              <ActivityIndicator color="#5A6070" />
+              <ActivityIndicator color="#8993A6" />
             </View>
           ) : (
             <>
@@ -733,7 +734,8 @@ export default function ListScreen() {
 
           {/* ── Title ── */}
           <Text
-            className={`text-[26px] font-bold leading-8 text-text-primary ${
+            accessibilityRole="header"
+            className={`text-[28px] font-extrabold tracking-tight leading-[34px] text-text-primary ${
               coverUrl ? "mt-4" : ""
             }`}
           >
@@ -772,7 +774,7 @@ export default function ListScreen() {
             <Ionicons
               name={list.isPublic ? "globe-outline" : "lock-closed-outline"}
               size={13}
-              color="#5A6070"
+              color="#8993A6"
             />
             <Text className="text-[13px] text-text-tertiary">
               {[
@@ -934,6 +936,7 @@ export default function ListScreen() {
             ) : (
               <View className="mt-4">
                 <EmptyState
+                  icon="albums-outline"
                   title="No shows yet"
                   description="Add shows to your list."
                 />

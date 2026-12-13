@@ -13,6 +13,7 @@ import * as ImagePicker from "expo-image-picker";
 import { Image } from "expo-image";
 import { Ionicons } from "@expo/vector-icons";
 
+import { PageHeading } from "./PageHeading";
 import { PrimaryButton } from "./PrimaryButton";
 import { TextField } from "./TextField";
 import { api } from "../lib/plotlist/api";
@@ -120,6 +121,7 @@ export function OnboardingProfileStep({
   return (
     <ScrollView
       className="flex-1"
+      automaticallyAdjustKeyboardInsets
       keyboardShouldPersistTaps="handled"
       contentContainerStyle={{ paddingBottom: 32 }}
     >
@@ -130,7 +132,7 @@ export function OnboardingProfileStep({
           accessibilityRole="button"
           accessibilityLabel="Skip profile setup for now"
           hitSlop={12}
-          className="rounded-full px-3 py-1.5 active:opacity-80"
+          className="min-h-[44px] justify-center rounded-full px-4 py-1.5 active:opacity-80"
         >
           <Text className="text-sm font-semibold text-text-tertiary">
             {skipping ? "Skipping..." : "Skip for now"}
@@ -139,10 +141,8 @@ export function OnboardingProfileStep({
       </View>
 
       <View className="gap-3 px-6 pt-2">
-        <Text className="text-3xl font-bold tracking-tight text-text-primary">
-          Set up your profile
-        </Text>
-        <Text className="text-sm text-text-tertiary">
+        <PageHeading>Set up your profile</PageHeading>
+        <Text className="text-[15px] leading-[22px] text-text-secondary">
           Add a display name and username so friends can find you. You can change
           everything later in Settings.
         </Text>
@@ -168,7 +168,7 @@ export function OnboardingProfileStep({
             />
           ) : (
             <View
-              className="items-center justify-center rounded-full bg-dark-elevated"
+              className="items-center justify-center rounded-full bg-brand-500/10"
               style={{ width: 96, height: 96 }}
             >
               <Text className="text-2xl font-semibold text-text-secondary">

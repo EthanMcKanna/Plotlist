@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform, Pressable, Text, TextInput, View } from "react-native";
 import * as Haptics from "expo-haptics";
 import { Ionicons } from "@expo/vector-icons";
+import { PageHeading } from "../../components/PageHeading";
 import { useMutation, useQuery } from "../../lib/plotlist/react";
 import { useRouter } from "expo-router";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
@@ -250,9 +251,7 @@ export default function FavoritesScreen() {
         {/* Header */}
         <View className="flex-row items-center justify-between">
           <View>
-            <Text className="text-2xl font-bold text-text-primary">
-              Edit Favorites
-            </Text>
+            <PageHeading>Edit Favorites</PageHeading>
             <Text className="mt-1 text-sm text-text-tertiary">
               Show off what you love on your profile
             </Text>
@@ -285,7 +284,7 @@ export default function FavoritesScreen() {
                 ))}
               </View>
               {selectedShowsForDisplay.length > 1 ? (
-                <Text className="mt-2 text-[10px] text-text-tertiary">
+                <Text className="mt-2 text-xs text-text-secondary">
                   Hold and drag to reorder
                 </Text>
               ) : null}
@@ -301,12 +300,12 @@ export default function FavoritesScreen() {
 
         {/* ── Show Search ── */}
         <View className="mt-5">
-          <View className="flex-row items-center gap-2 rounded-xl border border-dark-border bg-dark-card px-3 py-2.5">
-            <Ionicons name="search" size={18} color="#5A6070" />
+          <View className="min-h-[48px] flex-row items-center gap-2 rounded-2xl border border-dark-border bg-dark-card px-3 py-2.5">
+            <Ionicons name="search" size={18} color="#8993A6" />
             <TextInput
-              className="flex-1 text-[16px] text-text-primary"
+              className="min-w-0 flex-1 text-[16px] text-text-primary"
               placeholder="Search shows..."
-              placeholderTextColor="#5A6070"
+              placeholderTextColor="#8993A6"
               value={searchText}
               onChangeText={setSearchText}
               autoCapitalize="none"
@@ -314,7 +313,7 @@ export default function FavoritesScreen() {
             />
             {searchText.length > 0 ? (
               <Pressable onPress={() => setSearchText("")}>
-                <Ionicons name="close-circle" size={18} color="#5A6070" />
+                <Ionicons name="close-circle" size={18} color="#8993A6" />
               </Pressable>
             ) : null}
           </View>
@@ -340,7 +339,7 @@ export default function FavoritesScreen() {
                     ) : null}
                   </View>
                   <Text
-                    className="mt-1 w-[72px] text-[10px] text-text-tertiary"
+                    className="mt-1.5 w-[72px] text-[12px] font-medium leading-4 text-text-secondary"
                     numberOfLines={2}
                   >
                     {show.title}

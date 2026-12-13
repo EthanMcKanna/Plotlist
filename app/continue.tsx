@@ -14,6 +14,7 @@ import { Image } from "expo-image";
 import * as Haptics from "expo-haptics";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { PageHeading } from "../components/PageHeading";
 import { CatchUpSheet } from "../components/CatchUpSheet";
 import { EmptyState } from "../components/EmptyState";
 import { Screen } from "../components/Screen";
@@ -29,6 +30,7 @@ import { LinkPressable } from "../components/LinkPressable";
 import { api } from "../lib/plotlist/api";
 import { useAccent } from "../lib/appearanceStore";
 import { useAuth, useMutation, useQuery } from "../lib/plotlist/react";
+import { guardedPush } from "../lib/navigation";
 import { buildEpisodeDeepLinkParams } from "../lib/episodeDeepLink";
 import { optimisticMarkEpisodeWatched } from "../lib/episodeProgressOptimistic";
 import { optimisticSetWatchStatus } from "../lib/watchStatusOptimistic";
@@ -145,7 +147,7 @@ function ShowRow({
           />
         ) : (
           <View style={[styles.rowPoster, styles.rowPosterFallback]}>
-            <Ionicons name="tv-outline" size={18} color="#5A6070" />
+            <Ionicons name="tv-outline" size={18} color="#8993A6" />
           </View>
         )}
         <View className="flex-1 ml-3">
@@ -310,6 +312,7 @@ export default function ContinueScreen() {
       <Screen>
         <View className="flex-1 px-6 pt-6">
           <EmptyState
+            icon="play-circle-outline"
             title="Sign in to keep watching"
             description="Your episode progress powers what's next, new episodes, and returning seasons."
           />
@@ -374,9 +377,7 @@ export default function ContinueScreen() {
               <Ionicons name="chevron-back" size={26} color="#E8EAED" />
             </Pressable>
           ) : null}
-          <Text className="mt-2 text-[34px] font-bold text-text-primary">
-            Continue
-          </Text>
+          <View className="mt-2"><PageHeading>Continue</PageHeading></View>
           <Text className="mt-1 text-[14px] leading-5 text-text-tertiary">
             Everything you're watching, waiting on, or set aside.
           </Text>
@@ -389,6 +390,8 @@ export default function ContinueScreen() {
         ) : isEmpty ? (
           <View className="px-6 pt-10">
             <EmptyState
+              icon="play-circle-outline"
+              action={{ label: "Find shows", href: "/search" }}
               title="Nothing in progress"
               description="Start a show and it'll show up here with your next episode ready."
             />
@@ -567,6 +570,11 @@ export default function ContinueScreen() {
 
       <CatchUpSheet
         visible={catchupTarget !== null}
+        onResume={ref => {
+          if (catchupTarget) guardedPush({ pathname: "/show/[id]", params: {
+            id: catchupTarget.showId, openSeason: String(ref.seasonNumber), openEpisode: String(ref.episodeNumber),
+          } });
+        }}
         onClose={() => setCatchupTarget(null)}
         showId={catchupTarget?.showId ?? ""}
         showTitle={catchupTarget?.title ?? ""}

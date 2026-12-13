@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { PageHeading } from "../../components/PageHeading";
 import { FlashList } from "../../components/FlashList";
 import { useAuth, usePaginatedQuery, useQuery } from "../../lib/plotlist/react";
 import { useLocalSearchParams } from "expo-router";
@@ -68,7 +69,7 @@ const sortOptions: { value: SortOption; label: string }[] = [
 
 const statusLabels: Record<string, string> = {
   watchlist: "Want to watch",
-  watching: "Currently watching",
+  watching: "Watching",
   caught_up: "Caught up",
   finished: "Finished",
   completed: "Finished",
@@ -112,40 +113,22 @@ export default function WatchlistScreen() {
     setStatusFilter(parseFilter(params.filter));
   }, [params.filter]);
 
-  const counts = useQuery(
-    api.watchStates.getCounts,
-    isAuthenticated ? {} : "skip"
+  // AuthGate and Home already subscribe to these reconciled counts. Reading
+  // every raw watch state here duplicated that work and could undo corrections
+  // for newly released episodes while the background write was pending.
+  const me = useQuery(api.users.me, isAuthenticated ? {} : "skip");
+  const effectiveCounts = useMemo(
+    () => ({
+      watchlist: me?.countsWatchlist ?? 0,
+      watching: me?.countsWatching ?? 0,
+      caught_up: me?.countsCaughtUp ?? 0,
+      finished: me?.countsFinished ?? 0,
+      paused: me?.countsPaused ?? 0,
+      dropped: me?.countsDropped ?? 0,
+      total: me?.countsTotalShows ?? 0,
+    }),
+    [me],
   );
-  const watchStateItems = useQuery(
-    api.watchStates.listForUser,
-    isAuthenticated ? {} : "skip",
-  );
-  const effectiveCounts = useMemo(() => {
-    if (!Array.isArray(watchStateItems)) {
-      return {
-        watchlist: counts?.watchlist ?? 0,
-        watching: counts?.watching ?? 0,
-        caught_up: counts?.caughtUp ?? 0,
-        finished: counts?.finished ?? 0,
-        paused: counts?.paused ?? 0,
-        dropped: counts?.dropped ?? 0,
-        total: counts?.total ?? 0,
-      };
-    }
-
-    return watchStateItems.reduce(
-      (acc, item: any) => {
-        // Unmigrated rows can still say "completed" — count them as finished.
-        const status = (item.status === "completed" ? "finished" : item.status) as keyof typeof acc;
-        if (status in acc) {
-          acc[status] += 1;
-        }
-        acc.total += 1;
-        return acc;
-      },
-      { watchlist: 0, watching: 0, caught_up: 0, finished: 0, paused: 0, dropped: 0, total: 0 },
-    );
-  }, [counts, watchStateItems]);
 
   const filterOptions = useMemo(
     () => [
@@ -210,7 +193,7 @@ export default function WatchlistScreen() {
               alt={item.show.title ?? undefined}
             />
             <Text
-              className="mt-2 text-xs font-medium text-text-primary"
+              className="mt-2 text-[13px] font-semibold leading-[18px] text-text-primary"
               numberOfLines={2}
             >
               {item.show.title ?? "Unknown"}
@@ -278,7 +261,7 @@ export default function WatchlistScreen() {
       <View className="flex-1 px-6 pt-6">
         <View className="flex-row items-start justify-between gap-3">
           <View className="flex-1">
-            <Text className="text-2xl font-semibold text-text-primary">My Shows</Text>
+            <PageHeading>My Shows</PageHeading>
             <Text className="mt-1 text-sm text-text-tertiary">
               Track what you're watching
             </Text>
@@ -293,7 +276,7 @@ export default function WatchlistScreen() {
               sortOptions.find((option) => option.value === sortBy)?.label ?? "Recently added"
             }`}
             hitSlop={8}
-            className="h-10 w-10 items-center justify-center rounded-full border border-dark-border bg-dark-card active:bg-dark-hover"
+            className="h-11 w-11 items-center justify-center rounded-full border border-dark-border bg-dark-card active:bg-dark-hover"
           >
             <Ionicons name="swap-vertical" size={17} color="#9BA1B0" />
           </Pressable>
@@ -332,6 +315,7 @@ export default function WatchlistScreen() {
           ) : (
             <View className="mt-4">
               <EmptyState
+                icon="bookmark-outline"
                 title={emptyState.title}
                 description={emptyState.description}
               />

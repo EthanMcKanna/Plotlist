@@ -53,6 +53,34 @@ describeSqlite("RPC read budgets", () => {
     initDb(createD1Binding(sqlite, stats));
   });
 
+  it("loads the viewer's show review even with newer episode reviews", async () => {
+    addShow(1);
+    sqlite.exec(`
+      insert into reviews (id,author_id,show_id,rating,review_text,spoiler,season_number,episode_number,created_at) values
+        ('other','another','s1',4,'not mine',0,null,null,12),
+        ('episode','viewer','s1',3,'episode',0,1,1,11),
+        ('mine','viewer','s1',4.5,'my review',1,null,null,10);
+    `);
+    const own = await queryHandlers["reviews:getMyShowReview"]({ req, args: { showId: "s1", userId: "another" } });
+    expect(own).toEqual({ rating: 4.5, reviewText: "my review", spoiler: true });
+    expect(stats.statements).toBe(1);
+    expect(await queryHandlers["reviews:getMyShowReview"]({ req, args: { showId: "s2" } })).toBeNull();
+  });
+
+  it("refuses an unwatched recap boundary even if another viewer has watched it", async () => {
+    addShow(1);
+    sqlite.exec("insert into episode_progress values ('one','viewer','s1',1,1,1234),('two','another','s1',1,2,5678)");
+    const env = jest.spyOn(require("../api/_lib/env"), "getServerEnv")
+      .mockReturnValue({ CONTACT_HASH_SECRET: "test" });
+    try {
+      await expect(actionHandlers["catchup:getBrief"]({
+        req, args: { showId: "s1", seasonNumber: 1, episodeNumber: 2 },
+      })).rejects.toMatchObject({ code: "catchup_not_watched" });
+    } finally {
+      env.mockRestore();
+    }
+  });
+
   it("loads forty category previews in one statement with the same ordering as the category page", async () => {
     const keys = FACET_DEFS.slice(0, 40).map(({ key }) => key);
     const insert = sqlite.prepare("insert into show_facets values (?,?,?,?,1,0)");
@@ -586,6 +614,9 @@ describeSqlite("RPC read budgets", () => {
     stats.statements = 0;
     expect(await getWatchInsightsForUser("viewer", -360, now + 1000)).toEqual(cold);
     expect(stats.statements).toBe(4);
+    sqlite.exec("update episode_progress set episode_number = 2 where id = 'one'");
+    const corrected = await getWatchInsightsForUser("viewer", -360, now + 2000);
+    expect(corrected.periods?.recent).toMatchObject({ minutes: 62, episodes: 2 });
   });
 
   it("hydrates ranked FTS hits in one statement and returns the navigation id", async () => {

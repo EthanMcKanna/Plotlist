@@ -1,7 +1,9 @@
+import { Platform } from "react-native";
 import { getApiBaseUrl } from "./env";
 import {
   clearStoredSession,
   getStoredSession,
+  getViewerGeneration,
   setStoredSession,
   type StoredSession,
 } from "./session";
@@ -49,7 +51,7 @@ async function parseError(response: Response) {
   );
 }
 
-let refreshSessionPromise: Promise<StoredSession | null> | null = null;
+let refreshing: { session: StoredSession; promise: Promise<StoredSession | null> } | null = null;
 
 export async function refreshSessionIfNeeded() {
   const session = await getStoredSession();
@@ -62,40 +64,66 @@ export async function refreshSessionIfNeeded() {
   }
 
   if (session.refreshTokenExpiresAt <= Date.now()) {
-    await clearStoredSession();
+    // An inactive tab can wake up after another tab has renewed or switched.
+    if (await getStoredSession(true) === session) await clearStoredSession();
     return null;
   }
 
-  if (refreshSessionPromise) {
-    return await refreshSessionPromise;
-  }
+  if (refreshing?.session === session) return refreshing.promise;
 
-  refreshSessionPromise = refreshStoredSession(session).finally(() => {
-    refreshSessionPromise = null;
+  const promise = coordinateRefresh(session).finally(() => {
+    if (refreshing?.session === session) refreshing = null;
   });
-
-  return await refreshSessionPromise;
+  refreshing = { session, promise };
+  return promise;
 }
 
-async function refreshStoredSession(session: StoredSession) {
+async function coordinateRefresh(session: StoredSession) {
+  // Cover both the wait for another browser tab and the actual request.
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10_000);
+  try {
+    const locks = Platform.OS === "web" && typeof navigator !== "undefined" ? navigator.locks : null;
+    if (!locks) return await refreshStoredSession(session, controller.signal);
+    const generation = getViewerGeneration();
+    return await locks.request("plotlist-session-refresh", { signal: controller.signal }, async () => {
+      // A sibling may have rotated while we were queued. Only reuse a
+      // replacement from the same login, never replay a different viewer's write.
+      const current = await getStoredSession(true);
+      if (getViewerGeneration() !== generation) return null;
+      if (!current || current.accessTokenExpiresAt > Date.now() + 30_000) return current;
+      return await refreshStoredSession(current, controller.signal);
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function refreshStoredSession(session: StoredSession, signal: AbortSignal) {
+  const webGeneration = Platform.OS === "web" ? getViewerGeneration() : undefined;
   const response = await fetch(`${getApiBaseUrl()}/api/auth/refresh`, {
     method: "POST",
-    headers: {
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({
-      refreshToken: session.refreshToken,
-    }),
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ refreshToken: session.refreshToken }),
+    signal,
   });
 
   if (!response.ok) {
     if (response.status === 401 || response.status === 403) {
-      await clearStoredSession();
+      const current = await getStoredSession(true);
+      if (current === session) {
+        await clearStoredSession();
+      } else if (webGeneration !== undefined && webGeneration === getViewerGeneration() &&
+        current && current.accessTokenExpiresAt > Date.now() + 30_000) {
+        // Browsers without Web Locks can still recover a sibling's rotation.
+        return current;
+      }
     }
     await parseError(response);
   }
 
   const nextSession = (await response.json()) as StoredSession;
+  if (await getStoredSession(true) !== session) return null;
   await setStoredSession(nextSession);
   return nextSession;
 }
@@ -151,7 +179,7 @@ export const authApi = {
       authenticate: false,
     });
 
-    await setStoredSession(session);
+    await setStoredSession(session, "login");
     return session;
   },
   async verify(phone: string, code: string) {
@@ -165,18 +193,22 @@ export const authApi = {
       authenticate: false,
     });
 
-    await setStoredSession(session);
+    await setStoredSession(session, "login");
     return session;
   },
   async logout() {
-    const session = await getStoredSession();
-    if (session?.refreshToken) {
+    const session = await getStoredSession(true);
+    const generation = getViewerGeneration();
+    if (!session) return;
+    if (session.refreshToken) {
       await apiRequest<{ ok: boolean }>("/api/auth/logout", {
         method: "POST",
         body: JSON.stringify({ refreshToken: session.refreshToken }),
         authenticate: false,
       }).catch(() => undefined);
     }
-    await clearStoredSession();
+    // A new login can finish before a slow logout request returns.
+    await getStoredSession(true);
+    if (generation === getViewerGeneration()) await clearStoredSession();
   },
 };

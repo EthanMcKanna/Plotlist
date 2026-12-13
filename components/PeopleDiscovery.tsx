@@ -45,8 +45,8 @@ function SectionLine({
   return (
     <View className="mb-2 flex-row items-center gap-2">
       <View className="flex-row items-center gap-1.5">
-        {icon && <Ionicons name={icon} size={14} color="#5A6070" />}
-        <Text className="text-[11px] font-bold uppercase text-text-tertiary">
+        {icon && <Ionicons name={icon} size={14} color="#8993A6" />}
+        <Text className="text-[15px] font-bold text-text-primary">
           {label}
         </Text>
       </View>
@@ -124,7 +124,7 @@ function ShareInviteCard({ onShare }: { onShare: () => void }) {
           Send an invite link anywhere — Plotlist is better with friends.
         </Text>
       </View>
-      <Ionicons name="chevron-forward" size={16} color="#5A6070" />
+      <Ionicons name="chevron-forward" size={16} color="#8993A6" />
     </Pressable>
   );
 }
@@ -229,7 +229,7 @@ export function PeopleDiscovery({
 
   if (isSearching) {
     return (
-      <View className="mt-4 gap-6 px-5">
+      <View className="mt-4 gap-6 px-6">
         <View>
           <SectionLine
             label="People"
@@ -286,7 +286,7 @@ export function PeopleDiscovery({
   }
 
   return (
-    <View className="mt-4 gap-6 px-5">
+    <View className="mt-4 gap-6 px-6">
       <ContactsSyncCard
         title={hasSynced ? "Contacts connected" : "Find your friends"}
         description={

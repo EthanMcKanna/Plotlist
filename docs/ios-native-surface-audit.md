@@ -30,9 +30,9 @@ Visual thesis: Plotlist should feel like a native iOS media notebook made of smo
 
 ## Shared Components
 
-- `PrimaryButton`, `SecondaryButton`, `TextField`, `SegmentedControl`, `EmptyState`, `ActionSheet`, `FilterDropdown`, `FilterChips`, `StatusSelector`, `ContactsSyncCard`, and `ReportModal` use the shared glass primitives so native styling stays consistent.
+- `PrimaryButton`, `SecondaryButton`, `TextField`, `SegmentedControl`, `EmptyState`, `ActionSheet`, `FilterDropdown`, `StatusSelector`, `ContactsSyncCard`, and `ReportModal` use the shared glass primitives so native styling stays consistent.
 - `HomeTopBar` keeps `BlurView` for its scroll-faded container and uses glass only on the fixed action buttons.
-- `SearchResultRow`, `ShowRow`, feed rows, poster cards, hero art, release cards, and review/comment rows stay opaque or image-led for contrast and scan speed.
+- `SearchResultRow`, feed rows, poster cards, hero art, release cards, and review/comment rows stay opaque or image-led for contrast and scan speed.
 
 ## QA Hooks
 

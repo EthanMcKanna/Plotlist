@@ -5,6 +5,7 @@ import * as Haptics from "expo-haptics";
 import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
 
+import { PageHeading } from "../components/PageHeading";
 import { Avatar } from "../components/Avatar";
 import { FlashList } from "../components/FlashList";
 import { GlassPressable } from "../components/NativeGlass";
@@ -67,7 +68,7 @@ function patchReadState(localStore: LocalStore, ids: Set<string>, readAt: number
 function SectionHeader({ title }: { title: string }) {
   return (
     <View className="px-3 pb-1.5 pt-5">
-      <Text className="text-[15px] font-bold text-text-primary">{title}</Text>
+      <Text className="text-[17px] font-bold text-text-primary">{title}</Text>
     </View>
   );
 }
@@ -93,15 +94,15 @@ function FilterTabs({
             }}
             accessibilityRole="tab"
             accessibilityState={{ selected }}
-            className={`rounded-full px-4 py-[7px] web:transition-colors ${
+            className={`min-h-[42px] justify-center rounded-full px-4 py-2 web:transition-colors ${
               selected
-                ? "bg-text-primary"
+                ? "border border-brand-400/50 bg-brand-500/15"
                 : "border border-dark-border bg-dark-card hover:bg-dark-hover"
             }`}
           >
             <Text
               className={`text-[13px] font-semibold ${
-                selected ? "text-text-inverse" : "text-text-secondary"
+                selected ? "text-brand-300" : "text-text-secondary"
               }`}
             >
               {filter.label}
@@ -168,7 +169,7 @@ function FollowRequestsEntry({
           {subtitle}
         </Text>
       </View>
-      <Ionicons name="chevron-forward" size={16} color="#5A6070" />
+      <Ionicons name="chevron-forward" size={16} color="#8993A6" />
     </Pressable>
   );
 }
@@ -213,7 +214,7 @@ function CaughtUpFooter() {
   return (
     <View className="items-center py-8">
       <View className="h-9 w-9 items-center justify-center rounded-full border border-dark-border">
-        <Ionicons name="checkmark" size={18} color="#5A6070" />
+        <Ionicons name="checkmark" size={18} color="#8993A6" />
       </View>
       <Text className="mt-2 text-[13px] font-medium text-text-tertiary">You're all caught up</Text>
     </View>
@@ -560,7 +561,7 @@ export default function NotificationsScreen() {
             </GlassPressable>
           ) : null}
           <View className="flex-1">
-            <Text className="text-2xl font-black text-text-primary">Notifications</Text>
+            <PageHeading>Notifications</PageHeading>
             <Text className="mt-0.5 text-[13px] text-text-tertiary" accessibilityLiveRegion="polite">
               {unreadCount === undefined
                 ? " "
@@ -634,7 +635,7 @@ export default function NotificationsScreen() {
               ListFooterComponent={
                 status === "LoadingMore" ? (
                   <View className="py-6">
-                    <ActivityIndicator size="small" color="#5A6070" />
+                    <ActivityIndicator size="small" color="#8993A6" />
                   </View>
                 ) : status === "Exhausted" && entries.length > 0 ? (
                   <CaughtUpFooter />

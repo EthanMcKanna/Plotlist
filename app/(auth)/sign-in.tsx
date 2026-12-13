@@ -916,7 +916,7 @@ export default function SignInScreen() {
                     fallbackColor="rgba(18,22,30,0.92)"
                     style={[
                       styles.phoneField,
-                      phoneFocused ? brandGlow(accent, 0.25, 12) : null,
+                      phoneFocused ? brandGlow(accent, 0.14, 10) : null,
                     ]}
                     contentStyle={styles.phoneFieldContent}
                   >
@@ -939,7 +939,7 @@ export default function SignInScreen() {
                       onBlur={() => setPhoneFocused(false)}
                       accessibilityLabel="Phone number"
                       placeholder="(555) 123-4567"
-                      placeholderTextColor="#414757"
+                      placeholderTextColor="#8993A6"
                       keyboardType="phone-pad"
                       textContentType="telephoneNumber"
                       autoComplete="tel"
@@ -963,7 +963,7 @@ export default function SignInScreen() {
 
                   <EnteringText
                     entering={animateOnMount ? FadeIn.delay(250).duration(400) : undefined}
-                    className="mt-4 text-center text-[13px] leading-5 text-text-tertiary"
+                    className="mt-3 text-center text-sm leading-5 text-text-secondary"
                   >
                     We&apos;ll text you a one-time code.
                   </EnteringText>
@@ -1163,6 +1163,7 @@ const styles = StyleSheet.create({
     fontSize: 17,
     height: 56,
     letterSpacing: 0.3,
+    minWidth: 0,
     paddingHorizontal: 16,
   },
 });

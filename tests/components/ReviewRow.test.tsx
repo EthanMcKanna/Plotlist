@@ -1,5 +1,5 @@
 import { describe, expect, it, jest } from "@jest/globals";
-import { render, screen } from "@testing-library/react-native";
+import { fireEvent, render, screen } from "@testing-library/react-native";
 
 jest.mock("expo-image", () => ({
   Image: "Image",
@@ -9,6 +9,8 @@ jest.mock("expo-router", () => ({
   useRouter: () => ({ push: jest.fn() }),
 }));
 
+import { SpoilerShield } from "../../components/SpoilerShield";
+import { Text } from "react-native";
 import { ReviewRow, getReviewRowEpisodeLabel } from "../../components/ReviewRow";
 
 describe("ReviewRow episode labels", () => {
@@ -52,4 +54,14 @@ describe("ReviewRow episode labels", () => {
     render(<ReviewRow id="review_3" showTitle="Severance" rating={4} />);
     expect(screen.queryByText(/S\d{2}E\d{2}/)).toBeNull();
   });
+});
+
+it("keeps spoilers out of list previews and waits for explicit reveal on details", () => {
+  render(<ReviewRow id="review_4" rating={4.5} spoiler reviewText="Hidden ending" />);
+  expect(screen.queryByText("Hidden ending")).toBeNull();
+  expect(screen.getByText("Contains spoilers")).toBeTruthy();
+  render(<SpoilerShield active><Text>Hidden ending</Text></SpoilerShield>);
+  expect(screen.queryByText("Hidden ending")).toBeNull();
+  fireEvent.press(screen.getByLabelText("Reveal spoilers"));
+  expect(screen.getByText("Hidden ending")).toBeTruthy();
 });

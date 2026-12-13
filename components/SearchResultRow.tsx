@@ -58,7 +58,7 @@ export const SearchResultRow = memo(function SearchResultRow({
       <Poster uri={posterUrl ?? undefined} width={52} alt={title} />
       <View className="min-w-0 flex-1">
         <Text
-          className="text-[15px] font-semibold leading-5 text-text-primary"
+          className="text-base font-bold leading-[21px] text-text-primary"
           numberOfLines={2}
         >
           {title}
@@ -70,7 +70,7 @@ export const SearchResultRow = memo(function SearchResultRow({
         ) : null}
         {overview ? (
           <Text
-            className="mt-1.5 text-[13px] leading-[18px] text-text-secondary"
+            className="mt-1.5 text-[14px] leading-5 text-text-secondary"
             numberOfLines={2}
           >
             {overview}
@@ -102,6 +102,6 @@ const styles = StyleSheet.create({
     minHeight: 94,
     overflow: "hidden",
     paddingRight: 20,
-    paddingVertical: 10,
+    paddingVertical: 13,
   },
 });

@@ -4,6 +4,7 @@ import * as Haptics from "expo-haptics";
 import { Ionicons } from "@expo/vector-icons";
 import { router } from "expo-router";
 
+import { PageHeading } from "../../components/PageHeading";
 import { GlassPressable, GlassSurface } from "../../components/NativeGlass";
 import { PrimaryButton } from "../../components/PrimaryButton";
 import { Screen } from "../../components/Screen";
@@ -393,8 +394,8 @@ export default function ImportTraktScreen() {
             </GlassPressable>
           ) : null}
           <View className="flex-1">
-            <Text className="text-2xl font-black text-text-primary">Import from Trakt</Text>
-            <Text className="mt-0.5 text-xs text-text-tertiary">
+            <PageHeading>Import from Trakt</PageHeading>
+            <Text className="mt-0.5 text-[13px] leading-[18px] text-text-secondary">
               Bring your watched history, diary, ratings, and watchlist into Plotlist.
             </Text>
           </View>
@@ -402,7 +403,7 @@ export default function ImportTraktScreen() {
 
         {!status && !loadError ? (
           <View className="mt-16 items-center">
-            <ActivityIndicator color="#5A6070" />
+            <ActivityIndicator color="#8993A6" />
           </View>
         ) : null}
 
@@ -417,7 +418,7 @@ export default function ImportTraktScreen() {
 
         {status && !status.configured ? (
           <View className="mt-10">
-            <GlassSurface radius={8} variant="surface">
+            <GlassSurface radius={16} variant="surface">
               <View className="px-4 py-4">
                 <Text className="text-sm leading-5 text-text-secondary">
                   Trakt import isn't available right now. Check back soon.
@@ -431,7 +432,7 @@ export default function ImportTraktScreen() {
         {status?.configured && !account ? (
           <View className="mt-8">
             <SectionHeader title="Step 1 · Connect" />
-            <GlassSurface radius={8} variant="surface">
+            <GlassSurface radius={16} variant="surface">
               <View className="px-4 py-4">
                 {deviceAuth && authState === "waiting" ? (
                   <>
@@ -458,8 +459,8 @@ export default function ImportTraktScreen() {
                       className="mt-4"
                     />
                     <View className="mt-3 flex-row items-center justify-center gap-2">
-                      <ActivityIndicator size="small" color="#5A6070" />
-                      <Text className="text-xs text-text-tertiary">
+                      <ActivityIndicator size="small" color="#8993A6" />
+                      <Text className="text-[13px] leading-[18px] text-text-secondary">
                         Waiting for approval…
                       </Text>
                     </View>
@@ -504,14 +505,14 @@ export default function ImportTraktScreen() {
         {account ? (
           <View className="mt-8">
             <SectionHeader title="Connected account" />
-            <GlassSurface radius={8} variant="surface">
+            <GlassSurface radius={16} variant="surface">
               <View className="flex-row items-center gap-3 px-4 py-3.5">
                 <Ionicons name="checkmark-circle" size={22} color="#22C55E" />
                 <View className="flex-1">
                   <Text className="text-base font-medium text-text-primary">
                     {account.username ? `@${account.username}` : "Trakt account"}
                   </Text>
-                  <Text className="mt-0.5 text-xs text-text-tertiary">
+                  <Text className="mt-0.5 text-[13px] leading-[18px] text-text-secondary">
                     {account.lastImportedAt
                       ? `Last import ${new Date(account.lastImportedAt).toLocaleDateString()}`
                       : "Connected — nothing imported yet"}
@@ -525,7 +526,7 @@ export default function ImportTraktScreen() {
                   accessibilityLabel="Disconnect Trakt"
                 >
                   {disconnecting ? (
-                    <ActivityIndicator size="small" color="#5A6070" />
+                    <ActivityIndicator size="small" color="#8993A6" />
                   ) : (
                     <Text className="text-sm font-medium text-status-danger">Disconnect</Text>
                   )}
@@ -539,7 +540,7 @@ export default function ImportTraktScreen() {
         {activeImport ? (
           <View className="mt-8">
             <SectionHeader title="Importing" />
-            <GlassSurface radius={8} variant="surface">
+            <GlassSurface radius={16} variant="surface">
               <View className="px-4 py-4">
                 <View className="flex-row items-center justify-between">
                   <Text className="text-base font-semibold text-text-primary">
@@ -578,7 +579,7 @@ export default function ImportTraktScreen() {
         {account && !activeImport ? (
           <View className="mt-8">
             <SectionHeader title={lastImport ? "Import again" : "Step 2 · Import"} />
-            <GlassSurface radius={8} variant="surface">
+            <GlassSurface radius={16} variant="surface">
               <OptionToggleRow
                 label="Watch history"
                 description="Watched episodes, your full viewing diary with original dates, and rewatches."
@@ -625,7 +626,7 @@ export default function ImportTraktScreen() {
                     : "Last import stopped"
               }
             />
-            <GlassSurface radius={8} variant="surface">
+            <GlassSurface radius={16} variant="surface">
               {lastImport.status === "failed" ? (
                 <View className="border-b border-dark-border px-4 py-3">
                   <Text className="text-sm leading-5 text-status-danger">
@@ -692,7 +693,7 @@ export default function ImportTraktScreen() {
                   />
                 </Pressable>
                 {showUnmatched ? (
-                  <GlassSurface radius={8} variant="surface" style={{ marginTop: 8 }}>
+                  <GlassSurface radius={16} variant="surface" style={{ marginTop: 8 }}>
                     {lastImport.unmatched.map((item, index) => (
                       <View
                         key={`${item.title}-${index}`}
@@ -706,7 +707,7 @@ export default function ImportTraktScreen() {
                           {item.title}
                           {item.year ? ` (${item.year})` : ""}
                         </Text>
-                        <Text className="mt-0.5 text-xs text-text-tertiary">
+                        <Text className="mt-0.5 text-[13px] leading-[18px] text-text-secondary">
                           {UNMATCHED_REASON_LABELS[item.reason] ?? item.reason}
                         </Text>
                       </View>

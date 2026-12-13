@@ -128,7 +128,7 @@ function StarRow({ count = 5, size = 14 }: { count?: number; size?: number }) {
           key={i}
           name={i < count ? "star" : "star-outline"}
           size={size}
-          color={i < count ? "#F59E0B" : "#5A6070"}
+          color={i < count ? "#F59E0B" : "#8993A6"}
         />
       ))}
     </View>

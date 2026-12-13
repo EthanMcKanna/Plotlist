@@ -3,6 +3,7 @@ import { describe, expect, it } from "@jest/globals";
 import {
   buildDiaryFeed,
   computeDiaryPulse,
+  diaryDayKey,
   formatEpisodeRange,
   getDiaryHeadline,
   type DiaryItem,
@@ -282,4 +283,12 @@ describe("getDiaryHeadline", () => {
     );
     expect(getDiaryHeadline(streaking)).toBe("2 entries this week · 2-day streak");
   });
+});
+
+it("excludes approximate dates from day filters and streaks", () => {
+  const entry = watchLog({ id: "one", showItem: show("s", "Signal"), timestamp: NOW, episode: 2 }) as DiaryLogItem;
+  const vague = { ...entry, log: { ...entry.log, datePrecision: "month" as const, watchedOn: "2026-06" } };
+  expect(diaryDayKey(entry)).not.toBeNull();
+  expect(diaryDayKey(vague)).toBeNull();
+  expect(computeDiaryPulse([vague], NOW)).toMatchObject({ weekItems: 0, streakDays: 0, totalItems: 1 });
 });

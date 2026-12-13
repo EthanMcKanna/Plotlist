@@ -1,99 +1,69 @@
-import { memo } from "react";
+import { memo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import * as Haptics from "expo-haptics";
-import { Ionicons } from "@expo/vector-icons";
 import { guardedPush } from "../lib/navigation";
 import { notifyError } from "../lib/dialogs";
 import { useAction } from "../lib/plotlist/react";
 import { api } from "../lib/plotlist/api";
+import { facetByKey } from "../lib/plotlist/facets";
+import type { RelatedShow } from "../lib/relatedShows";
+import { seedShowPreview } from "../lib/showPreview";
 import { LinkPressable } from "./LinkPressable";
 import { Poster } from "./Poster";
 
-type SimilarShowCardProps = {
-  externalId?: string;
-  showId?: string;
-  title: string;
-  posterPath?: string | null;
-  posterUrl?: string | null;
-  rating?: number;
-  subtitle?: string | null;
-};
-
-export const SimilarShowCard = memo(function SimilarShowCard({
-  externalId,
-  showId,
-  title,
-  posterPath,
-  posterUrl,
-  rating,
-  subtitle,
-}: SimilarShowCardProps) {
+export const SimilarShowCard = memo(function SimilarShowCard({ item, selected }: {
+  item: RelatedShow;
+  selected: string;
+}) {
   const ingestShow = useAction(api.shows.ingestFromCatalog);
+  const [pending, setPending] = useState(false);
+  const { showId, externalId, title, year, posterUrl, facetKeys, genres, preview } = item;
+  const why = facetKeys.filter((key) => key !== selected).map((key) => facetByKey(key)?.title);
+  const detail = (why.length ? why : genres).slice(0, 2).join(" · ");
 
-  const handleIngestPress = async () => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+  const handleIngest = async () => {
+    if (!externalId || pending) return;
+    setPending(true);
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     try {
-      if (!externalId) {
-        throw new Error("Missing show identifier");
-      }
-      // First, ingest the show from TMDB to local database
-      const nextShowId = await ingestShow({
-        externalSource: "tmdb",
-        externalId,
-        title,
-        posterUrl: posterUrl ?? posterPath ?? undefined,
-      });
-
-      // Navigate to the show details page
-      guardedPush(`/show/${nextShowId}`);
-    } catch (error) {
-      console.error("Failed to load show:", error);
-      notifyError("Error", "Failed to load show details. Please try again.");
+      const id = await ingestShow({ externalSource: "tmdb", externalId, title, posterUrl, year });
+      seedShowPreview(id, preview);
+      guardedPush(`/show/${id}`);
+    } catch {
+      notifyError("Couldn’t open show", "Please try again.");
+    } finally {
+      setPending(false);
     }
   };
 
+  const props = {
+    accessibilityLabel: [`Open ${title}`, year, detail].filter(Boolean).join(". "),
+    className: "flex-row items-center gap-3 py-1.5 active:opacity-75 hover:opacity-80 web:transition-opacity",
+  };
   const content = (
     <>
-      <Poster uri={posterUrl ?? posterPath ?? undefined} alt={title} size="md" />
-      <Text className="mt-2 text-sm font-semibold text-text-primary" numberOfLines={2}>
-        {title}
-      </Text>
-      {typeof rating === "number" ? (
-        <View className="mt-1 flex-row items-center gap-1">
-          <Ionicons name="star" size={12} color="#FBBF24" />
-          <Text className="text-xs text-text-tertiary">{rating.toFixed(1)}</Text>
-        </View>
-      ) : null}
-      {subtitle ? (
-        <Text className="mt-1 text-xs text-text-tertiary" numberOfLines={2}>
-          {subtitle}
-        </Text>
-      ) : null}
+      <Poster uri={posterUrl} alt={title} width={68} />
+      <View className="min-w-0 flex-1">
+        <Text className="text-[16px] font-bold leading-5 text-text-primary" numberOfLines={2}>{title}</Text>
+        {year ? <Text className="mt-1 text-[12px] text-text-tertiary">{year}</Text> : null}
+        {detail ? (
+          <Text className="mt-1 text-[13px] leading-[17px] text-text-secondary" numberOfLines={2}>{detail}</Text>
+        ) : null}
+      </View>
     </>
   );
-
-  if (showId) {
-    return (
-      <LinkPressable
-        href={{ pathname: "/show/[id]", params: { id: showId } }}
-        onPress={() => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)}
-        accessibilityLabel={`Open ${title}`}
-        className="mr-4 w-32 web:transition-opacity active:opacity-80 hover:opacity-90"
-      >
-        {content}
-      </LinkPressable>
-    );
-  }
-
-  // No local show id yet — the show must be ingested before it has a route,
-  // so this card can't be a plain link.
-  return (
-    <Pressable
-      onPress={handleIngestPress}
-      accessibilityRole="button"
-      accessibilityLabel={`Open ${title}`}
-      className="mr-4 w-32 web:transition-opacity active:opacity-80 hover:opacity-90"
-    >
+  return showId ? (
+    <LinkPressable
+      {...props}
+      href={{ pathname: "/show/[id]", params: { id: showId } }}
+      onPress={() => {
+        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+        seedShowPreview(showId, preview);
+      }}
+    >{content}</LinkPressable>
+  ) : (
+    <Pressable {...props} onPress={handleIngest} accessibilityRole="button"
+      disabled={pending} accessibilityState={{ busy: pending }}>
       {content}
     </Pressable>
   );

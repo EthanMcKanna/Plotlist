@@ -12,6 +12,7 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import * as Haptics from "expo-haptics";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { PageHeading } from "../../../components/PageHeading";
 import { GlassPressable } from "../../../components/NativeGlass";
 import { HorizontalRail } from "../../../components/HorizontalRail";
 import { PageTitle } from "../../../components/PageTitle";
@@ -132,7 +133,7 @@ export default function TasteBreakdownScreen() {
             </GlassPressable>
             ) : null}
             <View className="flex-1">
-              <Text className="text-xl font-black text-text-primary">Taste match</Text>
+              <PageHeading>Taste match</PageHeading>
               <Text className="text-xs font-semibold text-text-tertiary" numberOfLines={1}>
                 {displayName ? `You and ${displayName}` : "The two of you"}
               </Text>
@@ -161,7 +162,7 @@ export default function TasteBreakdownScreen() {
         >
           {/* Hero */}
           <View className="px-6 pt-6">
-            <View className="flex-row items-baseline gap-3">
+            <View className="flex-row flex-wrap items-baseline gap-x-3 gap-y-1">
               <Text className="text-[52px] font-black leading-[56px] text-text-primary">
                 {match.percent}%
               </Text>
@@ -171,7 +172,7 @@ export default function TasteBreakdownScreen() {
             <View className="mt-4">
               <TasteMatchMeter percent={match.percent} height={8} />
             </View>
-            <Text className="mt-2 text-[11px] leading-4 text-text-tertiary">
+            <Text className="mt-2 text-[13px] leading-[19px] text-text-secondary">
               Calibrated against real watcher pairs — 50 is an average pair, not a failing
               grade. The tick marks average.
             </Text>
@@ -180,7 +181,7 @@ export default function TasteBreakdownScreen() {
           {/* Shared facets */}
           {sharedFacets.length > 0 ? (
             <View className="mt-7 px-6">
-              <Text className="text-xs font-bold uppercase tracking-widest text-text-tertiary">
+              <Text className="text-[17px] font-bold tracking-tight text-text-primary">
                 You both gravitate to
               </Text>
               <View className="mt-3 flex-row flex-wrap gap-2">
@@ -213,7 +214,7 @@ export default function TasteBreakdownScreen() {
           {picks.length > 0 ? (
             <View className="mt-7">
               <View className="px-6">
-                <Text className="text-xs font-bold uppercase tracking-widest text-text-tertiary">
+                <Text className="text-[17px] font-bold tracking-tight text-text-primary">
                   From their shelf, for you
                 </Text>
                 <Text className="mt-1 text-[13px] leading-5 text-text-secondary">
@@ -233,7 +234,7 @@ export default function TasteBreakdownScreen() {
                   >
                     <Poster uri={show.posterUrl ?? undefined} width={118} alt={show.title} />
                     <Text
-                      className="mt-2 text-xs font-medium text-text-primary"
+                      className="mt-2 text-[13px] font-semibold leading-[18px] text-text-primary"
                       numberOfLines={2}
                     >
                       {show.title}
@@ -250,7 +251,7 @@ export default function TasteBreakdownScreen() {
           {/* Shared shows grid */}
           {sharedShows.length > 0 ? (
             <View className="mt-7 px-6">
-              <Text className="text-xs font-bold uppercase tracking-widest text-text-tertiary">
+              <Text className="text-[17px] font-bold tracking-tight text-text-primary">
                 Shows you share
               </Text>
               <View className="mt-3 flex-row flex-wrap">
@@ -269,7 +270,7 @@ export default function TasteBreakdownScreen() {
                     >
                       <Poster uri={show.posterUrl ?? undefined} width={itemWidth} />
                       <Text
-                        className="mt-2 text-xs font-medium text-text-primary"
+                        className="mt-2 text-[13px] font-semibold leading-[18px] text-text-primary"
                         numberOfLines={2}
                       >
                         {show.title}

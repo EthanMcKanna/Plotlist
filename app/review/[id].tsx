@@ -29,6 +29,8 @@ import { formatDate, formatEpisodeCode } from "../../lib/format";
 import { notify, notifyError } from "../../lib/dialogs";
 import { sharePlotlistLink } from "../../lib/share";
 import { ReportModal } from "../../components/ReportModal";
+import { Avatar } from "../../components/Avatar";
+import { StarRating } from "../../components/StarRating";
 import { SpoilerShield } from "../../components/SpoilerShield";
 import { SHOW_BACK_BUTTON } from "../../lib/webLayout";
 
@@ -82,19 +84,6 @@ function StateMessage({
   );
 }
 
-function RatingStars({ rating }: { rating: number }) {
-  const fullStars = Math.floor(rating);
-  const halfStar = rating % 1 >= 0.5;
-  const stars: string[] = [];
-  for (let i = 0; i < fullStars; i++) stars.push("★");
-  if (halfStar) stars.push("½");
-  return (
-    <Text className="text-base text-amber-400" style={{ letterSpacing: 2 }}>
-      {stars.join("")}
-    </Text>
-  );
-}
-
 export default function ReviewScreen() {
   const params = useLocalSearchParams();
   const reviewId = (typeof params.id === "string" ? params.id : "") as Id<"reviews">;
@@ -133,7 +122,7 @@ export default function ReviewScreen() {
       <Screen>
         <ReviewHeader />
         <View className="flex-1 items-center justify-center">
-          <ActivityIndicator color="#5A6070" />
+          <ActivityIndicator color="#8993A6" />
         </View>
       </Screen>
     );
@@ -167,7 +156,7 @@ export default function ReviewScreen() {
     <>
       <Poster uri={show?.posterUrl ?? undefined} size="md" alt={show?.title} />
       <View className="flex-1 justify-center">
-        <Text className="text-xl font-bold text-text-primary" numberOfLines={2}>
+        <Text className="text-[22px] font-bold leading-7 tracking-tight text-text-primary" numberOfLines={3}>
           {show?.title ?? "Unknown show"}
         </Text>
         {typeof review.seasonNumber === "number" &&
@@ -189,12 +178,10 @@ export default function ReviewScreen() {
             {review.episodeTitle}
           </Text>
         ) : null}
-        <View className="mt-2">
-          <RatingStars rating={review.rating} />
+        <View className="mt-3 flex-row items-center gap-2">
+          <StarRating value={review.rating} size={16} readonly />
+          <Text className="text-[15px] font-medium text-text-secondary">{review.rating}/5</Text>
         </View>
-        <Text className="mt-2 text-xs text-text-tertiary">
-          {authorName} · {formatDate(review.createdAt)}
-        </Text>
       </View>
     </>
   );
@@ -236,10 +223,19 @@ export default function ReviewScreen() {
               <View className="flex-row gap-4">{showHeaderContent}</View>
             )}
 
+            <View className="mt-6 flex-row items-center gap-3 border-t border-dark-border pt-4">
+              {author?._id ? (
+                <LinkPressable href={`/profile/${author._id}`} className="min-h-[44px] flex-1 flex-row items-center gap-2">
+                  <Avatar uri={data.authorAvatarUrl} label={authorName} size={32} />
+                  <Text numberOfLines={1} className="flex-1 text-[16px] font-semibold text-text-primary">{authorName}</Text>
+                </LinkPressable>
+              ) : <Text className="flex-1 text-[16px] text-text-primary">{authorName}</Text>}
+              <Text className="text-[13px] text-text-secondary">{formatDate(review.createdAt)}</Text>
+            </View>
             {review.reviewText ? (
-              <View className="mt-5">
-                <SpoilerShield active={Boolean(review.spoiler)}>
-                  <Text className="text-base leading-6 text-text-primary">
+              <View className="mt-3">
+                <SpoilerShield key={reviewId} active={Boolean(review.spoiler)}>
+                  <Text className="text-[17px] leading-[26px] text-text-primary">
                     {review.reviewText}
                   </Text>
                 </SpoilerShield>

@@ -36,8 +36,8 @@ export function WhereToWatchSection({ providers, loaded, onPressProvider }: Prop
     <View className="mt-8 px-6" testID="where-to-watch">
       <View className="mb-3">
         <Text
-          className="text-xs font-bold uppercase text-text-tertiary"
-          style={{ letterSpacing: 1.5 }}
+          accessibilityRole="header"
+          className="text-xl font-bold tracking-tight text-text-primary"
         >
           Where to Watch
         </Text>
@@ -66,7 +66,7 @@ export function WhereToWatchSection({ providers, loaded, onPressProvider }: Prop
                 flexDirection: "row",
                 gap: 8,
                 paddingHorizontal: 12,
-                paddingVertical: 8,
+                paddingVertical: 10,
               }}
             >
               {provider.logoUrl ? (
@@ -90,7 +90,7 @@ export function WhereToWatchSection({ providers, loaded, onPressProvider }: Prop
         </HorizontalRail>
       ) : null}
 
-      <Text className="mt-3 text-[11px] text-text-tertiary">Availability data by JustWatch.</Text>
+      <Text className="mt-3 text-xs text-text-tertiary">Availability data by JustWatch.</Text>
     </View>
   );
 }

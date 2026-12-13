@@ -1,637 +1,319 @@
-import { useCallback, useMemo } from "react";
-import { ActivityIndicator, ScrollView, Text, View } from "react-native";
+import { useCallback, useState } from "react";
+import { Pressable, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { router, useFocusEffect } from "expo-router";
-import * as Haptics from "expo-haptics";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
-
+import { useFocusEffect } from "expo-router";
+import { DiscoveryFilters } from "../../components/DiscoveryFilters";
 import { EmptyState } from "../../components/EmptyState";
+import { HorizontalRail } from "../../components/HorizontalRail";
 import { LinkPressable } from "../../components/LinkPressable";
-import { GlassPressable, GlassSurface } from "../../components/NativeGlass";
 import { Poster } from "../../components/Poster";
+import { ReadingHeader } from "../../components/ReadingHeader";
 import { Screen } from "../../components/Screen";
-import { api } from "../../lib/plotlist/api";
-import type { AccentTheme } from "../../lib/appearance";
+import { ShimmerBlock } from "../../components/ShowDetailSkeleton";
 import { useAccent } from "../../lib/appearanceStore";
+import { formatEpisodeCode, formatRelativeDay } from "../../lib/format";
 import { guardedPush } from "../../lib/navigation";
-import { formatEpisodeCode, formatRelativeDay, formatWatchTimeLabel } from "../../lib/format";
-import { getDayAnchoredWatchedAt } from "../../lib/watchLogDates";
+import { api } from "../../lib/plotlist/api";
 import { queryDataUpdatedAt, useAuth, useQueryState } from "../../lib/plotlist/react";
 import { presentProPaywall } from "../../lib/purchases";
 import { queryClient } from "../../lib/queryClient";
-import type { WatchInsights, WatchInsightsPayload } from "../../lib/watchInsights";
-import { SHOW_BACK_BUTTON } from "../../lib/webLayout";
+import { getDayAnchoredWatchedAt } from "../../lib/watchLogDates";
+import type { ViewingPeriod, ViewingSeries, WatchInsightsPayload } from "../../lib/watchInsights";
 
-function SectionTitle({ title, aside }: { title: string; aside?: string | null }) {
+function duration(minutes: number) {
+  if (minutes < 60) return minutes + "m";
+  return Math.floor(minutes / 60).toLocaleString() + "h" + (minutes % 60 ? " " + minutes % 60 + "m" : "");
+}
+
+function Heading({ children }: { children: string }) {
+  return <Text accessibilityRole="header" className="mb-3 mt-8 text-[21px] font-bold tracking-tight text-text-primary">{children}</Text>;
+}
+
+function Metric({ value, label }: { value: number | string; label: string }) {
   return (
-    <View className="mb-3 flex-row items-baseline justify-between">
-      <Text className="text-xs font-bold uppercase tracking-widest text-text-tertiary">
-        {title}
-      </Text>
-      {aside ? <Text className="text-xs text-text-tertiary">{aside}</Text> : null}
+    <View className="min-w-[80px] grow gap-1">
+      <Text className="text-[22px] font-bold tabular-nums text-text-primary">{value.toLocaleString()}</Text>
+      <Text className="text-[13px] font-medium text-text-secondary">{label}</Text>
     </View>
   );
 }
 
-function StatChip({
-  icon,
-  color,
-  value,
-  label,
-}: {
-  icon: keyof typeof Ionicons.glyphMap;
-  color: string;
-  value: string;
-  label: string;
+function Timeline({ points, label }: {
+  points: { label: string; caption: string; minutes: number; episodes: number }[]; label: string;
 }) {
-  return (
-    <View className="flex-1 items-center gap-1 py-3">
-      <Ionicons name={icon} size={16} color={color} />
-      <Text className="text-lg font-bold tabular-nums text-text-primary">{value}</Text>
-      <Text className="text-[11px] text-text-tertiary">{label}</Text>
-    </View>
-  );
-}
-
-function BarRow({
-  label,
-  value,
-  max,
-  color,
-  valueLabel,
-}: {
-  label: string;
-  value: number;
-  max: number;
-  color: string;
-  valueLabel?: string;
-}) {
-  const ratio = max > 0 ? value / max : 0;
-  return (
-    <View className="gap-1.5 py-1.5">
-      <View className="flex-row items-baseline justify-between">
-        <Text className="text-sm text-text-secondary">{label}</Text>
-        <Text className="text-xs tabular-nums text-text-tertiary">
-          {valueLabel ?? value.toLocaleString()}
-        </Text>
-      </View>
-      <View className="h-1.5 overflow-hidden rounded-full bg-white/[0.06]">
-        <View
-          className="h-full rounded-full"
-          style={{ backgroundColor: color, width: `${Math.max(ratio * 100, value > 0 ? 3 : 0)}%` }}
-        />
-      </View>
-    </View>
-  );
-}
-
-// Bars use explicit pixel heights: percentage heights inside auto-sized flex
-// columns resolve to 0 on web, which rendered this chart blank there.
-const MONTHLY_CHART_BAR_AREA = 76;
-
-function MonthlyChart({ months }: { months: WatchInsights["monthlyActivity"] }) {
   const accent = useAccent();
-  const max = Math.max(1, ...months.map((month) => month.episodes));
+  const [focus, setFocus] = useState<number>();
+  const current = focus == null ? null : points[focus];
+  const max = Math.max(1, ...points.map(p => p.minutes));
+  if (!points.length) return null;
   return (
-    <View className="flex-row gap-1.5">
-      {months.map((month) => (
-        <View key={month.key} className="flex-1 items-center gap-1.5">
-          <View className="w-full justify-end" style={{ height: MONTHLY_CHART_BAR_AREA }}>
-            <View
-              className="w-full rounded-md"
-              style={{
-                height: Math.max(
-                  (month.episodes / max) * MONTHLY_CHART_BAR_AREA,
-                  month.episodes > 0 ? 5 : 2,
-                ),
-                backgroundColor:
-                  month.episodes > 0 ? accent.ramp[400] : "rgba(255,255,255,0.08)",
-              }}
-            />
-          </View>
-          <Text className="text-[9px] text-text-tertiary">{month.label}</Text>
+    <View className="mt-5">
+      <Text accessibilityLiveRegion="polite" className="mb-2 text-[14px] font-medium text-text-secondary">
+        {current ? `${current.caption}  ·  ${duration(current.minutes)}  ·  ${current.episodes} ep` : label}
+      </Text>
+      <HorizontalRail accessibilityLabel={label} contentContainerStyle={{ flexGrow: 1 }}>
+        {points.map((p, i) => (
+          <Pressable key={p.caption} accessibilityRole="button"
+            accessibilityLabel={`${p.caption}, ${p.minutes} minutes, ${p.episodes} episodes`}
+            accessibilityState={{ selected: i === focus }}
+            onPress={() => setFocus(i === focus ? undefined : i)}
+            className="min-w-[44px] flex-1 items-center justify-end gap-2 py-1 active:opacity-60">
+            <View className="h-[80px] w-full items-center justify-end">
+              <View style={{ width: "67%", maxWidth: 46, borderRadius: 4,
+                height: Math.max(2, 80 * p.minutes / max),
+                backgroundColor: !p.minutes ? "#495163" : current && i !== focus ? accent.rgba(400, 0.32) : accent.ramp[400] }} />
+            </View>
+            <Text className="text-[11px] font-medium text-text-secondary">{p.label}</Text>
+          </Pressable>
+        ))}
+      </HorizontalRail>
+    </View>
+  );
+}
+
+type Side = "left" | "right";
+function Comparison({ series }: { series: ViewingSeries[] }) {
+  const accent = useAccent();
+  const [chosen, setChosen] = useState<Partial<Record<Side, string>>>({});
+  const [editing, setEditing] = useState<Side>();
+  const [showAll, setShowAll] = useState(false);
+  const a = series.find(s => s.showId === chosen.left) ?? series[0];
+  const b = series.find(s => s.showId === chosen.right && s !== a) ?? series.find(s => s !== a);
+  if (!a) return null;
+  const column = (row: ViewingSeries, side: Side) => (
+    <View className="flex-1 items-center">
+      <LinkPressable href={`/show/${row.showId}`} accessibilityRole="link" accessibilityLabel={"Open " + row.title}
+        className="w-full items-center gap-2 active:opacity-70">
+        <Poster width={94} uri={row.posterUrl} />
+        <Text className="text-center text-[16px] font-bold leading-5 text-text-primary" numberOfLines={3}>{row.title ?? "Unknown show"}</Text>
+      </LinkPressable>
+      <View className="flex-1" />
+      {series.length > 2 && (
+        <Pressable accessibilityRole="button" accessibilityLabel={"Replace " + row.title}
+          accessibilityState={{ expanded: editing === side }}
+          onPress={() => setEditing(editing === side ? undefined : side)}
+          className="min-h-[44px] flex-row items-center gap-1 px-3 active:opacity-60">
+          <Text className="text-[14px] font-semibold text-brand-400">{editing === side ? "Done" : "Change"}</Text>
+          <Ionicons name={editing === side ? "chevron-up" : "chevron-down"} size={13} color={accent.ramp[400]} />
+        </Pressable>
+      )}
+    </View>
+  );
+  const metrics: [string, (s: ViewingSeries) => string][] = [
+    ["Watch time", s => duration(s.minutes)], ["Episodes", s => s.episodes.toLocaleString()],
+    ["Days watched", s => s.activeDays.toLocaleString()], ["Per episode", s => duration(s.minutesPerEpisode)],
+    ["Per active day", s => s.episodesPerDay + " ep"], ["Share of time", s => (s.share || "<1") + "%"],
+  ];
+  return (
+    <>
+      <Heading>{b ? "Compare shows" : "Most watched"}</Heading>
+      <View className="flex-row items-stretch gap-4 pb-2">{column(a, "left")}{b && column(b, "right")}</View>
+      {editing && b && (
+        <HorizontalRail accessibilityLabel="Choose another show" contentContainerStyle={{ gap: 14, paddingBottom: 16 }}>
+          {series.filter(s => s !== a && s !== b).map(row => (
+            <Pressable key={row.showId} className="w-[82px] gap-1.5 active:opacity-60"
+              accessibilityRole="button" accessibilityLabel={"Compare " + row.title}
+              onPress={() => { setChosen({ left: a.showId, right: b.showId, [editing]: row.showId }); setEditing(undefined); }}>
+              <Poster uri={row.posterUrl} width={82} />
+              <Text numberOfLines={2} className="text-xs font-semibold text-text-primary">{row.title}</Text>
+            </Pressable>
+          ))}
+        </HorizontalRail>
+      )}
+      {metrics.map(([label, show]) => (
+        <View key={label} accessible className="min-h-[42px] flex-row items-center gap-2 border-b border-dark-border/60 py-2">
+          <Text className="flex-1 text-center text-[15px] font-semibold tabular-nums text-text-primary">{show(a)}</Text>
+          <Text className="flex-[1.35] text-center text-[13px] font-medium text-text-secondary">{label}</Text>
+          {b && <Text className="flex-1 text-center text-[15px] font-semibold tabular-nums text-text-primary">{show(b)}</Text>}
         </View>
       ))}
-    </View>
+      {series.length > 2 && (
+        <>
+          <Heading>Most watched by time</Heading>
+          {series.slice(0, showAll ? series.length : 3).map((row, index) => (
+            <LinkPressable key={row.showId} href={`/show/${row.showId}`}
+              className="flex-row items-center gap-3 py-2 active:opacity-70">
+              <Text className="w-5 text-[14px] font-semibold tabular-nums text-text-tertiary">{index + 1}</Text>
+              <Poster width={36} uri={row.posterUrl} />
+              <View className="flex-1 gap-1">
+                <Text numberOfLines={2} className="text-[15px] font-semibold text-text-primary">{row.title ?? "Unknown show"}</Text>
+                <View className="flex-row items-center gap-2">
+                  <View className="h-1 flex-1 overflow-hidden rounded-full bg-dark-border">
+                    <View className="h-full rounded-full bg-brand-400" style={{ width: `${row.share}%` }} />
+                  </View>
+                  <Text className="text-[12px] tabular-nums text-text-secondary">{row.share || "<1"}%</Text>
+                </View>
+              </View>
+              <Text className="text-[14px] font-medium tabular-nums text-text-secondary">{duration(row.minutes)}</Text>
+            </LinkPressable>
+          ))}
+          {series.length > 3 && (
+            <Pressable accessibilityRole="button" accessibilityState={{ expanded: showAll }}
+              onPress={() => setShowAll(!showAll)} className="min-h-[44px] justify-center">
+              <Text className="text-[15px] font-semibold text-brand-300">{showAll ? "Show less" : "Show top " + series.length}</Text>
+            </Pressable>
+          )}
+        </>
+      )}
+    </>
   );
 }
 
-const daypartColors = (accent: AccentTheme) => [
-  accent.ramp[400],
-  "#F59E0B",
-  "#A78BFA",
-  "#22D3EE",
-];
-const genreColors = (accent: AccentTheme) => [
-  accent.ramp[400],
-  "#22C55E",
-  "#F59E0B",
-  "#A78BFA",
-  "#F472B6",
-];
-
-// Shown to free accounts in place of the all-time sections. A successful
-// purchase invalidates every cached query so the redacted insights refetch
-// unredacted immediately.
-function AllTimeLockedCard() {
-  const handleUnlock = async () => {
-    const outcome = await presentProPaywall();
-    if (outcome === "purchased" || outcome === "restored") {
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      await queryClient.invalidateQueries();
-    } else if (outcome === "unavailable") {
-      guardedPush("/settings");
-    }
-  };
-
-  return (
-    <View className="mt-8">
-      <SectionTitle title="All-time insights" aside="Plotlist Pro" />
-      <GlassSurface
-        radius={12}
-        variant="surface"
-        fallbackColor="rgba(250,204,21,0.08)"
-        borderColor="rgba(250,204,21,0.22)"
-        contentStyle={{ padding: 20 }}
-      >
-        <View className="flex-row items-center gap-2">
-          <Ionicons name="lock-closed" size={14} color="#FACC15" />
-          <Text className="text-sm font-bold text-text-primary">
-            Your full watch history, unlocked
-          </Text>
-        </View>
-        <Text className="mt-2 text-xs leading-5 text-text-secondary">
-          Every month you've watched, your all-time most-watched shows and
-          genres, when you watch, and your best streak — across your whole
-          history, not just this year.
-        </Text>
-        <GlassPressable
-          onPress={() => {
-            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-            void handleUnlock();
-          }}
-          accessibilityRole="button"
-          accessibilityLabel="Unlock all-time insights with Plotlist Pro"
-          radius={10}
-          variant="accent"
-          style={{ marginTop: 14 }}
-          contentStyle={{ alignItems: "center", paddingVertical: 11 }}
-        >
-          <Text className="text-sm font-bold text-brand-100">Unlock with Pro</Text>
-        </GlassPressable>
-      </GlassSurface>
+function Bars({ rows }: { rows: { name: string; count: number; value: string }[] }) {
+  const max = Math.max(1, ...rows.map(r => r.count));
+  return <>{rows.map(row => (
+    <View key={row.name} className="flex-row items-center gap-3 py-2">
+      <Text className="flex-1 text-[14px] font-medium text-text-secondary">{row.name}</Text>
+      <View className="h-[5px] flex-1 overflow-hidden rounded-full bg-dark-border">
+        <View className="h-full rounded-full bg-brand-400" style={{ width: `${row.count / max * 100}%` }} />
+      </View>
+      <Text className="text-right text-[14px] font-semibold tabular-nums text-text-primary">{row.value}</Text>
     </View>
+  ))}</>;
+}
+
+function Unlock() {
+  const unlock = async () => {
+    const outcome = await presentProPaywall();
+    if (outcome === "purchased" || outcome === "restored") await queryClient.invalidateQueries();
+    else if (outcome === "unavailable") guardedPush("/settings");
+  };
+  return (
+    <Pressable accessibilityRole="button" onPress={unlock} className="mt-6 gap-1 border-y border-dark-border py-5 active:opacity-70">
+      <Text className="text-[17px] font-bold text-text-primary">Compare your all-time favorites</Text>
+      <Text className="text-[15px] leading-[21px] text-text-secondary">See your most watched shows, genres and viewing patterns with Plotlist Pro.</Text>
+      <Text className="mt-1 font-semibold text-brand-400">Explore Pro</Text>
+    </Pressable>
+  );
+}
+
+const periods = [
+  { key: "recent", title: "30 days" }, { key: "year", title: "This year" }, { key: "lifetime", title: "All time" },
+];
+const libraryLabels = { watching: "Watching", caught_up: "Caught up", finished: "Finished", watchlist: "Watchlist", paused: "Paused", dropped: "Dropped" } as const;
+
+function Report({ stats }: { stats: WatchInsightsPayload }) {
+  const accent = useAccent();
+  const [key, setKey] = useState(stats.periods?.recent.episodes ? "recent" : stats.yearToDate.episodes ? "year" : "lifetime");
+  const all = key === "lifetime";
+  const recent = key === "recent";
+  const period: ViewingPeriod | undefined = all ? stats.periods?.lifetime : recent ? stats.periods?.recent : stats.periods?.year;
+  const totals = period ?? (all ? stats.totals : stats.yearToDate);
+  const prior = stats.periods?.previous;
+  const delta = prior ? totals.minutes - prior.minutes : 0;
+  const genres = period?.genres ?? (all ? stats.topGenres : stats.yearToDate.topGenres);
+  const streak = stats.streaks.current;
+  const shortDay = (date: string) => new Date(date + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  const timeline = recent ? (stats.periods?.intervals ?? []).map(p => ({
+    ...p, label: shortDay(p.start), caption: shortDay(p.start) + " – " + shortDay(p.end),
+  })) : (all ? stats.monthlyActivity : stats.periods?.yearMonths ?? [])
+    .map(m => ({ ...m, caption: m.label + " " + m.key.slice(0, 4) }));
+  const binge = period?.biggestBinge ?? (key === "year" ? stats.yearToDate.biggestBinge : null);
+  return (
+    <>
+      <DiscoveryFilters choices={stats.periods ? periods : periods.slice(1)} selected={key} label="Stats period" resetOnReselect={false}
+        accent={accent.ramp[400]} onChange={setKey} />
+      <View className="px-6 pb-12">
+        <Text className="mt-6 text-[14px] font-semibold text-text-secondary">Watch time</Text>
+        <Text className="text-[42px] font-extrabold tracking-tight text-text-primary">{duration(totals.minutes)}</Text>
+        {recent && prior && (
+          <Text className="mt-1 text-[14px] font-medium text-brand-300">
+            {delta === 0 ? "Same as the previous 30 days" : duration(Math.abs(delta)) + (delta > 0 ? " more" : " less") + " than the previous 30 days"}
+          </Text>
+        )}
+        <View className="mt-5 flex-row flex-wrap gap-3">
+          <Metric label="Episodes" value={totals.episodes} />
+          <Metric label="Shows" value={totals.shows} />
+          <Metric label="Active days" value={totals.activeDays} />
+        </View>
+        {!totals.episodes ? <EmptyState title="No episodes in this period" description="Try another time range or mark an episode watched." action={{ label: "Find a show", href: "/search" }} /> : (
+          <>
+            <Timeline key={key} points={timeline} label={recent ? "Watch time in five-day intervals" : all ? "Last 12 months" : "Watch time by month"} />
+            {period && period.estimatedEpisodes > 0 && (
+              <Text className="mt-3 text-[13px] text-text-tertiary">Includes estimated runtimes for {period.estimatedEpisodes.toLocaleString()} of {period.episodes.toLocaleString()} episodes.</Text>
+            )}
+            {all && stats.allTimeLocked ? <Unlock /> : period ? <Comparison key={key} series={period.series} /> : (
+              <View className="mt-5">
+                {(all ? stats.topShows : stats.yearToDate.topShows).map(s => (
+                  <LinkPressable key={s.showId} href={`/show/${s.showId}`} className="min-h-[46px] flex-row items-center gap-3">
+                    <Text className="flex-1 font-semibold text-text-primary">{s.title}</Text>
+                    <Text className="text-text-secondary">{duration(s.minutes)}</Text>
+                  </LinkPressable>
+                ))}
+              </View>
+            )}
+            {binge && <LinkPressable href={`/show/${binge.showId}`} className="mt-5 flex-row items-center gap-4">
+              <Poster uri={binge.posterUrl} width={52} />
+              <View className="flex-1 gap-1">
+                <Text className="text-sm font-medium text-text-secondary">Biggest binge</Text>
+                <Text className="text-[17px] font-bold text-text-primary">{binge.title}</Text>
+                <Text className="text-sm text-text-secondary">{binge.episodes} episodes in {binge.days} {binge.days === 1 ? "day" : "days"}</Text>
+              </View>
+            </LinkPressable>}
+            {!!genres.length && <>
+              <Heading>Genres by watch time</Heading>
+              <Bars rows={genres.map(g => ({ name: g.label, count: g.minutes, value: duration(g.minutes) }))} />
+              <Text className="mt-1 text-xs text-text-tertiary">Shows can appear in more than one genre.</Text>
+            </>}
+            {all && !stats.allTimeLocked && <>
+              <Heading>When you watch</Heading>
+              <Bars rows={stats.daypartActivity.map(r => ({ name: r.label, count: r.episodes, value: r.episodes + " ep" }))} />
+              <View className="my-2 h-px bg-dark-border" />
+              <Bars rows={stats.weekdayActivity.map(r => ({ name: r.label, count: r.episodes, value: r.episodes + " ep" }))} />
+              {stats.busiestDay && <Text className="mt-3 text-sm text-text-secondary">Busiest day · {stats.busiestDay.date} · {stats.busiestDay.episodes} episodes</Text>}
+            </>}
+          </>
+        )}
+        <View className="mt-8 border-t border-dark-border">
+          <Heading>Your library</Heading>
+          <View className="mb-4 flex-row flex-wrap gap-4">
+            <Metric value={streak} label="Day streak" />
+            {stats.streaks.longest > 0 && <Metric value={stats.streaks.longest} label="Longest streak" />}
+            {stats.reviews.averageRating != null && <Metric value={stats.reviews.averageRating} label="Avg. rating" />}
+          </View>
+          <Bars rows={(Object.keys(libraryLabels) as (keyof typeof libraryLabels)[]).filter(s => stats.library[s]).map(s => ({
+            name: libraryLabels[s], count: stats.library[s], value: String(stats.library[s]),
+          }))} />
+          {!!stats.recentEpisodes.length && <Heading>Recently watched</Heading>}
+          {stats.recentEpisodes.map(e => (
+            <LinkPressable key={e.id} accessibilityRole="link" href={`/show/${e.showId}?openSeason=${e.seasonNumber}&openEpisode=${e.episodeNumber}`} className="flex-row items-center gap-3 border-b border-dark-border/60 py-2">
+              <Poster uri={e.posterUrl} width={38} />
+              <View className="flex-1 gap-1">
+                <Text className="text-[15px] font-semibold text-text-primary">{e.title}</Text>
+                <Text className="text-[13px] text-text-secondary">{formatEpisodeCode(e.seasonNumber, e.episodeNumber)} · {formatRelativeDay(getDayAnchoredWatchedAt(e.watchedAt))}</Text>
+              </View>
+              <Text className="text-sm tabular-nums text-text-secondary">{duration(e.runtimeMinutes)}</Text>
+            </LinkPressable>
+          ))}
+        </View>
+      </View>
+    </>
   );
 }
 
 export default function WatchStatsScreen() {
-  const accent = useAccent();
-  const insets = useSafeAreaInsets();
   const { isAuthenticated, isLoading } = useAuth();
-  const utcOffsetMinutes = useMemo(() => -new Date().getTimezoneOffset(), []);
-  const insightsQuery = useQueryState(
-    api.watchStats.getInsights,
-    isAuthenticated ? { utcOffsetMinutes } : "skip",
-  );
-  const insights = insightsQuery.data as WatchInsightsPayload | undefined;
-
-  // Mutations already invalidate this query, but streaks and pace windows
-  // also shift at midnight with no mutation at all. Refetch on focus when the
-  // cached payload is older than a few seconds — the server's fingerprint
-  // check makes a no-change refetch nearly free.
-  const refetchInsights = insightsQuery.refetch;
-  useFocusEffect(
-    useCallback(() => {
-      if (!isAuthenticated) return;
-      const updatedAt = queryDataUpdatedAt(api.watchStats.getInsights, { utcOffsetMinutes });
-      if (updatedAt !== null && Date.now() - updatedAt > 15_000) {
-        refetchInsights();
-      }
-    }, [isAuthenticated, refetchInsights, utcOffsetMinutes]),
-  );
-
-  if (isLoading || (isAuthenticated && !insights && !insightsQuery.isError)) {
-    return (
-      <Screen>
-        <View className="flex-1 items-center justify-center">
-          <ActivityIndicator color={accent.ramp[400]} />
-        </View>
-      </Screen>
-    );
-  }
-
-  if (isAuthenticated && !insights && insightsQuery.isError) {
-    return (
-      <Screen>
-        <View className="flex-1 justify-center px-6">
-          <EmptyState
-            title="Couldn't load your stats"
-            description="Check your connection and try again."
-          />
-          <GlassPressable
-            onPress={() => refetchInsights()}
-            accessibilityRole="button"
-            accessibilityLabel="Retry loading watch stats"
-            radius={12}
-            variant="tinted"
-            style={{ marginTop: 16 }}
-            contentStyle={{ alignItems: "center", padding: 14 }}
-          >
-            <Text className="text-sm font-semibold text-brand-400">Try again</Text>
-          </GlassPressable>
-        </View>
-      </Screen>
-    );
-  }
-
-  if (!isAuthenticated) {
-    return (
-      <Screen>
-        <View className="flex-1 justify-center px-6">
-          <EmptyState
-            title="Sign in to see watch stats"
-            description="Your watch stats are private and follow your Plotlist profile."
-          />
-        </View>
-      </Screen>
-    );
-  }
-
-  if (!insights) {
-    return null;
-  }
-
-  const time = formatWatchTimeLabel(insights.totals.minutes);
-  const hasHistory = insights.totals.episodes > 0;
-  const maxWeekday = Math.max(1, ...insights.weekdayActivity.map((day) => day.episodes));
-  const maxDaypart = Math.max(1, ...insights.daypartActivity.map((part) => part.episodes));
-  const maxGenreMinutes = Math.max(1, ...insights.topGenres.map((genre) => genre.minutes));
-  const daypartPalette = daypartColors(accent);
-  const genrePalette = genreColors(accent);
-  // Full watch-status-v2 tiers; zero-count rows are noise, so only what the
-  // user actually has renders.
-  const librarySeries: Array<{ label: string; value: number; color: string }> = [
-    { label: "Watching", value: insights.library.watching, color: "#22C55E" },
-    { label: "Caught up", value: insights.library.caught_up, color: "#22D3EE" },
-    { label: "Finished", value: insights.library.finished, color: accent.ramp[400] },
-    { label: "Watchlist", value: insights.library.watchlist, color: "#F59E0B" },
-    { label: "Paused", value: insights.library.paused, color: "#94A3B8" },
-    { label: "Dropped", value: insights.library.dropped, color: "#EF4444" },
-  ].filter((entry) => entry.value > 0);
-
+  const utcOffsetMinutes = -new Date().getTimezoneOffset();
+  const { data, refetch, isError } = useQueryState(api.watchStats.getInsights, isAuthenticated ? { utcOffsetMinutes } : "skip");
+  const stats = data as WatchInsightsPayload | undefined;
+  useFocusEffect(useCallback(() => {
+    if (!isAuthenticated) return;
+    const updated = queryDataUpdatedAt(api.watchStats.getInsights, { utcOffsetMinutes });
+    if (updated !== null && Date.now() - updated > 15_000) void refetch();
+  }, [isAuthenticated, refetch, utcOffsetMinutes]));
   return (
-    <Screen>
-      <ScrollView
-        showsVerticalScrollIndicator={false}
-        bounces={false}
-        overScrollMode="never"
-        contentContainerStyle={{ paddingBottom: insets.bottom + 48 }}
-      >
-        <View className="px-6 pt-2">
-          {/* Header */}
-          <View className="flex-row items-center gap-3">
-            {SHOW_BACK_BUTTON ? (
-              <GlassPressable
-              onPress={() => {
-                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                router.back();
-              }}
-              accessibilityRole="button"
-              accessibilityLabel="Go back"
-              radius={20}
-              variant="control"
-              contentStyle={{
-                alignItems: "center",
-                height: 40,
-                justifyContent: "center",
-                width: 40,
-              }}
-            >
-              <Ionicons name="chevron-back" size={20} color="#F1F3F7" />
-            </GlassPressable>
-            ) : null}
-            <View>
-              <Text className="text-2xl font-black text-text-primary">Watch Stats</Text>
-              <Text className="text-xs text-text-tertiary">
-                Private to you · updates as you watch
-              </Text>
-            </View>
-          </View>
-
-          {/* Hero */}
-          <GlassSurface
-            radius={12}
-            variant="surface"
-            fallbackColor={accent.rgba(500, 0.14)}
-            borderColor={accent.rgba(300, 0.28)}
-            style={{ marginTop: 20 }}
-            contentStyle={{ padding: 20 }}
-          >
-            <Text className="text-xs font-bold uppercase tracking-widest text-brand-200/80">
-              Total time watched
-            </Text>
-            <Text className="mt-2 text-5xl font-black text-white">{time.value}</Text>
-            <Text className="mt-1 text-sm text-brand-100/70">
-              {hasHistory
-                ? `${insights.totals.episodes.toLocaleString()} episodes across ${insights.totals.shows.toLocaleString()} shows`
-                : "Mark episodes watched to start building your stats."}
-            </Text>
-          </GlassSurface>
-
-          {!hasHistory ? (
-            <View className="mt-6">
-              <GlassPressable
-                onPress={() => guardedPush("/search")}
-                radius={12}
-                variant="tinted"
-                contentStyle={{ alignItems: "center", padding: 16 }}
-              >
-                <Text className="text-sm font-semibold text-brand-400">
-                  Find a show to start watching
-                </Text>
-              </GlassPressable>
-            </View>
-          ) : (
-            <>
-              {/* Shareable year-so-far cards. Optional-chained: a client can
-                  briefly run against a worker that predates yearToDate. */}
-              {(insights.yearToDate?.episodes ?? 0) > 0 ? (
-                <GlassPressable
-                  onPress={() => {
-                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                    guardedPush("/me/stats-share");
-                  }}
-                  accessibilityRole="button"
-                  accessibilityLabel="Share your year so far"
-                  radius={12}
-                  variant="accent"
-                  style={{ marginTop: 12 }}
-                  contentStyle={{
-                    alignItems: "center",
-                    flexDirection: "row",
-                    gap: 12,
-                    paddingHorizontal: 16,
-                    paddingVertical: 14,
-                  }}
-                >
-                  <Ionicons name="sparkles" size={18} color={accent.ramp[300]} />
-                  <View className="flex-1">
-                    <Text className="text-sm font-bold text-brand-100">
-                      Share your {insights.yearToDate.year} so far
-                    </Text>
-                    <Text className="mt-0.5 text-xs text-brand-100/60">
-                      {insights.yearToDate.episodes.toLocaleString()} episodes, ready to post
-                    </Text>
-                  </View>
-                  <Ionicons name="chevron-forward" size={15} color={accent.ramp[300]} />
-                </GlassPressable>
-              ) : null}
-
-              {/* Pace + streaks */}
-              <GlassSurface radius={12} variant="surface" style={{ marginTop: 12 }}>
-                <View className="flex-row">
-                  <StatChip
-                    icon="flash"
-                    color={accent.ramp[400]}
-                    value={insights.window.episodesLast7Days.toLocaleString()}
-                    label="Last 7 days"
-                  />
-                  <View className="w-px self-stretch bg-dark-border" />
-                  <StatChip
-                    icon="flame"
-                    color="#F59E0B"
-                    value={`${insights.streaks.current}d`}
-                    label="Current streak"
-                  />
-                  <View className="w-px self-stretch bg-dark-border" />
-                  <StatChip
-                    icon="trophy"
-                    color="#22C55E"
-                    value={insights.allTimeLocked ? "Pro" : `${insights.streaks.longest}d`}
-                    label="Best streak"
-                  />
-                  <View className="w-px self-stretch bg-dark-border" />
-                  <StatChip
-                    icon="calendar"
-                    color="#A78BFA"
-                    value={insights.totals.activeDays.toLocaleString()}
-                    label="Active days"
-                  />
-                </View>
-              </GlassSurface>
-
-              {/* All-time depth is Pro; free accounts get one upsell card in
-                  place of the four sections (server already redacted data). */}
-              {insights.allTimeLocked ? (
-                <AllTimeLockedCard />
-              ) : (
-                <>
-              {/* Monthly pace */}
-              <View className="mt-8">
-                <SectionTitle
-                  title="Past 12 months"
-                  aside={`${insights.window.episodesLast30Days} episode${
-                    insights.window.episodesLast30Days === 1 ? "" : "s"
-                  } in the last 30 days`}
-                />
-                <GlassSurface radius={12} variant="surface" contentStyle={{ padding: 16 }}>
-                  <MonthlyChart months={insights.monthlyActivity} />
-                </GlassSurface>
-              </View>
-
-              {/* Top shows */}
-              {insights.topShows.length > 0 ? (
-                <View className="mt-8">
-                  <SectionTitle title="Most watched" />
-                  <GlassSurface radius={12} variant="surface">
-                    {insights.topShows.map((show, index) => (
-                      <LinkPressable
-                        key={show.showId}
-                        href={`/show/${show.showId}`}
-                        onPress={() => {
-                          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                        }}
-                        className={`flex-row items-center gap-3 px-4 py-3 active:bg-dark-hover hover:bg-dark-hover web:transition-colors ${
-                          index !== insights.topShows.length - 1
-                            ? "border-b border-dark-border"
-                            : ""
-                        }`}
-                      >
-                        <Text className="w-5 text-center text-sm font-bold tabular-nums text-text-tertiary">
-                          {index + 1}
-                        </Text>
-                        <Poster uri={show.posterUrl} width={40} />
-                        <View className="flex-1">
-                          <Text
-                            className="text-sm font-semibold text-text-primary"
-                            numberOfLines={1}
-                          >
-                            {show.title ?? "Unknown show"}
-                          </Text>
-                          <Text className="mt-0.5 text-xs text-text-tertiary">
-                            {show.episodes.toLocaleString()} episodes ·{" "}
-                            {Math.round(show.minutes / 60).toLocaleString()}h
-                          </Text>
-                        </View>
-                        <Ionicons name="chevron-forward" size={15} color="#5A6070" />
-                      </LinkPressable>
-                    ))}
-                  </GlassSurface>
-                </View>
-              ) : null}
-
-              {/* Genres */}
-              {insights.topGenres.length > 0 ? (
-                <View className="mt-8">
-                  <SectionTitle title="Your genres" />
-                  <GlassSurface radius={12} variant="surface" contentStyle={{ padding: 16 }}>
-                    {insights.topGenres.map((genre, index) => (
-                      <BarRow
-                        key={genre.genreId}
-                        label={genre.label}
-                        value={genre.minutes}
-                        max={maxGenreMinutes}
-                        color={genrePalette[index % genrePalette.length]}
-                        valueLabel={`${Math.round(genre.minutes / 60).toLocaleString()}h`}
-                      />
-                    ))}
-                  </GlassSurface>
-                </View>
-              ) : null}
-
-              {/* Rhythm */}
-              <View className="mt-8">
-                <SectionTitle
-                  title="When you watch"
-                  aside={
-                    insights.busiestDay
-                      ? `Busiest day: ${insights.busiestDay.episodes} episodes`
-                      : null
-                  }
-                />
-                <GlassSurface radius={12} variant="surface" contentStyle={{ padding: 16 }}>
-                  {insights.daypartActivity.map((part, index) => (
-                    <BarRow
-                      key={part.label}
-                      label={part.label}
-                      value={part.episodes}
-                      max={maxDaypart}
-                      color={daypartPalette[index % daypartPalette.length]}
-                    />
-                  ))}
-                  <View className="my-3 h-px bg-dark-border" />
-                  {insights.weekdayActivity.map((day) => (
-                    <BarRow
-                      key={day.label}
-                      label={day.label}
-                      value={day.episodes}
-                      max={maxWeekday}
-                      color="#22C55E"
-                    />
-                  ))}
-                </GlassSurface>
-              </View>
-                </>
-              )}
-
-              {/* Library mix */}
-              {librarySeries.length > 0 ? (
-                <View className="mt-8">
-                  <SectionTitle
-                    title="Library"
-                    aside={`${insights.library.total.toLocaleString()} shows`}
-                  />
-                  <GlassSurface radius={12} variant="surface" contentStyle={{ padding: 16 }}>
-                    {librarySeries.map((entry) => (
-                      <BarRow
-                        key={entry.label}
-                        label={entry.label}
-                        value={entry.value}
-                        max={Math.max(1, insights.library.total)}
-                        color={entry.color}
-                      />
-                    ))}
-                  </GlassSurface>
-                </View>
-              ) : null}
-
-              {/* Ratings */}
-              {insights.reviews.total > 0 ? (
-                <View className="mt-8">
-                  <SectionTitle
-                    title="Ratings"
-                    aside={`${insights.reviews.total.toLocaleString()} reviews`}
-                  />
-                  <GlassSurface radius={12} variant="surface" contentStyle={{ padding: 16 }}>
-                    <View className="flex-row">
-                      <View className="flex-1 items-center">
-                        <Text className="text-2xl font-bold text-amber-300">
-                          {insights.reviews.averageRating?.toFixed(1) ?? "—"}
-                        </Text>
-                        <Text className="mt-0.5 text-xs text-text-tertiary">Avg rating</Text>
-                      </View>
-                      <View className="w-px self-stretch bg-dark-border" />
-                      <View className="flex-1 items-center">
-                        <Text className="text-2xl font-bold text-text-primary">
-                          {insights.reviews.fiveStarCount.toLocaleString()}
-                        </Text>
-                        <Text className="mt-0.5 text-xs text-text-tertiary">5-star ratings</Text>
-                      </View>
-                      <View className="w-px self-stretch bg-dark-border" />
-                      <View className="flex-1 items-center">
-                        <Text className="text-2xl font-bold text-text-primary">
-                          {insights.reviews.ratedShows.toLocaleString()}
-                        </Text>
-                        <Text className="mt-0.5 text-xs text-text-tertiary">Shows rated</Text>
-                      </View>
-                    </View>
-                  </GlassSurface>
-                </View>
-              ) : null}
-
-              {/* Recent episodes */}
-              {insights.recentEpisodes.length > 0 ? (
-                <View className="mt-8">
-                  <SectionTitle title="Recently watched" />
-                  <GlassSurface radius={12} variant="surface">
-                    {insights.recentEpisodes.map((episode, index) => (
-                      <LinkPressable
-                        key={episode.id}
-                        href={`/show/${episode.showId}`}
-                        onPress={() => {
-                          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                        }}
-                        className={`flex-row items-center gap-3 px-4 py-3 active:bg-dark-hover hover:bg-dark-hover web:transition-colors ${
-                          index !== insights.recentEpisodes.length - 1
-                            ? "border-b border-dark-border"
-                            : ""
-                        }`}
-                      >
-                        <Poster uri={episode.posterUrl} width={40} />
-                        <View className="flex-1">
-                          <Text
-                            className="text-sm font-semibold text-text-primary"
-                            numberOfLines={1}
-                          >
-                            {episode.title ?? "Unknown show"}
-                          </Text>
-                          <Text className="mt-0.5 text-xs text-text-tertiary">
-                            {formatEpisodeCode(episode.seasonNumber, episode.episodeNumber)} ·{" "}
-                            {episode.runtimeMinutes}m
-                          </Text>
-                        </View>
-                        <Text className="text-[11px] font-medium tabular-nums text-text-tertiary">
-                          {formatRelativeDay(getDayAnchoredWatchedAt(episode.watchedAt))}
-                        </Text>
-                      </LinkPressable>
-                    ))}
-                  </GlassSurface>
-                </View>
-              ) : null}
-            </>
-          )}
-        </View>
-      </ScrollView>
+    <Screen scroll>
+      <ReadingHeader title="Watch stats" action={isAuthenticated && !!stats?.yearToDate.episodes && (
+        <LinkPressable accessibilityRole="link" accessibilityLabel="Share this year's stats" href="/me/stats-share" className="h-11 w-11 items-center justify-center">
+          <Ionicons name="share-outline" color="#DDE4F0" size={23} />
+        </LinkPressable>
+      )} />
+      {isLoading || (isAuthenticated && !stats && !isError) ? (
+        <View className="gap-5 px-6 pt-5"><ShimmerBlock width="80%" height={32} /><ShimmerBlock width={180} height={60} /><ShimmerBlock width="100%" height={132} /></View>
+      ) : !isAuthenticated ? <EmptyState title="Sign in to see watch stats" action={{ label: "Sign in", href: "/sign-in" }} />
+        : stats ? <Report stats={stats} /> : (
+          <Pressable onPress={() => refetch()} className="items-center py-8"><Text className="font-semibold text-brand-400">Couldn’t load stats. Try again</Text></Pressable>
+        )}
     </Screen>
   );
 }

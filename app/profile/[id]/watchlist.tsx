@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
+import { PageHeading } from "../../../components/PageHeading";
 import { FlashList } from "../../../components/FlashList";
 import { useLocalSearchParams } from "expo-router";
 import * as Haptics from "expo-haptics";
@@ -103,7 +104,7 @@ export default function PublicWatchlistScreen() {
           >
             <Poster uri={item.show?.posterUrl} width={itemWidth} />
             <Text
-              className="mt-2 text-xs font-medium text-text-primary"
+              className="mt-2 text-[13px] font-semibold leading-[18px] text-text-primary"
               numberOfLines={2}
             >
               {item.show?.title ?? "Unknown"}
@@ -124,7 +125,7 @@ export default function PublicWatchlistScreen() {
     <Screen webMaxWidth={WEB_PAGE_MAX_WIDTH}>
       {profile?.user ? <PageTitle title={`${profileName}'s Watchlist`} /> : null}
       <View className="flex-1 px-6 pt-6">
-        <Text className="text-2xl font-semibold text-text-primary">Watchlist</Text>
+        <PageHeading>Watchlist</PageHeading>
         <Text className="mt-1 text-sm text-text-tertiary">
           {profileName}
           {"'s saved shows to watch next"}
@@ -137,6 +138,7 @@ export default function PublicWatchlistScreen() {
         ) : !profile ? (
           <View className="mt-6">
             <EmptyState
+              icon="bookmark-outline"
               title="Profile not found"
               description="That profile is unavailable."
             />
@@ -144,6 +146,7 @@ export default function PublicWatchlistScreen() {
         ) : !canViewWatchlist ? (
           <View className="mt-6">
             <EmptyState
+              icon="bookmark-outline"
               title="Watchlist is private"
               description="This user has limited who can see their watchlist."
             />
@@ -180,6 +183,7 @@ export default function PublicWatchlistScreen() {
               ) : (
                 <View className="mt-4">
                   <EmptyState
+                    icon="bookmark-outline"
                     title="Watchlist is empty"
                     description="No shows have been added here yet."
                   />

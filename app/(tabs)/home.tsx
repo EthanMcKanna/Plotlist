@@ -34,13 +34,13 @@ import { getUpNextQueryArgs } from "../../lib/upNextQueryArgs";
 import { api } from "../../lib/plotlist/api";
 
 import { ContactsSyncCard } from "../../components/ContactsSyncCard";
-import { GlassPressable } from "../../components/NativeGlass";
+import { LinkPressable } from "../../components/LinkPressable";
+import { HomePicks } from "../../components/HomePicks";
 import {
   ContinueWatchingRail,
   type ContinueWatchingItem,
   getActiveContinueWatchingItems,
   getContinueWatchingPreviewItems,
-  shouldRenderContinueWatchingEmptyState,
   useContinueWatchingItems,
 } from "../../components/ContinueWatchingRail";
 import {
@@ -325,31 +325,17 @@ export function HomeSurface({
     activeShowCount: activeContinueWatchingItems.length,
   });
 
-  const continueWatchingPreviewKeys = useMemo(
-    () => getHomeRailIdentitySet(
-      getContinueWatchingPreviewItems(activeContinueWatchingItems),
-    ),
-    [activeContinueWatchingItems],
-  );
-  const personalPreviewKeys = useMemo(
-    () => new Set([...continueWatchingPreviewKeys]),
-    [continueWatchingPreviewKeys],
-  );
   const visibleOpeningSurfaceItems = useMemo(
     () => getContinueWatchingPreviewItems(activeContinueWatchingItems),
     [activeContinueWatchingItems],
   );
   const visibleEditorialSurfaceItems = visibleOpeningSurfaceItems;
-  const railPreviewKeys = personalPreviewKeys;
-  const visibleEditorialPreviewKeys = railPreviewKeys;
-  const forYouPreviewKeys = useMemo(
-    () => new Set([...visibleEditorialPreviewKeys]),
-    [visibleEditorialPreviewKeys],
-  );
-  const forYouPrecedingSurfaceItems = useMemo(
-    () => [...visibleOpeningSurfaceItems],
+  const visibleEditorialPreviewKeys = useMemo(
+    () => getHomeRailIdentitySet(visibleOpeningSurfaceItems),
     [visibleOpeningSurfaceItems],
   );
+  const forYouPreviewKeys = visibleEditorialPreviewKeys;
+  const forYouPrecedingSurfaceItems = visibleOpeningSurfaceItems;
   const primaryShelfItems = useMemo(
     () =>
       hasPersonalTasteSignals
@@ -489,9 +475,15 @@ export function HomeSurface({
       targetRailItems,
     ],
   );
+  // A brand-new library opens on trending art. Reserve the featured
+  // titles here so the very next shelf can't repeat them.
+  const leadPicks = useMemo(() => {
+    if (!data.hasProfile || continueWatchingItems === undefined || activeContinueWatchingItems.length) return [];
+    return heatItems.filter((item) => item.backdropUrl).slice(0, Math.min(3, Math.max(0, heatItems.length - 3)));
+  }, [activeContinueWatchingItems.length, continueWatchingItems, data.hasProfile, heatItems]);
   const pulseHeatItems = useMemo(
-    () => heatItems.map((railItem) => ({ ...railItem, rank: null })),
-    [heatItems],
+    () => heatItems.filter((item) => !leadPicks.includes(item)).map((railItem) => ({ ...railItem, rank: null })),
+    [heatItems, leadPicks],
   );
   const freshRoomTopUpItems = useMemo(
     () => getFreshRoomTopUpItems(data),
@@ -841,6 +833,20 @@ export function HomeSurface({
     [data.getCatalogForKey],
   );
 
+  const spotlight = useMemo(() => ({
+    loading: data.loading.heat,
+    fallback: withShowHrefs(leadPicks).map((item) => ({
+      key: item.key,
+      title: item.title,
+      context: "Trending",
+      image: item.backdropUrl,
+      detail: [item.year, item.genreLabel].filter(Boolean).join("  ·  "),
+      label: "Open " + item.title,
+      href: item.href,
+      onPress: item.href ? item.onLinkPress : () => handlePressRailItem(item),
+    })),
+  }), [data.loading.heat, handlePressRailItem, leadPicks, withShowHrefs]);
+
   const handleSyncContacts = useCallback(async () => {
     const result = await syncNow();
     if (result) {
@@ -906,17 +912,7 @@ export function HomeSurface({
       }
     };
 
-    add(
-      "continue-watching",
-      data.hasProfile &&
-        (continueWatchingItems === undefined ||
-          (Array.isArray(continueWatchingItems) &&
-            (continueWatchingItems.length > 0 ||
-              shouldRenderContinueWatchingEmptyState(
-                continueWatchingItems,
-                true,
-              )))),
-    );
+    add("continue-watching", data.hasProfile && activeContinueWatchingItems.length > 0);
     add(
       "tonight",
       data.hasProfile &&
@@ -925,7 +921,7 @@ export function HomeSurface({
     );
     add(
       "for-you",
-      data.hasProfile && (data.loading.forYou || forYouItems.length > 0),
+      data.hasProfile && (data.loading.forYou || forYouItems.length > 0 || data.tasteRails.length > 0),
     );
     add("heat", data.loading.heat || heatItems.length > 0);
     add("fresh", data.loading.fresh || freshItems.length > 0);
@@ -935,11 +931,12 @@ export function HomeSurface({
 
     return visible;
   }, [
-    continueWatchingItems,
+    activeContinueWatchingItems.length,
     criticsItems.length,
     data.hasProfile,
     data.loading.critics,
     data.loading.forYou,
+    data.tasteRails.length,
     data.loading.fresh,
     data.loading.heat,
     data.loading.quick,
@@ -971,6 +968,7 @@ export function HomeSurface({
         if (!data.hasProfile) return null;
         return (
           <ContinueWatchingRail
+            spotlight={spotlight}
             items={continueWatchingItems ?? null}
             activeItems={activeContinueWatchingItems}
             hideWhenEmpty
@@ -1001,59 +999,23 @@ export function HomeSurface({
           />
         );
       case "ask":
-        // Static entry card — no RPC on mount, safe for the warm-start cache.
         if (!data.hasProfile) return null;
         return (
-          <View className="mt-6 px-6">
-            <GlassPressable
-              onPress={() => {
-                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                guardedPush("/ask");
-              }}
-              radius={16}
-              variant="tinted"
-              accessibilityRole="button"
-              accessibilityLabel="Ask Plotlist what to watch tonight"
-              contentStyle={styles.askCardContent}
-            >
-              <View
-                style={[
-                  styles.askCardIcon,
-                  { backgroundColor: accent.rgba(400, 0.16) },
-                ]}
-              >
-                <Ionicons
-                  name="sparkles"
-                  size={17}
-                  color={accent.ramp[400]}
-                  accessible={false}
-                  accessibilityElementsHidden
-                  aria-hidden={true}
-                  importantForAccessibility="no"
-                />
-              </View>
-              <View className="min-w-0 flex-1">
-                <Text className="text-[15px] font-bold text-text-primary">
-                  Ask Plotlist
-                </Text>
-                <Text className="mt-0.5 text-[12px] text-text-tertiary" numberOfLines={1}>
-                  Tell me what you're in the mood for
-                </Text>
-              </View>
-              <Ionicons
-                name="chevron-forward"
-                size={15}
-                color="#5A6070"
-                accessible={false}
-                accessibilityElementsHidden
-                aria-hidden={true}
-                importantForAccessibility="no"
-              />
-            </GlassPressable>
+          <View className="mx-6 flex-row flex-wrap items-center justify-between gap-x-3" style={styles.discoveryRow}>
+            <LinkPressable href="/ask" accessibilityRole="button" accessibilityLabel="Ask Plotlist what to watch tonight"
+              style={styles.discoveryLink} className="active:opacity-60 hover:opacity-80">
+              <Ionicons name="sparkles" size={18} color={accent.ramp[400]} />
+              <Text className="text-[15px] font-semibold text-text-primary">Ask Plotlist</Text>
+            </LinkPressable>
+            <LinkPressable href="/explore" accessibilityRole="button" accessibilityLabel="Explore categories"
+              style={styles.discoveryLink} className="active:opacity-60 hover:opacity-80">
+              <Ionicons name="compass-outline" size={20} color={accent.ramp[400]} />
+              <Text className="text-[15px] font-semibold text-text-primary">Explore</Text>
+            </LinkPressable>
           </View>
         );
       case "for-you": {
-        if (data.loading.forYou && forYouItems.length === 0) {
+        if (data.loading.forYou && forYouItems.length === 0 && !data.tasteRails.length) {
           return (
             <RailSkeleton
               index={getSectionDisplayIndex(item.kind)}
@@ -1065,41 +1027,17 @@ export function HomeSurface({
             />
           );
         }
-        if (forYouItems.length === 0) return null;
         return (
-          <SignatureRail
+          <HomePicks
             index={getSectionDisplayIndex(item.kind)}
-            kicker={hasPersonalTasteSignals ? "Personal" : "Start"}
-            title={hasPersonalTasteSignals ? "For you" : "Start here"}
+            personal={hasPersonalTasteSignals}
             accent={FOR_YOU_ACCENT}
-            icon="sparkles"
-            layout="poster"
-            items={withShowHrefs(forYouItems)}
+            items={forYouItems}
+            rails={data.tasteRails}
             featureCardWidth={featureCardWidth}
+            withShowHrefs={withShowHrefs}
             onPressItem={handlePressRailItem}
           />
-        );
-      }
-      case "taste-rails": {
-        // Recs v2 facet rails; silent until the taste profile produces them,
-        // so there is no skeleton — the section simply appears when ready.
-        if (data.tasteRails.length === 0) return null;
-        return (
-          <View>
-            {data.tasteRails.map((rail) => (
-              <SignatureRail
-                key={rail.key}
-                kicker="Because you're into"
-                title={rail.title}
-                accent={FOR_YOU_ACCENT}
-                icon="color-wand"
-                layout="poster"
-                items={withShowHrefs(rail.items)}
-                featureCardWidth={featureCardWidth}
-                onPressItem={handlePressRailItem}
-              />
-            ))}
-          </View>
         );
       }
       case "heat": {
@@ -1252,6 +1190,7 @@ export function HomeSurface({
   }, [
     accent,
     activeContinueWatchingItems,
+    spotlight,
     continueWatchingItems,
     criticsItems,
     data.contactMatches,
@@ -1268,6 +1207,8 @@ export function HomeSurface({
     data.similarTaste,
     data.suggested,
     data.tasteRails,
+    isWideLayout,
+    width,
     featureCardWidth,
     forYouItems,
     freshItems,
@@ -1309,7 +1250,9 @@ export function HomeSurface({
 
   // Desktop web replaces the floating mobile top bar (avatar + bell live in
   // the sidebar there) with an inline greeting header.
-  const desktopHeader = isDesktopWeb ? (
+  const hasSpotlight = data.hasProfile && (continueWatchingItems === undefined ||
+    activeContinueWatchingItems.length > 0 || leadPicks.length > 0 || data.loading.heat);
+  const desktopHeader = isDesktopWeb && !hasSpotlight ? (
     <View className="flex-row items-center justify-between gap-4 px-6 pb-2 pt-8">
       <Text className="flex-1 text-[28px] font-black tracking-tight text-text-primary">
         {getHomeTopBarGreetingLine(
@@ -1336,7 +1279,7 @@ export function HomeSurface({
           webPageStyle,
           isDesktopWeb
             ? styles.desktopListContent
-            : { paddingTop: insets.top + HOME_TOP_BAR_HEIGHT },
+            : { paddingTop: hasSpotlight ? 0 : insets.top + HOME_TOP_BAR_HEIGHT },
         ]}
         showsVerticalScrollIndicator={false}
         onScroll={onScroll}
@@ -1444,19 +1387,12 @@ export default function HomeScreen() {
 }
 
 const styles = StyleSheet.create({
-  askCardContent: {
-    alignItems: "center",
-    flexDirection: "row",
-    gap: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
+  discoveryRow: {
+    borderTopColor: "#2A2E38", borderTopWidth: StyleSheet.hairlineWidth,
+    paddingTop: 6, marginTop: 6,
   },
-  askCardIcon: {
-    alignItems: "center",
-    borderRadius: 12,
-    height: 36,
-    justifyContent: "center",
-    width: 36,
+  discoveryLink: {
+    alignItems: "center", flexDirection: "row", gap: 8, minHeight: 44,
   },
   root: {
     backgroundColor: "#0D0F14",

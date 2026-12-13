@@ -7,7 +7,7 @@ import { computeTasteMatchPercentsForViewer, getTasteProfile } from "../api/_lib
 import { initDb } from "../api/_lib/db";
 import { discoverShows } from "../api/_lib/discovery";
 import { loadMemoryHistory, searchMemory } from "../api/_lib/memory-search";
-import { runVibeListRefreshTick } from "../api/_lib/vibe-lists";
+import { createVibeList, runVibeListRefreshTick } from "../api/_lib/vibe-lists";
 import { actionHandlers, queryHandlers } from "../api/_lib/rpc";
 import { initVectorizeIndex } from "../worker/vectorize";
 import { createD1Binding, createMigratedSqlite, sqliteAvailable, type SqliteDatabase } from "./fixtures/sqliteD1";
@@ -21,6 +21,8 @@ jest.mock("../api/_lib/request-auth", () => ({
 jest.mock("../api/_lib/rate-limit", () => ({
   enforceRateLimit: async () => {},
   rateLimitKey: () => "test",
+  peekQuota: async () => ({ remaining: 3 }),
+  consumeQuota: async () => { throw new Error("Unexpected charge"); },
 }));
 
 const describeSqlite = sqliteAvailable ? describe : describe.skip;
@@ -158,6 +160,22 @@ describeSqlite("embedding discovery against the migrated catalog", () => {
     ]);
   });
 
+  it("rejects a stale refinement and preserves quota when no candidates match", async () => {
+    const viewer = { id: "viewer" } as Parameters<typeof askPlotlist>[0];
+    await expect(askPlotlist(viewer, { refinement: "funnier", sessionId: "expired" }))
+      .rejects.toMatchObject({ code: "ask_session_expired" });
+    process.env.GEMINI_API_KEY = "test";
+    neighbors = 0;
+    const vector = Array(EMBEDDING_DIMENSIONS).fill(0);
+    vector[0] = 1;
+    jest.spyOn(globalThis, "fetch").mockResolvedValueOnce({
+      ok: true, json: async () => ({ embeddings: [{ values: vector }] }),
+    } as Response);
+    await expect(askPlotlist(viewer, { chips: { time: "quick" } })).resolves.toMatchObject({
+      picks: [], sessionId: "", remaining: 3,
+    });
+  });
+
   it("reuses parsed constraints and the actual first pick in a signed Ask refinement", async () => {
     process.env.GEMINI_API_KEY = "test";
     const vector = Array(EMBEDDING_DIMENSIONS).fill(0);
@@ -190,7 +208,25 @@ describeSqlite("embedding discovery against the migrated catalog", () => {
     expect(fetch.mock.calls[0][1]?.body).toContain("cozy mysteries, more shows like The Café");
     expect(captured[0]).toBeGreaterThan(captured[1]);
     expect(result.constraints).toMatchObject({ maxEpisodeMinutes: 25, similarToShowId: "s1" });
-    expect(result.picks).toEqual([expect.objectContaining({ showId: "s4", reason: "Short and cozy" })]);
+    expect(result.picks).toEqual([expect.objectContaining({ showId: "s4", reason: "Short and cozy", runtime: 20, genres: ["Drama"] })]);
+  });
+
+  it("seeds a private list with the displayed picks in order without a second ANN query", async () => {
+    process.env.GEMINI_API_KEY = "test";
+    const vector = Array(EMBEDDING_DIMENSIONS).fill(0);
+    vector[0] = 1;
+    jest.spyOn(globalThis, "fetch").mockResolvedValueOnce({
+      ok: true, json: async () => ({ embeddings: [{ values: vector }] }),
+    } as Response);
+    const viewer = { id: "viewer", proUntil: Date.now() + 60000 } as Parameters<typeof createVibeList>[0];
+    const created = await createVibeList(viewer, {
+      query: "A quiet comedy", constraints: { semanticQuery: "A quiet comedy" }, pickIds: ["s4", "s2", "s4", "s8"],
+    });
+    expect(created.added).toBe(3);
+    expect(annCalls).toBe(0);
+    expect(sqlite.prepare("select is_public from lists where id=?").all(created.listId)[0].is_public).toBe(0);
+    expect(sqlite.prepare("select show_id from list_items where list_id=? order by position").all(created.listId)
+      .map(row => row.show_id)).toEqual(["s4", "s2", "s8"]);
   });
 
   it("respects saved-list removals before ranking and skips the index for a full list", async () => {

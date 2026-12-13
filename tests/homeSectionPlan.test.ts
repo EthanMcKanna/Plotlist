@@ -76,8 +76,8 @@ describe("home section plan", () => {
           critics: { itemCount: 8, currentCount: 1, explicitCurrentCount: 0 },
           quick: { itemCount: 4, currentCount: 1, explicitCurrentCount: 0 },
         },
-      }).slice(3, 7),
-    ).toEqual(["fresh", "for-you", "taste-rails", "heat"]);
+      }).slice(3, 6),
+    ).toEqual(["fresh", "for-you", "heat"]);
   });
 
   it("keeps discovery rails available for cold-start or signed-out viewers", () => {
@@ -276,13 +276,12 @@ describe("home section plan", () => {
         },
       });
 
-    expect(plan.slice(0, 8)).toEqual([
+    expect(plan.slice(0, 7)).toEqual([
       "continue-watching",
       "tonight",
       "ask",
       "fresh",
       "for-you",
-      "taste-rails",
       "heat",
       "critics",
     ]);
@@ -310,8 +309,8 @@ describe("home section plan", () => {
           heat: { itemCount: 3, currentCount: 1, explicitCurrentCount: 1 },
           fresh: { itemCount: 8, currentCount: 6, explicitCurrentCount: 5 },
         },
-      }).slice(3, 8),
-    ).toEqual(["fresh", "friends", "for-you", "taste-rails", "heat"]);
+      }).slice(3, 7),
+    ).toEqual(["fresh", "friends", "for-you", "heat"]);
 
     expect(
       kinds({
@@ -454,8 +453,8 @@ describe("home section plan", () => {
         sectionSignals: {
           fresh: { itemCount: 5, currentCount: 5, explicitCurrentCount: 5 },
         },
-      }).slice(3, 7),
-    ).toEqual(["fresh", "for-you", "taste-rails", "heat"]);
+      }).slice(3, 6),
+    ).toEqual(["fresh", "for-you", "heat"]);
   });
 });
 

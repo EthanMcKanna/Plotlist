@@ -244,7 +244,7 @@ export const NotificationRow = memo(function NotificationRow({
   // action + muted inline age); entity rows keep the server title as the
   // headline with the body below.
   const text = item.actor ? (
-    <Text className="text-[14px] leading-[19px] text-text-secondary" numberOfLines={3}>
+    <Text className="text-[14px] leading-[21px] text-text-secondary" numberOfLines={3}>
       {bodySegments.map((segment, index) => (
         <Text
           key={index}
@@ -285,7 +285,7 @@ export const NotificationRow = memo(function NotificationRow({
       <Ionicons
         name="chevron-forward"
         size={16}
-        color="#5A6070"
+        color="#8993A6"
         accessible={false}
         accessibilityElementsHidden
         aria-hidden={true}
@@ -304,7 +304,7 @@ export const NotificationRow = memo(function NotificationRow({
   // Opaque on native so the swipe actions underneath only show as the row
   // slides away (web has no swipe and a different column background).
   const rowClassName = `flex-row items-center gap-3 rounded-2xl px-3 py-3 ${
-    unread ? "bg-dark-card" : "native:bg-dark-bg"
+    unread ? "bg-brand-500/10" : "native:bg-dark-bg"
   }`;
   const pressClassName =
     "active:opacity-85 hover:bg-white/5 web:transition-colors rounded-xl";

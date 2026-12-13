@@ -4,6 +4,7 @@ import { Ionicons } from "@expo/vector-icons";
 import type { Href } from "expo-router";
 import * as Haptics from "expo-haptics";
 
+import { useAccent } from "../lib/appearanceStore";
 import { LinkPressable } from "./LinkPressable";
 
 type IconName = ComponentProps<typeof Ionicons>["name"];
@@ -78,7 +79,7 @@ export function getHomeSectionHeaderAccessibilityLabel({
     .join(". ");
 }
 
-function getSectionHeadingWebProps(): Partial<TextProps> | undefined {
+export function getSectionHeadingWebProps(): Partial<TextProps> | undefined {
   if (Platform.OS !== "web") return undefined;
 
   return {
@@ -99,6 +100,7 @@ export function HomeSectionHeader({
   onAction,
   hapticOnAction = true,
 }: HomeSectionHeaderProps) {
+  const theme = useAccent();
   const handleAction = () => {
     if (!onAction && !actionHref) return;
     if (hapticOnAction) {
@@ -116,14 +118,14 @@ export function HomeSectionHeader({
   const actionContent = actionLabel ? (
     <>
       {actionLabelVisible ? (
-        <Text className="text-[13px] font-semibold text-text-secondary">
+        <Text className="text-[13px] font-semibold text-brand-400">
           {actionLabel}
         </Text>
       ) : null}
       <Ionicons
-        name={actionIcon ?? "arrow-forward"}
+        name={actionIcon ?? "chevron-forward"}
         size={actionLabelVisible ? 14 : 17}
-        color="#9BA1B0"
+        color={theme.ramp[400]}
         accessible={false}
         accessibilityElementsHidden
         aria-hidden={true}
@@ -134,7 +136,7 @@ export function HomeSectionHeader({
 
   return (
     <View className="px-6">
-      <View className="flex-row items-end justify-between gap-4">
+      <View className="flex-row items-center justify-between gap-3">
         <View className="flex-1">
           <Text
             accessibilityRole="header"
@@ -146,13 +148,13 @@ export function HomeSectionHeader({
               title,
               accessibilityTitle,
             })}
-            className="text-[17px] font-bold leading-[22px] text-text-primary"
+            className="text-[22px] font-bold leading-[28px] tracking-tight text-text-primary"
           >
             {title}
           </Text>
           {subtitle ? (
             <Text
-              className="mt-1 text-[12px] leading-[17px] text-text-tertiary"
+              className="mt-1 text-[13px] leading-[19px] text-text-secondary"
               numberOfLines={2}
             >
               {subtitle}
@@ -201,7 +203,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     minHeight: 44,
     minWidth: 44,
-    paddingHorizontal: 6,
+    paddingHorizontal: 2,
   },
   iconOnlyActionButton: {
     paddingHorizontal: 0,

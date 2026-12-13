@@ -262,10 +262,10 @@ function TrackVignette() {
         </View>
         <View style={styles.trackHeroFooter}>
           <View className="min-w-0 flex-1 pr-3">
-            <Text className="text-[11px] font-bold uppercase tracking-widest text-white/60">
+            <Text className="text-[12px] font-bold uppercase tracking-widest text-white/90">
               The Bear
             </Text>
-            <Text className="mt-0.5 text-[17px] font-black text-white" numberOfLines={1}>
+            <Text className="mt-0.5 text-[19px] font-extrabold tracking-tight text-white" numberOfLines={1}>
               Violet
             </Text>
           </View>
@@ -316,7 +316,7 @@ function TrackVignette() {
               <Text className="text-[13px] font-bold text-text-primary" numberOfLines={1}>
                 {row.show.t}
               </Text>
-              <Text className="mt-0.5 text-[11.5px] text-text-tertiary" numberOfLines={1}>
+              <Text className="mt-0.5 text-xs text-text-secondary" numberOfLines={1}>
                 {row.code} · {row.title}
               </Text>
             </View>
@@ -554,7 +554,7 @@ function CalendarVignette() {
             <View className="w-14">
               <Text
                 className="text-[10px] font-extrabold tracking-widest"
-                style={{ color: index === 0 ? ACCENTS.calendar : "#5A6070" }}
+                style={{ color: index === 0 ? ACCENTS.calendar : "#8993A6" }}
               >
                 {row.label}
               </Text>
@@ -571,7 +571,7 @@ function CalendarVignette() {
               <Text className="text-[13px] font-bold text-text-primary" numberOfLines={1}>
                 {row.title}
               </Text>
-              <Text className="mt-0.5 text-[11.5px] text-text-tertiary" numberOfLines={1}>
+              <Text className="mt-0.5 text-xs text-text-secondary" numberOfLines={1}>
                 {row.code} · {row.note}
               </Text>
             </View>
@@ -708,6 +708,7 @@ function Hero({ isWide }: { isWide: boolean }) {
       <View style={styles.heroContent}>
         <View>
           <Text
+            accessibilityRole="header"
             className="text-center font-black text-text-primary"
             style={{
               fontSize: isWide ? 84 : 46,
@@ -810,7 +811,7 @@ function Interstitial({ isWide }: { isWide: boolean }) {
       >
         The shows you love deserve better than a
         {" "}
-        <Text style={{ color: "#5A6070" }}>half-remembered note</Text>
+        <Text style={{ color: "#8993A6" }}>half-remembered note</Text>
         {" "}
         on your phone.
       </Text>
@@ -977,7 +978,7 @@ const styles = StyleSheet.create({
 
   // CTAs
   ctaSmall: {
-    minHeight: 40,
+    minHeight: 44,
     paddingHorizontal: 18,
   },
   ctaLarge: {

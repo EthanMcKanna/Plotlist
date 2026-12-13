@@ -85,6 +85,40 @@ describe("api client session refresh", () => {
     expect(clearStoredSession).toHaveBeenCalledTimes(1);
   });
 
+  it("bounds a stalled refresh, keeps the login, and allows a new attempt", async () => {
+    jest.useFakeTimers();
+    try {
+      getStoredSession.mockResolvedValue(expiringSession);
+      fetchMock.mockImplementationOnce((...args: unknown[]) =>
+        new Promise((_, reject) => {
+          const init = args[1] as RequestInit;
+          init.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+        }),
+      ).mockResolvedValueOnce({ ok: true, json: async () => nextSession } as Response);
+      const { refreshSessionIfNeeded } = require("../lib/api/client") as typeof import("../lib/api/client");
+      const failed = expect(refreshSessionIfNeeded()).rejects.toThrow("aborted");
+      await jest.advanceTimersByTimeAsync(10_001);
+      await failed;
+      expect(clearStoredSession).not.toHaveBeenCalled();
+      await expect(refreshSessionIfNeeded()).resolves.toBe(nextSession);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it.each([200, 401])("ignores an old viewer's late %i response on an account switch", async (status) => {
+    getStoredSession.mockResolvedValueOnce(expiringSession).mockResolvedValue(freshSession);
+    fetchMock.mockResolvedValue({
+      ok: status === 200, status, json: async () => nextSession,
+    } as Response);
+    const { refreshSessionIfNeeded } = require("../lib/api/client") as typeof import("../lib/api/client");
+    if (status === 200) await expect(refreshSessionIfNeeded()).resolves.toBeNull();
+    else await expect(refreshSessionIfNeeded()).rejects.toThrow();
+    expect(clearStoredSession).not.toHaveBeenCalled();
+    expect(setStoredSession).not.toHaveBeenCalled();
+  });
+
   it("preserves the stored session when refresh fails with a transient 5xx", async () => {
     getStoredSession.mockResolvedValue(expiringSession);
     fetchMock.mockResolvedValue({

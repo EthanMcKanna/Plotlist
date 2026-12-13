@@ -5923,6 +5923,19 @@ export const queryHandlers: Record<string, RpcHandler> = {
       buildReviewDetails(page, viewerId ?? undefined),
     );
   },
+  "reviews:getMyShowReview": async ({ args, req }) => {
+    const userId = await requireAuthUserId(req);
+    const { showId } = z.object({ showId: z.string() }).parse(args ?? {});
+    const [own] = await db
+      .select({ rating: reviews.rating, reviewText: reviews.reviewText, spoiler: reviews.spoiler })
+      .from(reviews)
+      .where(and(
+        eq(reviews.authorId, userId), eq(reviews.showId, showId),
+        isNull(reviews.seasonNumber), isNull(reviews.episodeNumber),
+      ))
+      .limit(1);
+    return own ?? null;
+  },
   "reviews:getMyEpisodeRatings": async ({ args, req }) => {
     const userId = await requireAuthUserId(req);
     const showId = z.object({ showId: z.string() }).parse(args ?? {}).showId;
@@ -7386,7 +7399,7 @@ export const mutationHandlers: Record<string, RpcHandler> = {
     const user = await requireAuthUser(req);
     const parsed = z.object({
       showId: z.string(),
-      rating: z.number(),
+      rating: z.number().min(0.5).max(5).multipleOf(0.5),
       reviewText: z.string().optional(),
       spoiler: z.boolean().optional(),
       seasonNumber: z.number().optional(),
@@ -7552,6 +7565,7 @@ export const mutationHandlers: Record<string, RpcHandler> = {
       .object({
         query: z.string().min(2).max(300),
         constraints: askConstraintsSchema,
+        pickIds: z.array(z.string().min(1).max(200)).min(1).max(6).optional(),
         title: z.string().max(100).optional(),
       })
       .parse(args ?? {});

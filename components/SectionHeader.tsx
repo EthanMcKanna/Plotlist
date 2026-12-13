@@ -13,7 +13,8 @@ export function SectionHeader({
   return (
     <View className="flex-row items-center justify-between">
       <Text
-        className={`text-lg font-semibold ${uppercase ? "uppercase tracking-wide text-xs text-text-tertiary" : "text-text-primary"}`}
+        accessibilityRole="header"
+        className={`shrink font-bold ${uppercase ? "uppercase tracking-widest text-xs text-text-secondary" : "text-xl tracking-tight text-text-primary"}`}
       >
         {title}
       </Text>

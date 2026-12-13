@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { StyleSheet, View } from "react-native";
+import { StyleSheet, useWindowDimensions, View } from "react-native";
 import Animated, {
   Easing,
   useAnimatedStyle,
@@ -11,16 +11,16 @@ import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { GlassPressable } from "./NativeGlass";
-import { SHOW_BACK_BUTTON, useWebPageStyle } from "../lib/webLayout";
+import { SHOW_BACK_BUTTON, useIsWideLayout, useWebPageStyle } from "../lib/webLayout";
 
-// Shared with app/show/[id].tsx so the skeleton and the real hero can never
-// drift apart: same backdrop height, same floating poster geometry, same
-// desktop-web content column.
-export const SHOW_BACKDROP_HEIGHT = 340;
-export const SHOW_POSTER_WIDTH = 160;
-export const SHOW_POSTER_HEIGHT = 240;
+// Share the photo height with the loaded view, including the safe area.
+export function useShowArtworkHeight() {
+  const inset = useSafeAreaInsets().top;
+  const wide = useIsWideLayout();
+  const { height, width } = useWindowDimensions();
+  return Math.round(Math.max(236, Math.min(width * 0.82, height * 0.44, wide ? 470 : 360)) + inset * 0.55);
+}
 export const SHOW_DETAIL_MAX_WIDTH = 1040;
-const HERO_HEIGHT = SHOW_BACKDROP_HEIGHT + SHOW_POSTER_HEIGHT * 0.45;
 
 function useShimmer() {
   const value = useSharedValue(0);
@@ -59,10 +59,10 @@ export function ShimmerBlock({
 
 // Instant placeholder for the show detail surface so navigation never falls
 // back to the app-icon boot screen while queries resolve. Mirrors the real
-// layout: full-width backdrop, poster floating centered over its bottom
-// edge, centered title/meta, rating pill, then the status + action row.
+// centered title and action layout at the foot of the artwork.
 export function ShowDetailSkeleton({ onBack }: { onBack?: () => void }) {
   const insets = useSafeAreaInsets();
+  const artworkHeight = useShowArtworkHeight();
   // Same centered column the loaded page scrolls in, so the skeleton doesn't
   // snap sideways when the real content arrives on desktop web / wide iPad.
   const webPageStyle = useWebPageStyle(SHOW_DETAIL_MAX_WIDTH);
@@ -70,35 +70,16 @@ export function ShowDetailSkeleton({ onBack }: { onBack?: () => void }) {
   return (
     <View style={styles.root}>
       <View style={[styles.column, webPageStyle]}>
-        {/* Hero: backdrop + floating centered poster */}
-        <View style={{ height: HERO_HEIGHT }}>
-          <ShimmerBlock width="100%" height={SHOW_BACKDROP_HEIGHT} radius={0} />
-          <View style={styles.posterWrap}>
-            <ShimmerBlock
-              width={SHOW_POSTER_WIDTH}
-              height={SHOW_POSTER_HEIGHT}
-              radius={14}
-              style={styles.poster}
-            />
+        <ShimmerBlock width="100%" height={artworkHeight} radius={0} />
+        <View style={{ marginTop: -70, alignItems: "center", paddingHorizontal: 24, gap: 10 }}>
+          <ShimmerBlock width="68%" height={38} radius={8} />
+          <ShimmerBlock width="60%" height={17} radius={6} />
+          <ShimmerBlock width="52%" height={15} radius={6} />
+          <ShimmerBlock width="100%" height={48} radius={24} style={{ maxWidth: 440, marginTop: 10 }} />
+          <View style={{ flexDirection: "row", width: "100%", maxWidth: 440, justifyContent: "space-around", paddingVertical: 10 }}>
+            {[0, 1, 2].map(key => <ShimmerBlock key={key} width={32} height={32} radius={8} />)}
           </View>
         </View>
-
-        {/* Title & metadata — centered like the real header */}
-        <View style={styles.titleBlock}>
-          <ShimmerBlock width="62%" height={26} radius={8} />
-          <ShimmerBlock width="48%" height={14} radius={7} style={{ marginTop: 10 }} />
-          <ShimmerBlock width={120} height={36} radius={999} style={{ marginTop: 16 }} />
-        </View>
-
-        {/* Status selector + action buttons row */}
-        <View style={styles.actionRow}>
-          <View style={styles.actionSelector}>
-            <ShimmerBlock width="100%" height={52} radius={16} />
-          </View>
-          <ShimmerBlock width={52} height={52} radius={16} />
-          <ShimmerBlock width={52} height={52} radius={16} />
-        </View>
-
         {/* Description lines */}
         <View style={styles.body}>
           <ShimmerBlock width="100%" height={14} radius={7} style={{ marginTop: 24 }} />
@@ -132,31 +113,6 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(255,255,255,0.08)",
   },
   column: {
-    flex: 1,
-  },
-  posterWrap: {
-    alignItems: "center",
-    bottom: 0,
-    left: 0,
-    position: "absolute",
-    right: 0,
-  },
-  poster: {
-    backgroundColor: "rgba(255,255,255,0.10)",
-  },
-  titleBlock: {
-    alignItems: "center",
-    paddingHorizontal: 32,
-    paddingTop: 20,
-  },
-  actionRow: {
-    alignItems: "center",
-    flexDirection: "row",
-    gap: 10,
-    marginTop: 24,
-    paddingHorizontal: 24,
-  },
-  actionSelector: {
     flex: 1,
   },
   body: {

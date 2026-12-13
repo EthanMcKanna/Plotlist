@@ -62,7 +62,7 @@ export function ActionSheet({
           )}
 
           {title && (
-            <Text className="mb-4 px-6 text-center text-lg font-semibold text-text-primary">
+            <Text className="mb-4 px-6 text-center text-xl font-bold tracking-tight text-text-primary">
               {title}
             </Text>
           )}
@@ -71,6 +71,7 @@ export function ActionSheet({
             {options.map((option, index) => (
               <Pressable
                 key={index}
+                accessibilityRole="button"
                 onPress={() => {
                   Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                   option.onPress();
@@ -86,8 +87,8 @@ export function ActionSheet({
                   />
                 )}
                 <Text
-                  className={`text-base font-medium ${
-                    option.destructive ? "text-red-500" : "text-text-primary"
+                  className={`flex-1 text-base font-medium ${
+                    option.destructive ? "text-red-400" : "text-text-primary"
                   }`}
                 >
                   {option.label}
@@ -102,7 +103,8 @@ export function ActionSheet({
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                 onClose();
               }}
-              className="items-center rounded-xl bg-dark-card py-4 web:transition-colors active:bg-dark-hover hover:bg-dark-hover"
+              accessibilityRole="button"
+              className="items-center rounded-2xl bg-dark-elevated py-4 web:transition-colors active:bg-dark-hover hover:bg-dark-hover"
             >
               <Text className="text-base font-semibold text-text-primary">
                 Cancel

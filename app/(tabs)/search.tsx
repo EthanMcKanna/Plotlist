@@ -13,6 +13,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { FlashList } from "../../components/FlashList";
@@ -134,14 +135,14 @@ function SectionLine({
   return (
     <View className="mb-2 flex-row items-center gap-2">
       <View className="flex-row items-center gap-1.5">
-        {icon && <Ionicons name={icon} size={14} color="#5A6070" />}
-        <Text className="text-[11px] font-bold uppercase text-text-tertiary">
+        {icon && <Ionicons name={icon} size={14} color="#8993A6" />}
+        <Text className="text-[15px] font-bold text-text-primary">
           {label}
         </Text>
       </View>
       {count !== undefined && count > 0 && (
         <View className="rounded-full bg-dark-elevated px-1.5 py-0.5">
-          <Text className="text-[11px] font-medium text-text-tertiary">
+          <Text className="text-[12px] font-semibold text-text-secondary">
             {count}
           </Text>
         </View>
@@ -241,6 +242,7 @@ function SearchScreenContent() {
   const hasProfile = Boolean(me?._id);
   const params = useLocalSearchParams();
   const inputRef = useRef<TextInput>(null);
+  const compactSort = useWindowDimensions().width < 360;
   const isDesktopWeb = useIsDesktopWeb();
   const accent = useAccent();
 
@@ -249,42 +251,32 @@ function SearchScreenContent() {
   const initialQueryParam =
     Platform.OS === "web" && typeof params.q === "string" ? params.q : "";
 
-  const [mode, setMode] = useState<SearchMode>("shows");
+  // Resolve deep links before installing a search observer. A people or
+  // legacy vibe link must never issue a title search for the same query.
+  const modeParam = Array.isArray(params.mode) ? params.mode[0] : params.mode;
+  const [mode, setMode] = useState<SearchMode>(
+    modeParam === "people" || modeParam === "vibe" ? modeParam : "shows",
+  );
   const [query, setQuery] = useState(initialQueryParam);
   const trimmedQuery = getTrimmedSearchQuery(query);
   const [debouncedQuery, setDebouncedQuery] = useState(
     getTrimmedSearchQuery(initialQueryParam),
   );
+  const minLength = mode === "vibe" ? VIBE_QUERY_MIN_LENGTH : SHOW_QUERY_MIN_LENGTH;
   const {
-    rows: vibeResults,
-    query: vibeResultsQuery,
-    busy: isSearchingVibe,
-    error: vibeError,
-    retry: retryVibe,
+    rows: searchRows, query: resultsQuery, busy: searching, error: searchError, retry: retrySearch,
   } = useSearchResults(
-    "vibe",
-    mode === "vibe" && isAuthenticated && trimmedQuery.length >= VIBE_QUERY_MIN_LENGTH,
-    trimmedQuery,
-    debouncedQuery,
-  );
-  const {
-    rows: catalogResults,
-    query: catalogResultsQuery,
-    busy: isSearchingCatalog,
-    error: catalogError,
-    retry: retryCatalog,
-  } = useSearchResults(
-    "shows",
-    mode === "shows" && isAuthenticated && trimmedQuery.length >= SHOW_QUERY_MIN_LENGTH,
+    mode === "vibe" ? "vibe" : "shows",
+    mode !== "people" && isAuthenticated && trimmedQuery.length >= minLength,
     trimmedQuery,
     debouncedQuery,
   );
   const [isFocused, setIsFocused] = useState(false);
   const [sortKey, setSortKey] = useState<CatalogSortKey>("match");
-  const deferredCatalogResults = useDeferredValue(catalogResults);
+  const deferredCatalogResults = useDeferredValue(searchRows);
   const sortedCatalogResults = useMemo(
-    () => sortCatalogResults(deferredCatalogResults, sortKey),
-    [deferredCatalogResults, sortKey],
+    () => mode === "shows" ? sortCatalogResults(deferredCatalogResults, sortKey) : [],
+    [mode, deferredCatalogResults, sortKey],
   );
 
   const catalogViewState = useMemo(
@@ -295,22 +287,22 @@ function SearchScreenContent() {
         debouncedQuery,
         minLength: SHOW_QUERY_MIN_LENGTH,
         isAuthenticated,
-        isSearching: isSearchingCatalog,
+        isSearching: searching,
         resultCount: deferredCatalogResults.length,
-        pendingResultCount: catalogResults.length,
-        resultsQuery: catalogResultsQuery,
-        hasError: Boolean(catalogError),
+        pendingResultCount: searchRows.length,
+        resultsQuery: resultsQuery,
+        hasError: Boolean(searchError),
       }),
     [
       mode,
       query,
       debouncedQuery,
       isAuthenticated,
-      isSearchingCatalog,
+      searching,
       deferredCatalogResults.length,
-      catalogResults.length,
-      catalogResultsQuery,
-      catalogError,
+      searchRows.length,
+      resultsQuery,
+      searchError,
     ],
   );
   const showCatalogPanel =
@@ -334,12 +326,6 @@ function SearchScreenContent() {
   }, [isCatalogEmptySurface]);
 
   /* ── URL param sync ────────────────────────────────────────── */
-
-  const modeParam = useMemo(() => {
-    if (typeof params.mode === "string") return params.mode;
-    if (Array.isArray(params.mode)) return params.mode[0];
-    return undefined;
-  }, [params.mode]);
 
   useEffect(() => {
     if (modeParam === "people") setMode("people");
@@ -540,9 +526,9 @@ function SearchScreenContent() {
   }, []);
 
   const handleRetryCatalogSearch = useCallback(() => {
-    retryCatalog();
+    retrySearch();
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-  }, [retryCatalog]);
+  }, [retrySearch]);
 
   /* ── List renderers ────────────────────────────────────────── */
 
@@ -580,13 +566,13 @@ function SearchScreenContent() {
     >
       {/* 100 clears the floating tab bar; desktop web has no tab bar. */}
       <View style={{ paddingBottom: isDesktopWeb ? 24 : 100 }}>
-        <View className="px-5 pt-2">
+        <View className="px-6 pt-2">
           <SearchCommandCenter
             mode={mode}
             query={query}
             inputRef={inputRef}
             isFocused={isFocused}
-            isBusy={catalogViewState.isBusy || isSearchingVibe}
+            isBusy={catalogViewState.isBusy || searching}
             onModeChange={(nextMode) => {
               setMode(nextMode);
               setQuery("");
@@ -634,8 +620,9 @@ function SearchScreenContent() {
                 />
               ))
             ) : (
-              <View className="px-5">
+              <View className="px-6">
                 <EmptyState
+                  icon="search-outline"
                   title="Discover something new"
                   description="Start typing to search your library or the full catalog."
                 />
@@ -646,7 +633,7 @@ function SearchScreenContent() {
 
         {/* ── Shows: Search results ───────────────────────────── */}
         {showCatalogPanel && (
-          <View className="mt-4 px-5">
+          <View className="mt-4 px-6">
             <SectionLine
               label="Results"
               count={
@@ -658,7 +645,10 @@ function SearchScreenContent() {
             />
 
             {catalogViewState.surface === "results" && (
-              <View className="mb-2 flex-row flex-wrap gap-2">
+              <View
+                className="mb-2 flex-row flex-wrap"
+                style={{ gap: compactSort ? 4 : 8 }}
+              >
                 {CATALOG_SORT_OPTIONS.map((option) => {
                   const isActive = option.key === sortKey;
                   return (
@@ -672,23 +662,13 @@ function SearchScreenContent() {
                       }}
                       accessibilityRole="button"
                       accessibilityState={{ selected: isActive }}
-                      className="rounded-full px-3 py-1.5"
-                      style={(state) => [
-                        {
-                          backgroundColor: isActive
-                            ? accent.rgba(400, 0.16)
-                            : "rgba(255,255,255,0.06)",
-                          borderColor: isActive
-                            ? accent.rgba(400, 0.55)
-                            : "rgba(255,255,255,0.09)",
-                          borderWidth: StyleSheet.hairlineWidth,
-                        },
-                        Platform.OS === "web" &&
-                        (state as any).hovered &&
-                        !isActive
-                          ? { backgroundColor: "rgba(255,255,255,0.1)" }
-                          : null,
-                      ]}
+                      className={`min-h-[44px] min-w-[44px] items-center justify-center rounded-full border py-2 active:opacity-75 web:transition-colors ${
+                        compactSort ? "grow px-1.5" : "px-3"
+                      } ${
+                        isActive
+                          ? "border-brand-400/50 bg-brand-500/15"
+                          : "border-dark-border bg-dark-card hover:bg-dark-hover"
+                      }`}
                     >
                       <Text
                         className="text-xs font-semibold"
@@ -703,7 +683,7 @@ function SearchScreenContent() {
             )}
 
             {catalogViewState.surface === "results" &&
-              Boolean(catalogError) && (
+              Boolean(searchError) && (
                 <View className="mb-3">
                   <SearchErrorCard
                     title="Couldn't refresh results"
@@ -715,6 +695,7 @@ function SearchScreenContent() {
 
             {catalogViewState.surface === "sign-in" ? (
               <EmptyState
+                icon="search-outline"
                 title="Sign in to search the catalog"
                 description="Create an account to search every TV series."
               />
@@ -724,7 +705,7 @@ function SearchScreenContent() {
               <SearchErrorCard
                 title="Catalog search stalled"
                 description={
-                  catalogError?.message ??
+                  searchError?.message ??
                   "The search service did not return a clean response. Retry keeps your query in place."
                 }
                 onRetry={handleRetryCatalogSearch}
@@ -745,8 +726,13 @@ function SearchScreenContent() {
               </View>
             ) : showCatalogEmptyState ? (
               <EmptyState
-                title="No catalog results"
-                description="Try a different search term."
+                icon="search-outline"
+                title="No matching titles"
+                description="Try a shorter title, or use the description to find similar shows."
+                action={{
+                  href: { pathname: "/ask", params: { q: trimmedQuery.slice(0, 400) } },
+                  label: "Try in Ask Plotlist",
+                }}
               />
             ) : (
               <SearchLoadingRows />
@@ -756,9 +742,10 @@ function SearchScreenContent() {
 
         {/* ── Vibe search ────────────────────────────────────── */}
         {mode === "vibe" && (
-          <View className="mt-4 px-5">
+          <View className="mt-4 px-6">
             {!isAuthenticated ? (
               <EmptyState
+                icon="search-outline"
                 title="Sign in to search by vibe"
                 description="Describe a mood or premise and we'll find shows that match."
               />
@@ -793,7 +780,7 @@ function SearchScreenContent() {
                       <Ionicons
                         name="arrow-forward"
                         size={14}
-                        color="#5A6070"
+                        color="#8993A6"
                         accessible={false}
                         accessibilityElementsHidden
                         aria-hidden={true}
@@ -835,7 +822,7 @@ function SearchScreenContent() {
                   <Ionicons
                     name="chevron-forward"
                     size={16}
-                    color="#5A6070"
+                    color="#8993A6"
                     accessible={false}
                     accessibilityElementsHidden
                     aria-hidden={true}
@@ -848,26 +835,26 @@ function SearchScreenContent() {
                 <SectionLine
                   label="Vibe matches"
                   count={
-                    vibeResults.length > 0 && vibeResultsQuery === debouncedQuery
-                      ? vibeResults.length
+                    searchRows.length > 0 && resultsQuery === debouncedQuery
+                      ? searchRows.length
                       : undefined
                   }
                 />
-                {vibeError ? (
+                {searchError ? (
                   <SearchErrorCard
                     title="Vibe search stalled"
-                    description={vibeError.message}
+                    description={searchError.message}
                     onRetry={() => {
-                      retryVibe();
+                      retrySearch();
                       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                     }}
                   />
-                ) : isSearchingVibe && vibeResults.length === 0 ? (
+                ) : searching && searchRows.length === 0 ? (
                   <SearchLoadingRows />
-                ) : vibeResults.length > 0 ? (
-                  <View style={{ opacity: isSearchingVibe ? 0.6 : 1 }}>
+                ) : searchRows.length > 0 ? (
+                  <View style={{ opacity: searching ? 0.6 : 1 }}>
                     <FlashList
-                      data={vibeResults}
+                      data={searchRows}
                       renderItem={({ item }: { item: any }) => {
                         const showId = getVibeShowId(item);
                         return (
@@ -891,8 +878,9 @@ function SearchScreenContent() {
                       scrollEnabled={false}
                     />
                   </View>
-                ) : vibeResultsQuery === debouncedQuery && !isSearchingVibe ? (
+                ) : resultsQuery === debouncedQuery && !searching ? (
                   <EmptyState
+                    icon="search-outline"
                     title="No matches for that vibe"
                     description="Try describing it differently — mood, plot, or era all work."
                   />

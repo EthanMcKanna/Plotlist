@@ -19,8 +19,8 @@ module.exports = {
         },
         text: {
           primary: "#F1F3F7",
-          secondary: "#9BA1B0",
-          tertiary: "#5A6070",
+          secondary: "#ABB4C5",
+          tertiary: "#8993A6",
           inverse: "#0D0F14",
         },
         // Resolved from the --brand-* CSS variables that AppearanceProvider

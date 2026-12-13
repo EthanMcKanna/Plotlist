@@ -8,7 +8,7 @@
 
 import { and, asc, eq, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 
-import { listItems, lists, showNotificationMutes, users, watchStates } from "../../db/schema";
+import { listItems, lists, showNotificationMutes, shows, users, watchStates } from "../../db/schema";
 import { type AskConstraints } from "../../lib/askPlotlist";
 import {
   buildVibeArrivalNotificationContent,
@@ -87,7 +87,7 @@ async function appendListItems(listId: string, showIds: string[], now: number) {
 // matches. Pro-only — this is what makes unlimited Ask feel like a system.
 export async function createVibeList(
   user: UserRow,
-  input: { query: string; constraints: AskConstraints; title?: string | null },
+  input: { query: string; constraints: AskConstraints; title?: string | null; pickIds?: string[] },
 ): Promise<{ listId: string; added: number; title: string }> {
   requirePro(user);
   if (!vectorsAvailable()) {
@@ -99,13 +99,22 @@ export async function createVibeList(
 
   const semanticQuery = input.constraints.semanticQuery?.trim() || query;
   const constraints: AskConstraints = { ...input.constraints, semanticQuery };
-  const vector = await embedDiscoveryQuery(constraints);
-  const { rankedShowIds } = await computeVibeMatches({
+  // Preserve the exact order the viewer chose. Keep the vector for later
+  // refreshes. Older clients supply only the query and still need retrieval.
+  const ids = [...new Set(input.pickIds)];
+  const [vector, existing] = await Promise.all([
+    embedDiscoveryQuery(constraints),
+    ids.length ? db.select({ id: shows.id }).from(shows).where(inArray(shows.id, ids)) : [],
+  ]);
+  if (existing.length !== ids.length) {
+    throw new ApiError(409, "picks_changed", "One of these shows is no longer available.");
+  }
+  const rankedShowIds = ids.length ? ids : (await computeVibeMatches({
     vector,
     constraints,
     ownerProviderKeys: user.streamingProviders ?? null,
     limit: VIBE_LIST_SEED_LIMIT,
-  });
+  })).rankedShowIds;
 
   const now = Date.now();
   const listId = createId("list");

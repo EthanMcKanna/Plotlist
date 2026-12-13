@@ -112,7 +112,7 @@ function SidebarRow({
         {...(compact ? { title: item.label } : null)}
         className={`flex-row items-center rounded-xl web:transition-colors ${
           compact ? "justify-center px-0 py-3" : "gap-3 px-3 py-2.5"
-        } ${active ? "bg-white/10" : "hover:bg-white/5 active:bg-white/10"}`}
+        } ${active ? "bg-brand-500/15" : "hover:bg-white/5 active:bg-white/10"}`}
       >
       <View style={styles.iconSlot}>
         <Ionicons
@@ -138,7 +138,7 @@ function SidebarRow({
             numberOfLines={1}
             className={`flex-1 text-[15px] ${
               active
-                ? "font-semibold text-text-primary"
+                ? "font-bold text-brand-300"
                 : "font-medium text-text-secondary"
             }`}
           >

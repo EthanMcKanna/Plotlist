@@ -62,10 +62,10 @@ function SlideText({
 
   return (
     <Animated.View style={[styles.slideText, animatedStyle]}>
-      <Text className="text-center text-3xl font-bold tracking-tight text-text-primary">
+      <Text accessibilityRole="header" className="text-center text-3xl font-extrabold tracking-tight text-text-primary">
         {slide.title}
       </Text>
-      <Text className="text-center text-[15px] leading-6 text-text-secondary">
+      <Text className="max-w-[420px] text-center text-base leading-6 text-text-secondary">
         {slide.description}
       </Text>
     </Animated.View>
@@ -180,9 +180,9 @@ export function OnboardingTour({
           accessibilityRole="button"
           accessibilityLabel="Skip the welcome tour"
           hitSlop={12}
-          className="rounded-full px-3 py-1.5 active:opacity-80"
+          className="min-h-[44px] justify-center rounded-full px-4 py-1.5 active:opacity-80"
         >
-          <Text className="text-sm font-semibold text-text-tertiary">Skip</Text>
+          <Text className="text-sm font-semibold text-text-secondary">Skip</Text>
         </Pressable>
       </Animated.View>
 
@@ -215,7 +215,7 @@ export function OnboardingTour({
       </Animated.ScrollView>
 
       {/* Dots + CTA */}
-      <View className="gap-8 px-6 pb-4 pt-2">
+      <View className="gap-6 px-6 pb-4 pt-2">
         <View
           className="items-center"
           accessibilityLabel={`Page ${activeIndex + 1} of ${SLIDE_COUNT}`}
@@ -288,6 +288,6 @@ const styles = StyleSheet.create({
   slideText: {
     alignItems: "center",
     gap: 12,
-    paddingHorizontal: 32,
+    paddingHorizontal: 24,
   },
 });

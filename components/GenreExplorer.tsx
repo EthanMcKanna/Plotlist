@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
-  FlatList,
   Platform,
   Pressable,
   ScrollView,
@@ -8,37 +7,23 @@ import {
   Text,
   View,
 } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 
-import { FanPreviewCard } from "./FanPreviewCard";
+import { CategoryRail } from "./CategoryRow";
 import { HomeSectionHeader } from "./HomeSectionHeader";
 import { HorizontalRail } from "./HorizontalRail";
-import { LinkPressable } from "./LinkPressable";
 import { useAccent } from "../lib/appearanceStore";
-import { api } from "../lib/plotlist/api";
-import { useAction } from "../lib/plotlist/react";
 import {
   GENRE_EXPLORER_GROUPS,
   getFacetsForGroup,
   getGenreExplorerGroup,
-  withAlpha,
 } from "../lib/genreExplorer";
-import {
-  getCachedFacetPosters,
-  missingFacetPreviewKeys,
-  storeFacetPreviews,
-} from "../lib/facetPreviewStore";
+import { useLoadFacetPreviews } from "../lib/useFacetPosters";
 import { useIsDesktopWeb } from "../lib/webLayout";
-import { FACET_DEFS, type FacetDef, type FacetGroupKey } from "../lib/plotlist/facets";
+import { type FacetGroupKey } from "../lib/plotlist/facets";
 
-const CARD_WIDTH = 148;
-const CARD_HEIGHT = 198;
-
-// Horizontal row of facet-group pills (icon + title, tinted by the group
-// accent when active). Shared between the search page explorer and /explore
-// so group navigation looks identical everywhere.
-export function FacetGroupPills({
+// Keep the chosen group in view when navigating from Search to Explore.
+export function FacetGroupTabs({
   selected,
   onSelect,
   style,
@@ -48,6 +33,8 @@ export function FacetGroupPills({
   style?: object;
 }) {
   const isDesktopWeb = useIsDesktopWeb();
+  const scroll = useRef<ScrollView>(null);
+  const initialGroup = useRef<FacetGroupKey | null>(selected);
   // Subscribe to accent changes; the brand-accented group resolves through
   // getGenreExplorerGroup below.
   useAccent();
@@ -63,35 +50,21 @@ export function FacetGroupPills({
         }}
         accessibilityRole="button"
         accessibilityState={{ selected: isActive }}
+        aria-pressed={Platform.OS === "web" ? isActive : undefined}
+        onLayout={(event) => {
+          if (initialGroup.current !== candidate.key) return;
+          initialGroup.current = null;
+          const x = event.nativeEvent.layout.x;
+          if (x > 24) scroll.current?.scrollTo({ x: x - 24, animated: false });
+        }}
         accessibilityLabel={`Show ${candidate.title} categories`}
-        style={[
-          styles.pill,
-          {
-            backgroundColor: isActive
-              ? withAlpha(candidate.accent, 0.16)
-              : "rgba(255,255,255,0.06)",
-            borderColor: isActive
-              ? withAlpha(candidate.accent, 0.55)
-              : "rgba(255,255,255,0.09)",
-          },
-        ]}
-        className="active:opacity-75"
+        style={styles.tab}
+        className="active:opacity-60 hover:opacity-75"
       >
-        <Ionicons
-          name={candidate.icon}
-          size={13}
-          color={isActive ? candidate.accent : "#9BA1B0"}
-          accessible={false}
-          accessibilityElementsHidden
-          aria-hidden={true}
-          importantForAccessibility="no"
-        />
-        <Text
-          className="text-[13px] font-semibold"
-          style={{ color: isActive ? candidate.accent : "#9BA1B0" }}
-        >
+        <Text className="text-[15px] font-semibold" style={{ color: isActive ? "#F1F3F7" : "#9BA1B0" }}>
           {candidate.title}
         </Text>
+        {isActive && <View style={[styles.line, { backgroundColor: candidate.accent }]} />}
       </Pressable>
     );
   });
@@ -102,6 +75,7 @@ export function FacetGroupPills({
     // constraint below isn't needed there.
     return (
       <HorizontalRail
+        scrollRef={scroll}
         accessibilityLabel="Category groups"
         contentContainerStyle={[styles.pillRow, style]}
       >
@@ -112,6 +86,7 @@ export function FacetGroupPills({
 
   return (
     <ScrollView
+      ref={scroll}
       horizontal
       showsHorizontalScrollIndicator={false}
       // Never compete for height with a sibling vertical ScrollView (both
@@ -125,68 +100,8 @@ export function FacetGroupPills({
   );
 }
 
-function FacetCard({
-  facet,
-  accent,
-  posters,
-}: {
-  facet: FacetDef;
-  accent: string;
-  posters: string[];
-}) {
-  return (
-    <FanPreviewCard
-      title={facet.title}
-      accent={accent}
-      posters={posters}
-      action="Browse"
-      accessibilityLabel={`Browse ${facet.title}`}
-      style={styles.cardSpacing}
-      href={`/facet/${facet.key}`}
-      onPress={() => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)}
-    />
-  );
-}
-
-function AllCategoriesCard() {
-  return (
-    <LinkPressable
-      href="/explore"
-      onPress={() => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)}
-      accessibilityRole="button"
-      accessibilityLabel={`Browse all ${FACET_DEFS.length} categories`}
-      style={[styles.card, styles.allCard]}
-      className="active:opacity-85 hover:opacity-90 web:transition-opacity"
-    >
-      <View style={styles.allCardIcon}>
-        <Ionicons
-          name="grid"
-          size={20}
-          color="#F1F3F7"
-          accessible={false}
-          accessibilityElementsHidden
-          aria-hidden={true}
-          importantForAccessibility="no"
-        />
-      </View>
-      <Text className="mt-3 text-center text-[14px] font-extrabold text-text-primary">
-        All categories
-      </Text>
-      <Text className="mt-1 text-center text-[12px] font-semibold text-text-tertiary">
-        {FACET_DEFS.length} ways in
-      </Text>
-    </LinkPressable>
-  );
-}
-
-// Genre explorer for the search page's idle surface: pick a group, skim its
-// categories as poster-fan cards, tap through to the /facet/[key] page.
 export function GenreExplorer() {
-  const getFacetPreviews = useAction(api.embeddings.getFacetPreviews);
   const [selectedGroup, setSelectedGroup] = useState<FacetGroupKey>("mood");
-  // Bumped whenever the shared preview cache gains entries so cards holding
-  // empty frames re-render with artwork.
-  const [, setPreviewEpoch] = useState(0);
 
   // Subscribe to accent changes so the brand-accented group's resolved color
   // (via getGenreExplorerGroup) stays live.
@@ -194,141 +109,29 @@ export function GenreExplorer() {
   const group = getGenreExplorerGroup(selectedGroup);
   const facets = useMemo(() => getFacetsForGroup(selectedGroup), [selectedGroup]);
 
-  useEffect(() => {
-    const missing = missingFacetPreviewKeys(facets);
-    if (missing.length === 0) return;
-    let cancelled = false;
-
-    getFacetPreviews({ facetKeys: missing })
-      .then((rows) => {
-        if (cancelled) return;
-        if (storeFacetPreviews(rows, missing)) {
-          setPreviewEpoch((epoch) => epoch + 1);
-        }
-      })
-      .catch(() => {
-        // Cards degrade gracefully to gradient + title; retry on next mount.
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [facets, getFacetPreviews]);
-
-  const renderCard = useCallback(
-    ({ item }: { item: FacetDef | "all" }) => {
-      if (item === "all") {
-        return <AllCategoriesCard />;
-      }
-      return (
-        <FacetCard
-          facet={item}
-          accent={group.accent}
-          posters={getCachedFacetPosters(item.key)}
-        />
-      );
-    },
-    [group.accent],
-  );
-
-  const cards = useMemo<Array<FacetDef | "all">>(
-    () => [...facets, "all"],
-    [facets],
-  );
+  useLoadFacetPreviews(facets);
 
   return (
-    <View className="mt-7">
+    <View className="mt-5">
       <HomeSectionHeader
         kicker="Explore"
-        title="Explore by category"
-        subtitle="Moods, genres, and rabbit holes from across the catalog"
+        title="Moods & genres"
         accent={group.accent}
-        actionLabel="All"
-        actionHref="/explore"
+        actionLabel="Explore all"
+        actionHref={{ pathname: "/explore", params: { group: selectedGroup } }}
       />
 
-      <FacetGroupPills selected={selectedGroup} onSelect={setSelectedGroup} />
+      <FacetGroupTabs selected={selectedGroup} onSelect={setSelectedGroup} />
 
-      {Platform.OS === "web" ? (
-        // Desktop web gets hover scroll-arrows; card counts are small enough
-        // to render eagerly there.
-        <HorizontalRail
-          accessibilityLabel={`${group.title} categories`}
-          contentContainerStyle={styles.cardRow}
-        >
-          {cards.map((item) => (
-            <View key={item === "all" ? "all" : item.key}>
-              {renderCard({ item })}
-            </View>
-          ))}
-        </HorizontalRail>
-      ) : (
-        <FlatList
-          horizontal
-          data={cards}
-          renderItem={renderCard}
-          keyExtractor={(item) => (item === "all" ? "all" : item.key)}
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.cardRow}
-          initialNumToRender={4}
-          maxToRenderPerBatch={4}
-          windowSize={5}
-          accessibilityLabel={`${group.title} categories`}
-        />
-      )}
+      <CategoryRail key={selectedGroup} facets={facets} label={`${group.title} categories`} />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  allCard: {
-    alignItems: "center",
-    borderColor: "rgba(255,255,255,0.14)",
-    borderStyle: "dashed",
-    borderWidth: 1,
-    justifyContent: "center",
-    paddingHorizontal: 14,
-  },
-  allCardIcon: {
-    alignItems: "center",
-    backgroundColor: "rgba(255,255,255,0.08)",
-    borderRadius: 14,
-    height: 44,
-    justifyContent: "center",
-    width: 44,
-  },
-  card: {
-    backgroundColor: "#161A22",
-    borderColor: "rgba(255,255,255,0.08)",
-    borderRadius: 20,
-    borderWidth: StyleSheet.hairlineWidth,
-    height: CARD_HEIGHT,
-    marginRight: 12,
-    overflow: "hidden",
-    width: CARD_WIDTH,
-  },
-  cardRow: {
-    paddingHorizontal: 24,
-    paddingTop: 12,
-  },
-  cardSpacing: {
-    marginRight: 12,
-  },
-  pill: {
-    alignItems: "center",
-    borderRadius: 999,
-    borderWidth: StyleSheet.hairlineWidth,
-    flexDirection: "row",
-    gap: 6,
-    marginRight: 8,
-    minHeight: 36,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-  },
-  pillRow: {
-    paddingHorizontal: 24,
-    paddingTop: 14,
-  },
+  tab: { justifyContent: "center", minHeight: 44, paddingVertical: 9 },
+  line: { position: "absolute", bottom: 0, left: 0, right: 0, height: 2, borderRadius: 1 },
+  pillRow: { paddingHorizontal: 24, gap: 20, paddingBottom: 6 },
   pillScroller: {
     flexGrow: 0,
     flexShrink: 0,

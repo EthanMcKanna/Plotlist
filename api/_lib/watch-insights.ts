@@ -166,7 +166,7 @@ async function loadWatchInsightsInputs(
   const coveredExternalIds = new Set<string>();
   for (const request of seasonRequests) {
     const episodes = seasonEntries.get(seasonCacheKey(request.externalId, request.seasonNumber));
-    if (!episodes) continue;
+    if (!episodes?.some((episode) => episode.runtime > 0)) continue;
     seasonRuntimes.push({
       externalId: request.externalId,
       seasonNumber: request.seasonNumber,
@@ -233,6 +233,8 @@ async function computeInsightsFingerprint(
         count: sql<number>`count(*)`,
         latest: sql<number | null>`max(${episodeProgress.watchedAt})`,
         sum: sql<number | null>`total(${episodeProgress.watchedAt})`,
+        // A same-time correction can swap episodes without moving either timestamp.
+        position: sql<number>`total(${episodeProgress.seasonNumber} * 100000 + ${episodeProgress.episodeNumber})`,
       })
       .from(episodeProgress)
       .where(eq(episodeProgress.userId, userId)),
@@ -258,7 +260,7 @@ async function computeInsightsFingerprint(
   ) => `${row?.count ?? 0}:${row?.latest ?? 0}:${Math.round(row?.sum ?? 0)}`;
   return [
     `v${WATCH_INSIGHTS_VERSION}`,
-    `e${part(episodeAgg[0])}`,
+    `e${part(episodeAgg[0])}:${episodeAgg[0]?.position ?? 0}`,
     `s${part(stateAgg[0])}`,
     `r${part(reviewAgg[0])}`,
     `off${utcOffsetMinutes}`,

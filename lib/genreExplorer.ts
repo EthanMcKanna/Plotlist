@@ -64,15 +64,25 @@ export function getFacetsForGroup(groupKey: FacetGroupKey): FacetDef[] {
   return FACET_DEFS.filter((facet) => facet.group === groupKey);
 }
 
-// Case-insensitive title/description filter for the full-catalog screen.
+function searchWords(text: string) {
+  return text.normalize("NFKD").toLowerCase().replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+}
+
+// Titles outrank description-only matches, even across groups. Support
+// partial multi-word searches like "crime cozy" and "sci fi".
 export function filterFacets(facets: FacetDef[], query: string): FacetDef[] {
-  const needle = query.trim().toLowerCase();
+  const needle = searchWords(query);
   if (!needle) return facets;
-  return facets.filter(
-    (facet) =>
-      facet.title.toLowerCase().includes(needle) ||
-      facet.description.toLowerCase().includes(needle),
-  );
+  const words = needle.split(" ");
+  return facets.flatMap((facet) => {
+    const title = searchWords(facet.title);
+    const text = title + " " + searchWords(facet.description);
+    if (!words.every((word) => text.includes(word))) return [];
+    const score = title === needle ? 4 : title.startsWith(needle) ? 3
+      : title.includes(needle) ? 2 : words.filter((word) => title.includes(word)).length / words.length;
+    return [{ facet, score }];
+  }).sort((a, b) => b.score - a.score).map(({ facet }) => facet);
 }
 
 // Compact show counts for category chips: 812 → "812", 7,340 → "7.3k".

@@ -14,8 +14,8 @@ export const STORY_CARD_BASE_WIDTH = 360;
 export const STORY_CARD_BASE_HEIGHT = 640;
 
 const TEXT_PRIMARY = "#F1F3F7";
-const TEXT_SECONDARY = "#9AA3B5";
-const TEXT_TERTIARY = "#6B7280";
+const TEXT_SECONDARY = "#ABB4C5";
+const TEXT_TERTIARY = "#8993A6";
 const CARD_BG = "#0D0F14";
 
 type CardProps = {

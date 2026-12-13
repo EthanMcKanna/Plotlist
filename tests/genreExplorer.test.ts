@@ -59,6 +59,11 @@ describe("filterFacets", () => {
     expect(results.map((facet) => facet.key)).toContain("nordic-noir");
   });
 
+  it("accepts punctuation and partial words in any order, putting title matches first", () => {
+    expect(filterFacets(FACET_DEFS, "crime cozy")[0].key).toBe("cozy-crime");
+    expect(filterFacets(FACET_DEFS, "feel good")[0].key).toBe("feel-good");
+  });
+
   it("returns empty for nonsense", () => {
     expect(filterFacets(FACET_DEFS, "zzzzzz-not-a-genre")).toHaveLength(0);
   });

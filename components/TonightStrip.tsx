@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
-import { LinearGradient } from "expo-linear-gradient";
 import * as Haptics from "expo-haptics";
 import Animated, { FadeInRight } from "react-native-reanimated";
 
@@ -39,10 +38,9 @@ export type HomeSchedulePreviewState = {
   refresh: () => Promise<void>;
 };
 
-// Kept in the same visual family as the continue rail's banners: 16:9 art,
-// text over a scrim, one size smaller so resume stays the headliner.
-export const SCHEDULE_CARD_WIDTH = 240;
-export const SCHEDULE_CARD_HEIGHT = Math.round((SCHEDULE_CARD_WIDTH * 9) / 16);
+// Keep titles and dates beside the art so the calendar reads as a list.
+export const SCHEDULE_CARD_WIDTH = 268;
+export const SCHEDULE_CARD_HEIGHT = 108;
 const CARD_WIDTH = SCHEDULE_CARD_WIDTH;
 const CARD_HEIGHT = SCHEDULE_CARD_HEIGHT;
 const SCHEDULE_TODAY_POLL_INTERVAL_MS = 60 * 1000;
@@ -366,7 +364,7 @@ export function TonightStrip({
   }
 
   // One rail: tonight leads, the rest of the week follows. Every card
-  // carries its own date chip, so no tab switching is needed.
+  // includes its own date, so no tab switching is needed.
   const items = [...tonightItems, ...upcomingItems];
   const windowCounts = getHomeScheduleWindowCounts(upcomingItems, today);
 
@@ -387,7 +385,7 @@ export function TonightStrip({
         accessibilityLabel="Releases rail"
         decelerationRate="fast"
         contentContainerStyle={styles.rail}
-        snapToInterval={CARD_WIDTH + 14}
+        snapToInterval={CARD_WIDTH + 20}
       >
         {items.map((item, index) => (
           <ScheduleCard
@@ -454,10 +452,8 @@ function ScheduleCard({
   today: string;
 }) {
   const accent = useAccent();
-  // 240pt-wide cards: w780 is ~3x density (the stored backdrops are w1280).
   const imageUrl = resizeTmdbImageUrl(
-    item.show?.backdropUrl ?? item.show?.posterUrl ?? null,
-    "w780",
+    item.show?.posterUrl ?? item.show?.backdropUrl ?? null, item.show?.posterUrl ? "w185" : "w300",
   );
   const dateLabel = getScheduleCardDateLabel(item, today);
   const isTonight = item.airDate === today;
@@ -473,83 +469,30 @@ function ScheduleCard({
 
   const cardBody = (
     <>
-      {imageUrl ? (
-        <Image
-          source={{ uri: imageUrl }}
-          style={styles.image}
-          contentFit="cover"
-          cachePolicy="memory-disk"
-          transition={200}
-        />
-      ) : (
-        <HomeArtworkFallback
-          testID={`schedule-artwork-fallback-${item.show?._id ?? "show"}`}
-          title={item.show?.title}
-          subtitle={getScheduleCardVisibleSubline(item)}
-          accent={accent.ramp[400]}
-          compact
-          copyVisible={false}
-          markVisible={false}
-          haloVisible={false}
-          ornamentsVisible={false}
-        />
-      )}
-
-      {/* Same scrim recipe as the continue banners: readable chips up top,
-          art in the middle, deep floor under the copy. */}
-      <LinearGradient
-        colors={[
-          "rgba(13,15,20,0.34)",
-          "rgba(13,15,20,0.02)",
-          "rgba(13,15,20,0.42)",
-          "rgba(13,15,20,0.92)",
-        ]}
-        locations={[0, 0.3, 0.62, 1]}
-        style={[StyleSheet.absoluteFill, styles.pointerNone]}
-      />
-
-      <View
-        testID={`schedule-date-chip-${item.show?._id ?? "show"}`}
-        style={[
-          styles.dateBadge,
-          isTonight
-            ? [styles.dateBadgeTonight, { backgroundColor: accent.rgba(400, 0.92) }]
-            : null,
-        ]}
-      >
-        <Text
-          className={
-            isTonight
-              ? "text-[10px] font-black text-white"
-              : "text-[10px] font-bold text-white/85"
-          }
-          style={{ letterSpacing: isTonight ? 0.4 : 0.2 }}
-        >
+      <View style={styles.cover}>
+        {imageUrl ? (
+          <Image source={{ uri: imageUrl }} style={StyleSheet.absoluteFill} contentFit="cover"
+            cachePolicy="memory-disk" transition={120} accessible={false} />
+        ) : (
+          <HomeArtworkFallback
+            testID={`schedule-artwork-fallback-${item.show?._id ?? "show"}`}
+            title={item.show?.title} subtitle={getScheduleCardVisibleSubline(item)}
+            accent={accent.ramp[400]} compact copyVisible={false} markVisible={false}
+            haloVisible={false} ornamentsVisible={false}
+          />
+        )}
+      </View>
+      <View className="flex-1 gap-1">
+        <Text className="text-[13px] font-semibold" style={{ color: isTonight ? accent.ramp[400] : "#ABB4C5" }}>
           {dateLabel}
         </Text>
-      </View>
-
-      <View style={styles.bottomContent}>
-        {item.show?.title ? (
-          <Text
-            className="text-[10px] font-semibold text-white/60 uppercase"
-            style={{ letterSpacing: 1 }}
-            numberOfLines={1}
-          >
-            {item.show?.title}
+        {!!item.show?.title && (
+          <Text className="text-[17px] font-bold leading-5 tracking-tight text-text-primary" numberOfLines={2}>
+            {item.show.title}
           </Text>
-        ) : null}
-        <Text className="mt-0.5 text-[14px] font-black text-white" numberOfLines={1}>
-          {headline}
-        </Text>
-        {metaLine ? (
-          <Text
-            className="mt-0.5 text-[11px] font-semibold text-white/60"
-            numberOfLines={1}
-          >
-            {metaLine}
-          </Text>
-        ) : null}
+        )}
+        <Text className="text-[14px] text-text-secondary" numberOfLines={1}>{headline}</Text>
+        {!!metaLine && <Text className="text-[12px] text-text-tertiary" numberOfLines={1}>{metaLine}</Text>}
       </View>
     </>
   );
@@ -588,50 +531,10 @@ function ScheduleCard({
 }
 
 const styles = StyleSheet.create({
-  rail: {
-    gap: 12,
-    paddingHorizontal: 24,
-    paddingTop: 10,
-  },
-  card: {
-    backgroundColor: "#161A22",
-    borderColor: "rgba(255,255,255,0.08)",
-    borderRadius: 18,
-    borderWidth: 1,
-    height: CARD_HEIGHT,
-    overflow: "hidden",
-    width: CARD_WIDTH,
-  },
-  image: {
-    height: "100%",
-    width: "100%",
-  },
-  dateBadge: {
-    backgroundColor: "rgba(13,15,20,0.55)",
-    borderColor: "rgba(255,255,255,0.10)",
-    borderRadius: 999,
-    borderWidth: 1,
-    left: 12,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    position: "absolute",
-    top: 12,
-  },
-  dateBadgeTonight: {
-    borderColor: "transparent",
-  },
-  bottomContent: {
-    bottom: 13,
-    left: 13,
-    position: "absolute",
-    right: 13,
-  },
-  tailCard: {
-    alignItems: "flex-start",
-    justifyContent: "center",
-    paddingHorizontal: 16,
-    width: 148,
-  },
+  rail: { gap: 20, paddingHorizontal: 24, paddingTop: 12 },
+  card: { alignItems: "center", flexDirection: "row", gap: 14, minHeight: CARD_HEIGHT, width: CARD_WIDTH },
+  cover: { width: 72, height: CARD_HEIGHT, borderRadius: 8, overflow: "hidden", backgroundColor: "#161A22" },
+  tailCard: { alignItems: "flex-start", flexDirection: "column", gap: 0, justifyContent: "center", height: CARD_HEIGHT, width: 148 },
   tailIcon: {
     alignItems: "center",
     borderRadius: 999,
@@ -639,8 +542,5 @@ const styles = StyleSheet.create({
     height: 34,
     justifyContent: "center",
     width: 34,
-  },
-  pointerNone: {
-    pointerEvents: "none",
   },
 });

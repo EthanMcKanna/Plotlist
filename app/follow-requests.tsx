@@ -4,6 +4,7 @@ import * as Haptics from "expo-haptics";
 import { router } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 
+import { PageHeading } from "../components/PageHeading";
 import { Avatar } from "../components/Avatar";
 import { EmptyState } from "../components/EmptyState";
 import { FlashList } from "../components/FlashList";
@@ -184,14 +185,14 @@ export default function FollowRequestsScreen() {
           </GlassPressable>
           ) : null}
           <View className="flex-1">
-            <Text className="text-2xl font-black text-text-primary">Follow requests</Text>
+            <PageHeading>Follow requests</PageHeading>
           </View>
         </View>
 
         <View className="mt-4 flex-1">
           {status === "LoadingFirstPage" ? (
             <View className="mt-16 items-center">
-              <ActivityIndicator color="#5A6070" />
+              <ActivityIndicator color="#8993A6" />
             </View>
           ) : visibleRequests.length > 0 ? (
             <FlashList
@@ -211,6 +212,7 @@ export default function FollowRequestsScreen() {
           ) : (
             <View className="mt-4">
               <EmptyState
+                icon="person-add-outline"
                 title="No pending requests"
                 description="When your account is private, people who want to follow you show up here for approval."
               />

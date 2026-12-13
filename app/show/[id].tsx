@@ -6,7 +6,6 @@ import {
   useState,
 } from "react";
 import {
-  ActivityIndicator,
   Alert,
   Keyboard,
   KeyboardAvoidingView,
@@ -25,7 +24,6 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import * as Haptics from "expo-haptics";
 import {
   fetchActionQuery,
-  useAction,
   useActionQuery,
   useAuth,
   useMutation,
@@ -40,7 +38,6 @@ import {
   useIsWideLayout,
   useWebPageStyle,
   useWebSheetStyle,
-  WEB_READING_MAX_WIDTH,
 } from "../../lib/webLayout";
 import { FlashList } from "../../components/FlashList";
 import { RailArrowsBox } from "../../components/HorizontalRail";
@@ -79,10 +76,11 @@ import { ReportModal } from "../../components/ReportModal";
 import { StarRating } from "../../components/StarRating";
 import { CastMember } from "../../components/CastMember";
 import { VideoPlayer } from "../../components/VideoPlayer";
-import { SimilarShowCard } from "../../components/SimilarShowCard";
+import { RelatedShows } from "../../components/RelatedShows";
+import { relatedShows } from "../../lib/relatedShows";
 import { Avatar } from "../../components/Avatar";
 import { LinkPressable } from "../../components/LinkPressable";
-import { SpoilerShield } from "../../components/SpoilerShield";
+import { ReviewComposer } from "../../components/ReviewComposer";
 import { RatingHistogram } from "../../components/RatingHistogram";
 import { formatAirDate, formatRelativeTime, toAirDateString } from "../../lib/format";
 import { getLocalDateString, isDateOnlyString } from "../../lib/releaseCalendar";
@@ -105,22 +103,15 @@ import { CatchUpSheet } from "../../components/CatchUpSheet";
 import { formatWatchedDateLabel } from "../../lib/watchLogDates";
 import { ImdbLogo } from "../../components/ImdbBadge";
 import {
-  SHOW_BACKDROP_HEIGHT,
+  useShowArtworkHeight,
   SHOW_DETAIL_MAX_WIDTH,
-  SHOW_POSTER_HEIGHT,
-  SHOW_POSTER_WIDTH,
   ShimmerBlock,
   ShowDetailSkeleton,
 } from "../../components/ShowDetailSkeleton";
 import { mapGenreIdsToNames } from "../../lib/plotlist/embeddingUtils";
 import { facetByKey, type FacetDef } from "../../lib/plotlist/facets";
-import { getGenreExplorerGroup } from "../../lib/genreExplorer";
-import { FanPreviewCard } from "../../components/FanPreviewCard";
-import {
-  getCachedFacetPosters,
-  missingFacetPreviewKeys,
-  storeFacetPreviews,
-} from "../../lib/facetPreviewStore";
+import { CategoryRail } from "../../components/CategoryRow";
+import { useLoadFacetPreviews } from "../../lib/useFacetPosters";
 import { guardedPush } from "../../lib/navigation";
 import { getUserFacingApiErrorMessage } from "../../lib/api/client";
 import {
@@ -134,15 +125,13 @@ import {
   optimisticRemoveEpisodeRating,
 } from "../../lib/episodeRatingOptimistic";
 import {
-  INITIAL_VISIBLE_SEASONS,
-  getInitialVisibleSeasonCount,
-  getNextVisibleSeasonCount,
+  initialGuidePosition,
+  type GuidePosition,
   getSeasonLoadErrorMessage,
   type SeasonLoadState,
 } from "../../lib/seasonGuide";
 
 const SHOW_PROGRESS_STALE_AFTER_MS = 30 * 1000;
-const BACKDROP_HEIGHT = SHOW_BACKDROP_HEIGHT;
 // Detail pages read best as a single centered column on desktop web. Shared
 // with the skeleton so the loading and loaded columns line up exactly.
 const WEB_SHOW_DETAIL_MAX_WIDTH = SHOW_DETAIL_MAX_WIDTH;
@@ -160,8 +149,6 @@ const SHEET_SNAP_SPRING = {
   mass: 0.85,
   overshootClamping: true,
 } as const;
-const POSTER_HEIGHT = SHOW_POSTER_HEIGHT;
-const POSTER_WIDTH = SHOW_POSTER_WIDTH;
 type WatchStatus =
   | "watchlist"
   | "watching"
@@ -556,25 +543,6 @@ const PREVIEW_IMDB_RATINGS: ImdbRatingsData = {
 // FlashList renderItems capture no component state, so they live at module
 // scope — stable references keep recycled rows from re-rendering on every
 // screen render.
-type FacetCardItem = { def: FacetDef; accent: string };
-
-function renderFacetCardItem({ item }: { item: FacetCardItem }) {
-  return (
-    <FanPreviewCard
-      title={item.def.title}
-      accent={item.accent}
-      posters={getCachedFacetPosters(item.def.key)}
-      action="Browse"
-      accessibilityLabel={`Browse ${item.def.title} shows`}
-      style={{ marginRight: 12 }}
-      href={`/facet/${item.def.key}`}
-      onPress={() => {
-        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-      }}
-    />
-  );
-}
-
 function renderCastItem({ item }: { item: any }) {
   return (
     <CastMember
@@ -611,50 +579,6 @@ function renderVideoItem({ item }: { item: any }) {
   );
 }
 
-function renderSimilarShowItem({ item }: { item: any }) {
-  const itemShow = item.show ?? item;
-  const candidateShowId = item.showId ?? itemShow._id ?? itemShow.id ?? item._id;
-  const itemShowId =
-    typeof candidateShowId === "string" && candidateShowId.startsWith("show_")
-      ? candidateShowId
-      : undefined;
-  const itemExternalId =
-    item.externalId ?? itemShow.externalId ?? itemShow.id ?? candidateShowId;
-  const itemTitle =
-    itemShow.title ?? itemShow.name ?? itemShow.original_name ?? "Untitled";
-  const itemPosterUrl =
-    itemShow.posterUrl ??
-    item.posterUrl ??
-    tmdbImageUrl(itemShow.poster_path ?? item.poster_path, "w500");
-  const itemPosterPath =
-    itemShow.posterPath ??
-    item.posterPath ??
-    tmdbImageUrl(itemShow.poster_path ?? item.poster_path, "w500");
-  const itemRating =
-    typeof item.score === "number"
-      ? undefined
-      : itemShow.tmdbVoteAverage ??
-        itemShow.voteAverage ??
-        itemShow.vote_average ??
-        item.voteAverage;
-
-  return (
-    <SimilarShowCard
-      showId={itemShowId}
-      externalId={itemShowId ? undefined : String(itemExternalId)}
-      title={itemTitle}
-      posterUrl={itemPosterUrl}
-      posterPath={itemPosterPath}
-      rating={itemRating}
-      subtitle={
-        item.sharedGenres?.length
-          ? item.sharedGenres.join(" • ")
-          : itemShow.overview ?? item.overview
-      }
-    />
-  );
-}
-
 export default function ShowScreen() {
   const params = useLocalSearchParams();
   const router = useRouter();
@@ -668,7 +592,6 @@ export default function ShowScreen() {
   const isWideLayout = useIsWideLayout();
   const webPageStyle = useWebPageStyle(WEB_SHOW_DETAIL_MAX_WIDTH);
   const webSheetStyle = useWebSheetStyle(560);
-  const webReadingStyle = useWebPageStyle(WEB_READING_MAX_WIDTH);
   // Episode sheet width: full-bleed on phones, centered panel on desktop
   // web and wide iPad windows.
   const episodeSheetSideInset = isWideLayout
@@ -791,38 +714,15 @@ export default function ShowScreen() {
   );
   const facetCards = useMemo(() => {
     if (!queriedShowFacets?.length) return [];
-    const cards: Array<{ def: FacetDef; accent: string }> = [];
+    const cards: FacetDef[] = [];
     for (const entry of queriedShowFacets) {
       const def = facetByKey(entry.key);
       if (!def) continue;
-      cards.push({ def, accent: getGenreExplorerGroup(def.group).accent });
+      cards.push(def);
     }
     return cards;
   }, [queriedShowFacets]);
-  const getFacetPreviews = useAction(api.embeddings.getFacetPreviews);
-  // Bumped whenever the shared preview cache gains entries so cards holding
-  // empty frames re-render with artwork.
-  const [facetPreviewEpoch, setFacetPreviewEpoch] = useState(0);
-  useEffect(() => {
-    const missing = missingFacetPreviewKeys(facetCards.map((card) => card.def));
-    if (missing.length === 0) return;
-    let cancelled = false;
-
-    getFacetPreviews({ facetKeys: missing })
-      .then((rows) => {
-        if (cancelled) return;
-        if (storeFacetPreviews(rows, missing)) {
-          setFacetPreviewEpoch((epoch) => epoch + 1);
-        }
-      })
-      .catch(() => {
-        // Cards degrade gracefully to gradient + title; retry on next mount.
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [facetCards, getFacetPreviews]);
+  useLoadFacetPreviews(queriedShowFacets);
   const watchState = isShowPreview
     ? { _id: "watch_preview", showId, status: "watching", updatedAt: Date.now() }
     : queriedWatchState;
@@ -833,7 +733,7 @@ export default function ShowScreen() {
   } = usePaginatedQuery(
     api.reviews.listForShowDetailed,
     !isShowPreview && showId ? { showId } : "skip",
-    { initialNumItems: 20 },
+    { initialNumItems: 8 },
   );
   const reviews = isShowPreview ? PREVIEW_REVIEWS : queriedReviews;
   const reviewsStatus = isShowPreview ? "Exhausted" : queriedReviewsStatus;
@@ -890,7 +790,11 @@ export default function ShowScreen() {
     (localStore, args) => {
       const now = Date.now();
       const optimisticReviewId = `optimistic:review:${args.showId}:${now}`;
-      const own = { previousRating: null as number | null };
+      const previous = localStore.getQuery(api.reviews.getMyShowReview, { showId: args.showId });
+      const own = { previousRating: (previous?.rating ?? null) as number | null };
+      localStore.setQuery(api.reviews.getMyShowReview, { showId: args.showId }, {
+        rating: args.rating, spoiler: args.spoiler ?? false, reviewText: args.reviewText,
+      });
       const optimisticReview = {
         review: {
           _id: optimisticReviewId,
@@ -988,6 +892,7 @@ export default function ShowScreen() {
         },
       );
       if (removed.rating === null) return;
+      localStore.setQuery(api.reviews.getMyShowReview, { showId }, null);
       const showStatsArgs = { showId };
       const showStats = localStore.getQuery(api.reviews.getShowStats, showStatsArgs);
       if (showStats && typeof showStats === "object") {
@@ -1090,7 +995,7 @@ export default function ShowScreen() {
       ),
     [listMembership],
   );
-  const queriedEpisodeProgress = useQuery(
+  const { data: queriedEpisodeProgress, isLoading: loadingProgress } = useQueryState(
     api.episodeProgress.getProgressForShow,
     progressArgs,
   );
@@ -1178,7 +1083,7 @@ export default function ShowScreen() {
   );
   const similarShowsQuery = useActionQuery(
     api.embeddings.getSimilarShows,
-    !isShowPreview && showId ? { showId, limit: 10 } : "skip",
+    !isShowPreview && showId ? { showId, limit: 16 } : "skip",
   );
   const similarShows = useMemo<any[]>(
     () =>
@@ -1201,7 +1106,6 @@ export default function ShowScreen() {
   const [seasonLoadErrorByNumber, setSeasonLoadErrorByNumber] = useState<
     Record<number, string>
   >({});
-  const [visibleSeasonCount, setVisibleSeasonCount] = useState(INITIAL_VISIBLE_SEASONS);
   const [imdbRatings, setImdbRatings] = useState<ImdbRatingsData>(() =>
     isShowPreview ? PREVIEW_IMDB_RATINGS : EMPTY_IMDB_RATINGS,
   );
@@ -1214,9 +1118,6 @@ export default function ShowScreen() {
     seasonNumber: number;
   } | null>(null);
   const [episodeSheetVisible, setEpisodeSheetVisible] = useState(false);
-  const [rating, setRating] = useState(0);
-  const [reviewText, setReviewText] = useState("");
-  const [spoiler, setSpoiler] = useState(false);
   const [listPickerVisible, setListPickerVisible] = useState(false);
   const [newListMode, setNewListMode] = useState(false);
   const [newListTitle, setNewListTitle] = useState("");
@@ -1349,12 +1250,12 @@ export default function ShowScreen() {
   // Y offset (within the "px-5" content block, i.e. below the hero) of the
   // rating card that holds the review input, so we can scroll it clear of the
   // keyboard on focus.
-  const reviewCardYRef = useRef(0);
+  const activityYRef = useRef(0);
   const revealReviewInput = useCallback(() => {
     // The hero image is a full-width 16:9 block above the content, so the
-    // review card's absolute scroll offset is heroHeight + its layout Y.
+    // activity section's absolute scroll offset is heroHeight + its layout Y.
     const heroHeight = (episodeSheetWidth * 9) / 16;
-    const target = Math.max(heroHeight + reviewCardYRef.current - 12, 0);
+    const target = Math.max(heroHeight + activityYRef.current - 12, 0);
     // Let the keyboard begin animating so automaticallyAdjustKeyboardInsets has
     // expanded the scroll range before we scroll.
     setTimeout(() => {
@@ -1579,18 +1480,11 @@ export default function ShowScreen() {
   );
 
   const similarShowItems = useMemo(() => {
-    if (similarShows.length > 0) {
-      return similarShows;
-    }
-    const tmdbSimilar = activeDetails?.similar;
-    if (Array.isArray(tmdbSimilar)) {
-      return tmdbSimilar;
-    }
-    if (Array.isArray(tmdbSimilar?.results)) {
-      return tmdbSimilar.results;
-    }
-    return [];
-  }, [activeDetails?.similar, similarShows]);
+    const fallback = activeDetails?.similar?.results ?? activeDetails?.similar;
+    const source = similarShows.length || loadingSimilarShows || !Array.isArray(fallback)
+      ? similarShows : fallback;
+    return relatedShows(source, showId, show?.externalId);
+  }, [activeDetails?.similar, similarShows, loadingSimilarShows, showId, show?.externalId]);
 
   const seasonOptions = useMemo(
     () =>
@@ -1693,7 +1587,9 @@ export default function ShowScreen() {
           setSeasonRequestState(seasonNumber, "error", errorMessage);
           throw new Error(errorMessage, { cause: error });
         } finally {
-          seasonLoadPromisesRef.current.delete(seasonNumber);
+          if (activeShowExternalIdRef.current === externalId) {
+            seasonLoadPromisesRef.current.delete(seasonNumber);
+          }
         }
       };
 
@@ -1702,40 +1598,6 @@ export default function ShowScreen() {
       return await inFlightLoad;
     },
     [cacheSeasonDetails, getSeasonDetails, setSeasonRequestState, show?.externalId, showId],
-  );
-
-  const ensureSeasonDetailsLoaded = useCallback(
-    async (seasonNumbers: number[], options?: { forceRetry?: boolean }) => {
-      const loadedSeasonDetails = new Map<number, any>();
-      const uniqueSeasonNumbers = Array.from(new Set(seasonNumbers));
-
-      // Seasons load concurrently — each is an independent TMDB proxy call
-      // and loadSeasonDetails dedupes per-season in-flight requests.
-      await Promise.all(
-        uniqueSeasonNumbers.map(async (seasonNumber) => {
-          const existingDetails = seasonDetailsByNumberRef.current[seasonNumber];
-          if (existingDetails !== undefined) {
-            loadedSeasonDetails.set(seasonNumber, existingDetails);
-            return;
-          }
-
-          const requestState = seasonLoadStateByNumberRef.current[seasonNumber] ?? "idle";
-          if (requestState === "error" && !options?.forceRetry) {
-            return;
-          }
-
-          try {
-            const details = await loadSeasonDetails(seasonNumber, options);
-            loadedSeasonDetails.set(seasonNumber, details);
-          } catch (error) {
-            console.error("Failed to fetch season details:", error);
-          }
-        }),
-      );
-
-      return loadedSeasonDetails;
-    },
-    [loadSeasonDetails],
   );
 
   const seasonsWithEpisodes = useMemo(
@@ -1788,8 +1650,8 @@ export default function ShowScreen() {
     async (target: { seasonNumber: number; episode?: any; pick?: "first" | "last" }) => {
       let episode = target.episode ?? null;
       if (!episode) {
-        const detailsMap = await ensureSeasonDetailsLoaded([target.seasonNumber]);
-        const episodes = detailsMap.get(target.seasonNumber)?.episodes ?? [];
+        const details = await loadSeasonDetails(target.seasonNumber).catch(() => null);
+        const episodes = details?.episodes ?? [];
         if (episodes.length === 0) return;
         episode = target.pick === "last" ? episodes[episodes.length - 1] : episodes[0];
       }
@@ -1807,38 +1669,32 @@ export default function ShowScreen() {
       // Fresh episode starts reading from the top.
       sheetScrollRef.current?.scrollTo({ y: 0, animated: false });
     },
-    [ensureSeasonDetailsLoaded, seasonsWithEpisodes],
+    [loadSeasonDetails, seasonsWithEpisodes],
   );
 
-  // Scope entries for the log-a-watch sheet. Seasons with loaded details
-  // know which released episodes are unwatched (so a first-watch season log
-  // can mark them); unloaded seasons still log, just without marking.
+  // A season log should behave identically whether the guide has been
+  // opened or not. Only resolve the season the viewer actually chooses.
   const buildSeasonLogScope = useCallback(
     (season: any): LogWatchScope => {
       const seasonNumber = season.season_number as number;
-      const details = seasonDetailsByNumber[seasonNumber];
-      const episodes = (details?.episodes ?? [])
-        .map((episode: any) => ({
-          episodeNumber: episode.episodeNumber ?? episode.episode_number,
-          title: episode.name,
-          airDate: episode.airDate ?? episode.air_date ?? null,
-        }))
-        .filter((episode: any) => isEpisodeAvailable(episode.airDate));
-      const unwatched = episodes.filter(
-        (episode: any) => !watchedEpisodeSet.has(`S${seasonNumber}E${episode.episodeNumber}`),
-      );
       return {
         key: `season:${seasonNumber}`,
         label: season.name ?? `Season ${seasonNumber}`,
         seasonNumber,
-        alreadyWatched: episodes.length > 0 && unwatched.length === 0,
-        markEpisodes: unwatched.map((episode: any) => ({
-          episodeNumber: episode.episodeNumber,
-          title: episode.title,
-        })),
+        alreadyWatched: false,
+        resolveProgress: async () => {
+          const details = await loadSeasonDetails(seasonNumber, { forceRetry: true });
+          const released = (details?.episodes ?? []).filter((episode: any) =>
+            isEpisodeAvailable(episode.airDate ?? episode.air_date),
+          );
+          const markEpisodes = released
+            .filter((episode: any) => !watchedEpisodeSet.has(`S${seasonNumber}E${episode.episodeNumber}`))
+            .map((episode: any) => ({ episodeNumber: episode.episodeNumber, title: episode.name }));
+          return { alreadyWatched: released.length > 0 && !markEpisodes.length, markEpisodes };
+        },
       };
     },
-    [isEpisodeAvailable, seasonDetailsByNumber, watchedEpisodeSet],
+    [isEpisodeAvailable, loadSeasonDetails, watchedEpisodeSet],
   );
 
   const openLogSheetForShow = useCallback(() => {
@@ -1887,7 +1743,6 @@ export default function ShowScreen() {
     setSeasonLoadErrorByNumber({});
     seasonLoadErrorByNumberRef.current = {};
     seasonLoadPromisesRef.current = new Map();
-    setVisibleSeasonCount(INITIAL_VISIBLE_SEASONS);
     setSelectedEpisode(null);
     setEpisodeSheetVisible(false);
     setImdbRatings(isShowPreview ? PREVIEW_IMDB_RATINGS : EMPTY_IMDB_RATINGS);
@@ -1896,23 +1751,44 @@ export default function ShowScreen() {
     imdbUnavailableRef.current = false;
   }, [isShowPreview, show?.externalId]);
 
-  // IMDb ratings load lazily and merge into one map: the show-level rating as
-  // soon as the show is known, then each season's episode ratings as that
-  // season's guide entries load. Every requested slot is resolved (data or
-  // null) when a response lands so skeletons always clear; results are keyed
-  // by show/season, so late responses merge safely and only a show switch
-  // discards them.
+  // Choose once on entry. A tap on Watch must never flip pages or seasons
+  // while the viewer is still looking at the episode they just checked.
+  const [guideSelection, setGuideSelection] = useState<
+    (GuidePosition & { showId: typeof showId }) | null
+  >(null);
+  const guidePosition = useMemo(() => {
+    if (guideSelection && guideSelection.showId === showId && seasonsWithEpisodes.some(
+      (season: any) => season.season_number === guideSelection.seasonNumber,
+    )) return guideSelection;
+    if (loadingProgress && !openSeason) return null;
+    const position = initialGuidePosition(
+      seasonsWithEpisodes, episodeProgress, isEpisodeAvailable, openSeason, openEpisode,
+    );
+    return position ? { showId, ...position } : null;
+  }, [episodeProgress, guideSelection, isEpisodeAvailable, loadingProgress, openEpisode, openSeason, seasonsWithEpisodes, showId]);
+
   useEffect(() => {
-    if (isShowPreview || !showId || !show?.externalId || imdbUnavailableRef.current) {
+    if (!guidePosition) return;
+    if (guidePosition !== guideSelection) setGuideSelection(guidePosition);
+    if (isShowPreview || !show?.externalId) return;
+    // loadSeasonDetails owns the in-flight map and the guide's retry state.
+    void loadSeasonDetails(guidePosition.seasonNumber).catch(() => {});
+  }, [guidePosition, guideSelection, isShowPreview, loadSeasonDetails, show?.externalId]);
+
+  // Fetch the show and visible season's ratings together, concurrently with
+  // the episode list. Diary-only season reads shouldn't pull in IMDb data.
+  const guideSeason = guidePosition?.seasonNumber;
+  const sheetSeason = selectedEpisode?.seasonNumber;
+  const waitingForGuide = !guideSeason && !sheetSeason &&
+    (loadingProgress || (!activeDetails && extendedDetailsQuery.isLoading));
+  useEffect(() => {
+    if (isShowPreview || !showId || !show?.externalId || imdbUnavailableRef.current || waitingForGuide) {
       return;
     }
     const externalId = show.externalId;
-    const pendingSeasons = Object.keys(seasonDetailsByNumber)
-      .map(Number)
-      .filter(
-        (seasonNumber) =>
-          seasonNumber >= 1 && !imdbRequestedSeasonsRef.current.has(seasonNumber),
-      );
+    const pendingSeasons = Array.from(new Set([guideSeason, sheetSeason])).filter(
+      (n): n is number => n != null && n >= 1 && !imdbRequestedSeasonsRef.current.has(n),
+    );
     if (imdbShowRequestedRef.current && pendingSeasons.length === 0) {
       return;
     }
@@ -1967,7 +1843,7 @@ export default function ShowScreen() {
         }
         resolvePending(null);
       });
-  }, [getImdbRatings, isShowPreview, seasonDetailsByNumber, show?.externalId, showId]);
+  }, [getImdbRatings, guideSeason, isShowPreview, sheetSeason, show?.externalId, showId, waitingForGuide]);
 
   // Clear episode content after sheet dismiss animation (fallback if onDismiss doesn't fire)
   useEffect(() => {
@@ -2047,8 +1923,8 @@ export default function ShowScreen() {
       return;
     }
     if (seasonDetailsByNumberRef.current[openSeason] !== undefined) return;
-    void ensureSeasonDetailsLoaded([openSeason]);
-  }, [isShowPreview, openSeason, show?.externalId, ensureSeasonDetailsLoaded]);
+    void loadSeasonDetails(openSeason).catch(() => {});
+  }, [isShowPreview, openSeason, show?.externalId, loadSeasonDetails]);
 
   // Once the deep-linked season's real episode data arrives, replace the
   // lightweight preview with the full episode (crew, guest stars, exact air
@@ -2080,50 +1956,6 @@ export default function ShowScreen() {
       };
     });
   }, [openSeason, openEpisode, seasonDetailsByNumber, seasonsWithEpisodes]);
-
-  const visibleSeasonNumbers = useMemo<number[]>(
-    () =>
-      seasonsWithEpisodes
-        .slice(0, visibleSeasonCount)
-        .map((season: any) => season.season_number),
-    [seasonsWithEpisodes, visibleSeasonCount],
-  );
-
-  useEffect(() => {
-    if (!show?.externalId || visibleSeasonNumbers.length === 0) return;
-
-    let cancelled = false;
-
-    const loadVisibleSeasons = async () => {
-      const missingSeasonNumbers = visibleSeasonNumbers.filter((seasonNumber: number) => {
-        const requestState = seasonLoadStateByNumberRef.current[seasonNumber] ?? "idle";
-        return (
-          seasonDetailsByNumberRef.current[seasonNumber] === undefined &&
-          requestState !== "loading" &&
-          requestState !== "error"
-        );
-      });
-
-      if (missingSeasonNumbers.length === 0) {
-        return;
-      }
-
-      await ensureSeasonDetailsLoaded(missingSeasonNumbers);
-      if (cancelled) {
-        return;
-      }
-    };
-
-    void loadVisibleSeasons();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    ensureSeasonDetailsLoaded,
-    show?.externalId,
-    visibleSeasonNumbers,
-  ]);
 
   // Earlier episodes (strictly before the target) the user hasn't checked
   // off, from season episode counts — the data the guide already renders
@@ -2204,20 +2036,19 @@ export default function ShowScreen() {
 
   // EpisodeGuide is memo'd; its callback props are memoized here so a screen
   // re-render doesn't force the whole guide to re-render.
-  const handleLoadMoreSeasons = useCallback(() => {
-    setVisibleSeasonCount((current) =>
-      current >= seasonsWithEpisodes.length
-        ? getInitialVisibleSeasonCount(seasonsWithEpisodes.length)
-        : getNextVisibleSeasonCount(current, seasonsWithEpisodes.length),
-    );
-  }, [seasonsWithEpisodes.length]);
+  const handleRequestSeason = useCallback(
+    (seasonNumber: number) => {
+      setGuideSelection({ showId, seasonNumber, episodeNumber: 1 });
+    },
+    [showId],
+  );
 
   const handleRetrySeason = useCallback(
     (seasonNumber: number) => {
       if (isShowPreview) return;
-      void ensureSeasonDetailsLoaded([seasonNumber], { forceRetry: true });
+      void loadSeasonDetails(seasonNumber, { forceRetry: true }).catch(() => {});
     },
-    [ensureSeasonDetailsLoaded, isShowPreview],
+    [loadSeasonDetails, isShowPreview],
   );
 
   const handleMarkSeasonWatched = useCallback(
@@ -2352,45 +2183,13 @@ export default function ShowScreen() {
     });
   }, [applyOptimisticStatus, isAuthenticated, isShowPreview, removeStatus, showId]);
 
-  const handleReview = useCallback(async () => {
-    if (!isAuthenticated) {
-      if (Platform.OS === "web") {
-        router.push("/sign-in");
-        return;
-      }
-      Alert.alert("Sign in required", "Post a review after signing in.");
+  const openReview = useCallback(() => {
+    if (!isAuthenticated && !isShowPreview) {
+      guardedPush("/sign-in");
       return;
     }
-    if (rating < 0.5 || rating > 5) {
-      notifyError("Invalid rating", "Tap the stars to set a rating.");
-      return;
-    }
-    if (!reviewText) {
-      notifyError("Missing review", "Write a short review first.");
-      return;
-    }
-    const draft = { rating, reviewText, spoiler };
-    Keyboard.dismiss();
-    setRating(0);
-    setReviewText("");
-    setSpoiler(false);
-    setReviewSheetVisible(false);
-    setTimeout(() => setReviewSheetVisible(false), 0);
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    if (isShowPreview) {
-      return;
-    }
-
-    try {
-      await createReview({ showId, ...draft });
-    } catch (error) {
-      setRating(draft.rating);
-      setReviewText(draft.reviewText);
-      setSpoiler(draft.spoiler);
-      setReviewSheetVisible(true);
-      notifyError("Could not publish review", getUserFacingApiErrorMessage(error) ?? String(error));
-    }
-  }, [createReview, isAuthenticated, isShowPreview, rating, reviewText, router, showId, spoiler]);
+    setReviewSheetVisible(true);
+  }, [isAuthenticated, isShowPreview]);
 
   const handleToggleList = useCallback(
     (listId: Id<"lists">) => {
@@ -2496,8 +2295,10 @@ export default function ShowScreen() {
     [deleteReview],
   );
 
-  const renderReview = useCallback(
-    ({ item }: { item: any }) => {
+  // Render bounded pages in the show scroll view itself. A second vertical
+  // list can preserve the old first row offset and hide newly posted reviews.
+  const reviewRows = useMemo(() =>
+    reviews.map((item: any) => {
       const authorId = item.author?._id ?? item.review?.authorId ?? null;
       const pending =
         typeof item.review._id === "string" && item.review._id.startsWith("optimistic:");
@@ -2507,6 +2308,7 @@ export default function ShowScreen() {
         !isShowPreview && !pending && Boolean(me?._id) && authorId !== me?._id;
       return (
         <CommentContextMenu
+          key={item.review._id}
           entity="Review"
           deletable={deletable}
           reportable={reportable}
@@ -2534,8 +2336,8 @@ export default function ShowScreen() {
           />
         </CommentContextMenu>
       );
-    },
-    [handleDeleteReview, isShowPreview, me?._id]
+    }),
+    [handleDeleteReview, isShowPreview, me?._id, reviews]
   );
 
   // Build metadata line: "2024 · Drama, Thriller · 52m"
@@ -2545,7 +2347,6 @@ export default function ShowScreen() {
     if (displayGenres.length > 0) {
       parts.push(
         displayGenres
-          .slice(0, 3)
           .map((g: any) => g.name)
           .join(", ")
       );
@@ -2560,33 +2361,11 @@ export default function ShowScreen() {
   const imdbShowRating = imdbRatings.show?.rating ?? null;
   const imdbShowVotes = imdbRatings.show?.votes ?? null;
 
-  const communitySummary = useMemo(() => {
-    if (reviews.length === 0) {
-      return null;
-    }
-
-    const averageRating =
-      reviews.reduce((sum: number, item: any) => sum + item.review.rating, 0) / reviews.length;
-    const recentReviewers = reviews
-      .map((item: any) => {
-        const label =
-          item.author?.displayName ?? item.author?.name ?? item.author?.username ?? null;
-        if (!label) return null;
-        return {
-          id: item.review._id,
-          label,
-          avatarUrl: item.authorAvatarUrl ?? null,
-        };
-      })
-      .filter(Boolean)
-      .slice(0, 3);
-
-    return {
-      averageRating,
-      recentReviewers,
-      reviewCount: reviews.length,
-    };
-  }, [reviews]);
+  const ownReview = useMemo(() => me?._id
+    ? reviews.find((item: any) => item.review?.authorId === me._id
+      && !item.review._id.startsWith("optimistic:"))?.review
+    : undefined, [me?._id, reviews]);
+  const ratingCount = showRatingStats?.reviewCount ?? showRatingStats?.count ?? 0;
   const handleProviderPress = useCallback(async (provider: { deepLinkUrl?: string | null }) => {
     if (!provider.deepLinkUrl) {
       return;
@@ -2606,10 +2385,20 @@ export default function ShowScreen() {
     }
     router.replace("/home");
   }, [router]);
+  const artworkHeight = useShowArtworkHeight();
+  const [failedArtwork, setFailedArtwork] = useState<string>();
+  const [failedStill, setFailedStill] = useState<string>();
   const backdropUri =
     activeDetails?.backdropPath ??
     show?.backdropUrl ??
     null;
+  const heroUri = backdropUri && failedArtwork !== backdropUri ? backdropUri : show?.posterUrl;
+  const status = activeDetails?.status === "Returning Series" ? "Returning" : activeDetails?.status;
+  const countLine = [
+    activeDetails?.numberOfSeasons && `${activeDetails.numberOfSeasons} season${activeDetails.numberOfSeasons === 1 ? "" : "s"}`,
+    activeDetails?.numberOfEpisodes && `${activeDetails.numberOfEpisodes} episode${activeDetails.numberOfEpisodes === 1 ? "" : "s"}`,
+    status,
+  ].filter(Boolean).join("  ·  ");
   // Title, artwork and overview can paint before live TMDB details arrive.
   // Only a direct link without a cached show needs the full skeleton.
   if (!showHasLoaded) {
@@ -2638,91 +2427,26 @@ export default function ShowScreen() {
         overScrollMode="never"
         contentContainerStyle={webPageStyle}
       >
-        {/* ─── Cinematic Hero ─── */}
-        <View style={{ height: BACKDROP_HEIGHT + POSTER_HEIGHT * 0.45 }}>
-          {/* Backdrop */}
-          <View style={{ height: BACKDROP_HEIGHT, width: "100%" }}>
-            {backdropUri ? (
-              <Image
-                source={{ uri: backdropUri }}
-                accessibilityLabel={show?.title ? `${show.title} backdrop` : undefined}
-                style={{ width: "100%", height: BACKDROP_HEIGHT }}
-                contentFit="cover"
-                cachePolicy="memory-disk"
-                priority="high"
-                transition={300}
-              />
-            ) : (
-              <View
-                style={{ width: "100%", height: BACKDROP_HEIGHT }}
-                className="bg-dark-elevated"
-              />
-            )}
-            {/* Gradient overlay — dissolves backdrop into background */}
-            <LinearGradient
-              colors={[
-                "rgba(13, 15, 20, 0)",
-                "rgba(13, 15, 20, 0.4)",
-                "rgba(13, 15, 20, 0.85)",
-                "rgba(13, 15, 20, 1)",
-              ]}
-              locations={[0, 0.45, 0.75, 1]}
-              style={{
-                position: "absolute",
-                left: 0,
-                right: 0,
-                bottom: 0,
-                height: BACKDROP_HEIGHT,
-              }}
+        <View style={{ height: artworkHeight }}>
+          {heroUri ? (
+            <Image
+              source={{ uri: resizeTmdbImageUrl(heroUri, isWideLayout ? "w1280" : "w780") }}
+              recyclingKey={heroUri}
+              accessible={false}
+              style={StyleSheet.absoluteFill}
+              contentFit="cover"
+              contentPosition={heroUri === show?.posterUrl ? "top center" : "center"}
+              onError={() => { if (heroUri === backdropUri) setFailedArtwork(heroUri); }}
+              cachePolicy="memory-disk"
+              priority="high"
+              transition={180}
             />
-            {/* Subtle side vignette */}
-            <LinearGradient
-              colors={["rgba(13, 15, 20, 0.6)", "transparent", "rgba(13, 15, 20, 0.6)"]}
-              start={{ x: 0, y: 0.5 }}
-              end={{ x: 1, y: 0.5 }}
-              style={{
-                position: "absolute",
-                left: 0,
-                right: 0,
-                top: 0,
-                bottom: 0,
-              }}
-            />
-          </View>
-
-          {/* Poster — floating centered over backdrop bottom edge */}
-          <View
-            style={{
-              position: "absolute",
-              bottom: 0,
-              left: 0,
-              right: 0,
-              alignItems: "center",
-            }}
-          >
-            <View
-              style={{
-                boxShadow: "0 12px 24px rgba(0,0,0,0.6)",
-                elevation: 20,
-              }}
-            >
-              <Image
-                source={show?.posterUrl ? { uri: show.posterUrl } : undefined}
-                accessibilityLabel={show?.title ? `${show.title} poster` : undefined}
-                style={{
-                  width: POSTER_WIDTH,
-                  height: POSTER_HEIGHT,
-                  borderRadius: 14,
-                  borderWidth: 1,
-                  borderColor: "rgba(255,255,255,0.08)",
-                }}
-                contentFit="cover"
-                cachePolicy="memory-disk"
-                priority="high"
-                transition={300}
-              />
-            </View>
-          </View>
+          ) : <View style={StyleSheet.absoluteFill} className="bg-dark-elevated" />}
+          <LinearGradient
+            colors={["rgba(8,10,16,0.44)", "rgba(13,15,20,0)", "rgba(13,15,20,0.08)", "rgba(13,15,20,0.84)", "#0D0F14"]}
+            locations={[0, 0.29, 0.52, 0.87, 1]}
+            style={StyleSheet.absoluteFill}
+          />
         </View>
 
         {/* Navigation overlay — back button & activity menu; the inner row
@@ -2832,286 +2556,95 @@ export default function ShowScreen() {
           </View>
         </View>
 
-        {/* ─── Title & Metadata ─── */}
-        <View className="items-center px-8 pt-5">
+        <View className="items-center px-6" style={{ marginTop: -70 }}>
           <Text
-            className="text-center text-2xl font-bold text-text-primary"
-            style={{ letterSpacing: 0.3 }}
+            accessibilityRole="header"
+            className="text-center font-extrabold text-white"
+            style={{ fontSize: isWideLayout ? 44 : 34, letterSpacing: -1.2 }}
           >
             {show?.title ?? "Loading..."}
           </Text>
-
-          {metaLine ? (
-            <Text
-              className="mt-2 text-center text-sm text-text-secondary"
-              style={{ letterSpacing: 0.8 }}
-            >
-              {metaLine}
-            </Text>
-          ) : null}
-
-          {/* Tagline */}
-          {activeDetails?.tagline ? (
-            <Text
-              className="mt-3 text-center text-sm italic text-text-tertiary"
-              style={{ lineHeight: 20 }}
-            >
-              "{activeDetails.tagline}"
-            </Text>
-          ) : null}
-
-          {/* Rating & Content Rating */}
-          <View className="mt-4 flex-row flex-wrap items-center justify-center gap-3">
+          {!!metaLine && <Text className="mt-1.5 text-center text-[14px] leading-5 text-text-secondary">{metaLine}</Text>}
+          <View className="mt-2 flex-row flex-wrap items-center justify-center gap-x-3 gap-y-1">
             {imdbShowLoading ? (
-              <ShimmerBlock width={132} height={37} radius={999} />
+              <ShimmerBlock width={64} height={16} radius={4} />
             ) : imdbShowRating !== null ? (
-              <GlassSurface
-                radius={999}
-                variant="surface"
-                fallbackColor="rgba(245,197,24,0.10)"
-                tintColor="rgba(245,197,24,0.10)"
-                borderColor="rgba(245,197,24,0.18)"
-                contentStyle={{
-                  alignItems: "center",
-                  flexDirection: "row",
-                  gap: 7,
-                  paddingHorizontal: 12,
-                  paddingVertical: 7,
-                }}
-              >
-                <ImdbLogo height={16} />
-                <Text className="text-lg font-bold text-text-primary">
-                  {imdbShowRating.toFixed(1)}
-                </Text>
-                <Text className="text-sm text-text-tertiary">/10</Text>
-                {imdbShowVotes ? (
-                  <Text className="text-xs text-text-tertiary">
-                    ({imdbShowVotes.toLocaleString()})
-                  </Text>
-                ) : null}
-              </GlassSurface>
+              <View className="flex-row items-center gap-1.5">
+                <ImdbLogo height={13} />
+                <Text className="text-sm font-semibold text-text-primary">{imdbShowRating.toFixed(1)}</Text>
+                {imdbShowVotes ? <Text className="text-xs text-text-tertiary">({imdbShowVotes.toLocaleString()})</Text> : null}
+              </View>
             ) : null}
-            {activeDetails?.contentRating && (
-              <GlassSurface
-                radius={8}
-                variant="surface"
-                fallbackColor="rgba(255,255,255,0.06)"
-                borderColor="rgba(255,255,255,0.16)"
-                contentStyle={{ paddingHorizontal: 9, paddingVertical: 3 }}
-              >
-                <Text
-                  className="text-xs font-bold text-text-secondary"
-                  style={{ letterSpacing: 0.5 }}
-                >
-                  {activeDetails.contentRating}
-                </Text>
-              </GlassSurface>
+            {!!activeDetails?.contentRating && (
+              <Text className="text-xs font-semibold text-text-secondary">{activeDetails.contentRating}</Text>
             )}
+            {!!countLine && <Text className="text-center text-[13px] text-text-secondary">{countLine}</Text>}
           </View>
-
         </View>
 
-        {/* ─── Status + Actions ─── */}
-        <View className="mt-6 px-6">
-          <View className="flex-row items-center gap-2.5">
-            <View className="flex-1">
-              <StatusSelector
-                currentStatus={currentStatus as any}
-                onSelect={handleStatus}
-                onRemove={handleRemoveStatus}
-              />
+        <View className="mt-5 px-6">
+          <View style={{ width: "100%", maxWidth: 440, alignSelf: "center" }}>
+            <StatusSelector
+              currentStatus={currentStatus as any}
+              onSelect={handleStatus}
+              onRemove={handleRemoveStatus}
+            />
+            <View className="mt-2 flex-row items-start">
+              <ShowAction icon="repeat" title="Log" label="Log a watch" onPress={openLogSheetForShow} />
+              <ShowAction icon="create-outline" title="Review" label={ownReview ? "Edit review" : "Write a review"}
+                onPress={openReview} />
+              <ShowAction icon={memberSet.size ? "list" : "list-outline"} title="Lists" label="Add to list"
+                active={memberSet.size > 0}
+                onPressIn={() => setListsRequested(true)}
+                onPress={() => { setListsRequested(true); setListPickerVisible(true); }} />
+              {isAuthenticated && !isShowPreview && (episodeProgress?.length ?? 0) > 0 && (
+                <ShowAction icon="sparkles" title="Recap" label="Where was I? Get a spoiler-safe recap"
+                  active onPress={() => setCatchupVisible(true)} />
+              )}
             </View>
-            <GlassPressable
-              onPress={() => {
-                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                openLogSheetForShow();
-              }}
-              accessibilityLabel="Log a watch"
-              accessibilityRole="button"
-              radius={16}
-              variant="tinted"
-              fallbackColor={accent.rgba(500, 0.1)}
-              tintColor={accent.rgba(500, 0.1)}
-              borderColor={accent.rgba(500, 0.2)}
-              surfaceStyle={{
-                width: 52,
-                height: 52,
-              }}
-              contentStyle={{
-                alignItems: "center",
-                justifyContent: "center",
-                width: 52,
-                height: 52,
-              }}
-            >
-              <Ionicons name="repeat" size={22} color={accent.ramp[400]} />
-            </GlassPressable>
-            <GlassPressable
-              onPress={() => {
-                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                setReviewSheetVisible(true);
-              }}
-              accessibilityLabel="Write a review"
-              accessibilityRole="button"
-              radius={16}
-              variant="tinted"
-              fallbackColor="rgba(245,158,11,0.10)"
-              tintColor="rgba(245,158,11,0.10)"
-              borderColor="rgba(245,158,11,0.20)"
-              surfaceStyle={{
-                width: 52,
-                height: 52,
-              }}
-              contentStyle={{
-                alignItems: "center",
-                justifyContent: "center",
-                width: 52,
-                height: 52,
-              }}
-            >
-              <Ionicons name="create-outline" size={22} color="#F59E0B" />
-            </GlassPressable>
-            <GlassPressable
-              onPressIn={() => setListsRequested(true)}
-              onPress={() => {
-                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                setListsRequested(true);
-                setListPickerVisible(true);
-              }}
-              accessibilityLabel="Add to list"
-              accessibilityRole="button"
-              radius={16}
-              variant={memberSet.size > 0 ? "accent" : "tinted"}
-              fallbackColor={
-                memberSet.size > 0 ? "rgba(34,197,94,0.10)" : "rgba(255,255,255,0.06)"
-              }
-              tintColor={
-                memberSet.size > 0 ? "rgba(34,197,94,0.10)" : undefined
-              }
-              borderColor={
-                memberSet.size > 0 ? "rgba(34,197,94,0.22)" : undefined
-              }
-              surfaceStyle={{
-                width: 52,
-                height: 52,
-              }}
-              contentStyle={{
-                alignItems: "center",
-                justifyContent: "center",
-                width: 52,
-                height: 52,
-              }}
-            >
-              <Ionicons
-                name={memberSet.size > 0 ? "list" : "list-outline"}
-                size={22}
-                color={memberSet.size > 0 ? "#22C55E" : "#9BA1B0"}
-              />
-            </GlassPressable>
           </View>
-
-          {/* "Where was I?" — spoiler-safe catch-up for anyone with episode
-              progress on this show (a paused show months later is the hero
-              case, but a recap helps before any return). */}
-          {isAuthenticated && !isShowPreview && (episodeProgress?.length ?? 0) > 0 ? (
-            <View className="mt-2.5">
-              <GlassPressable
-                onPress={() => {
-                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                  setCatchupVisible(true);
-                }}
-                accessibilityLabel="Where was I? Get a spoiler-safe recap"
-                accessibilityRole="button"
-                radius={16}
-                variant="tinted"
-                fallbackColor="rgba(255,255,255,0.06)"
-                contentStyle={{
-                  alignItems: "center",
-                  flexDirection: "row",
-                  gap: 12,
-                  paddingHorizontal: 16,
-                  paddingVertical: 12,
-                }}
-              >
-                <Ionicons name="sparkles" size={18} color={accent.ramp[400]} />
-                <View className="flex-1">
-                  <Text className="text-[14px] font-bold text-text-primary">
-                    Where was I?
-                  </Text>
-                  <Text className="mt-0.5 text-[12px] text-text-tertiary">
-                    Spoiler-safe recap up to your last episode
-                  </Text>
-                </View>
-                <Ionicons name="chevron-forward" size={16} color="#6B7280" />
-              </GlassPressable>
-            </View>
-          ) : null}
-        </View>
-
-        {/* ─── Overview ─── */}
-        <View className="mt-8 px-6">
           {loadingPreview && !show?.overview ? (
             <ShimmerBlock width="100%" height={56} radius={10} />
-          ) : (
-            <Text
-              className="text-sm text-text-secondary"
-              style={[
-                { lineHeight: 22 },
-                Platform.OS === "web" && { userSelect: "text" as const },
-              ]}
-            >
-              {show?.overview ?? "No overview available."}
-            </Text>
-          )}
+          ) : show?.overview ? (
+            <ShowOverview key={showId} text={show.overview} />
+          ) : null}
         </View>
 
-        {/* ─── At a Glance ─── */}
-        {!activeDetails && (loadingPreview || extendedDetailsQuery.isLoading) && (
-          <View className="mx-6 mt-8">
-            <ShimmerBlock width="100%" height={76} radius={18} />
-          </View>
-        )}
-        {activeDetails && (
-          <GlassSurface
-            radius={18}
-            variant="surface"
-            fallbackColor="rgba(22,26,34,0.72)"
-            style={{ marginHorizontal: 24, marginTop: 32 }}
-            contentStyle={{ flexDirection: "row" }}
-          >
-            <GlanceItem
-              label="Seasons"
-              value={String(activeDetails.numberOfSeasons ?? "—")}
-              border
-            />
-            <GlanceItem
-              label="Episodes"
-              value={String(activeDetails.numberOfEpisodes ?? "—")}
-              border
-            />
-            <GlanceItem
-              label="Status"
-              value={
-                activeDetails.status === "Returning Series"
-                  ? "Returning"
-                  : activeDetails.status === "Ended"
-                    ? "Ended"
-                    : activeDetails.status ?? "—"
-              }
-            />
-          </GlassSurface>
+        {seasonsWithEpisodes.length > 0 && (
+          <EpisodeGuide
+            seasons={seasonsWithEpisodes}
+            initialPosition={guidePosition}
+            key={showId}
+            seasonDetailsByNumber={seasonDetailsByNumber}
+            seasonLoadStateByNumber={seasonLoadStateByNumber}
+            seasonLoadErrorByNumber={seasonLoadErrorByNumber}
+            imdbSeasonRatings={imdbRatings.seasons}
+            isAuthenticated={isAuthenticated}
+            watchedEpisodeSet={watchedEpisodeSet}
+            episodeLogCounts={episodeLogCounts}
+            myEpisodeRatingMap={myEpisodeRatingMap}
+            isEpisodeAvailable={isEpisodeAvailable}
+            onRequestSeason={handleRequestSeason}
+            onRetrySeason={handleRetrySeason}
+            onMarkSeasonWatched={handleMarkSeasonWatched}
+            onUnmarkSeasonWatched={handleUnmarkSeasonWatched}
+            onToggleEpisode={handleToggleEpisode}
+            onSelectEpisode={handleSelectEpisode}
+          />
         )}
 
         {/* ─── Details ─── */}
         {activeDetails && (
           <View className="mx-6 mt-8">
-            <Text
-              className="mb-4 text-xs font-bold uppercase text-text-tertiary"
-              style={{ letterSpacing: 1.5 }}
-            >
+            <Text accessibilityRole="header" className="mb-2 text-xl font-bold tracking-tight text-text-primary">
               Details
             </Text>
 
+            {activeDetails.tagline ? (
+              <Text className="mb-2 text-[15px] italic leading-[22px] text-text-secondary">
+                “{activeDetails.tagline}”
+              </Text>
+            ) : null}
             {activeDetails.firstAirDate && (
               <DetailRow
                 label="First aired"
@@ -3151,55 +2684,23 @@ export default function ShowScreen() {
           onPressProvider={handleProviderPress}
         />
 
-        {/* ─── Genres ─── */}
-        {displayGenres.length > 0 && (
-            <View className="mt-8 px-6">
-              <Text
-                className="mb-3 text-xs font-bold uppercase text-text-tertiary"
-                style={{ letterSpacing: 1.5 }}
-              >
-                Genres
-              </Text>
-              <View className="flex-row flex-wrap gap-2">
-                {displayGenres.map((genre: any) => (
-                  <GlassSurface
-                    key={genre.id}
-                    radius={999}
-                    variant="surface"
-                    fallbackColor="rgba(22,26,34,0.58)"
-                    borderColor="rgba(255,255,255,0.09)"
-                    contentStyle={{ paddingHorizontal: 14, paddingVertical: 6 }}
-                  >
-                    <Text className="text-xs font-medium text-text-secondary">
-                      {genre.name}
-                    </Text>
-                  </GlassSurface>
-                ))}
-              </View>
-            </View>
-          )}
+        <RelatedShows
+          key={showId}
+          items={similarShowItems}
+          loading={loadingSimilarShows}
+          retry={similarShowsQuery.isError ? similarShowsQuery.refetch : undefined}
+        />
 
         {/* ─── Categories ─── */}
         {facetCards.length > 0 && (
             <View className="mt-8">
               <Text
-                className="mb-4 px-6 text-xs font-bold uppercase text-text-tertiary"
-                style={{ letterSpacing: 1.5 }}
+                accessibilityRole="header"
+                className="mb-4 px-6 text-xl font-bold tracking-tight text-text-primary"
               >
                 Categories
               </Text>
-              <RailArrowsBox>
-                <FlashList
-                  data={facetCards}
-                  extraData={facetPreviewEpoch}
-                  renderItem={renderFacetCardItem}
-                  keyExtractor={(item: FacetCardItem) => item.def.key}
-                  estimatedItemSize={160}
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={{ paddingHorizontal: 24, paddingBottom: 4 }}
-                />
-              </RailArrowsBox>
+              <CategoryRail facets={facetCards} label="Related categories" />
             </View>
           )}
 
@@ -3208,8 +2709,8 @@ export default function ShowScreen() {
           activeDetails.cast.length > 0 && (
             <View className="mt-10">
               <Text
-                className="mb-4 px-6 text-xs font-bold uppercase text-text-tertiary"
-                style={{ letterSpacing: 1.5 }}
+                accessibilityRole="header"
+                className="mb-4 px-6 text-xl font-bold tracking-tight text-text-primary"
               >
                 Cast
               </Text>
@@ -3232,8 +2733,8 @@ export default function ShowScreen() {
           activeDetails.crew.length > 0 && (
             <View className="mt-10">
               <Text
-                className="mb-4 px-6 text-xs font-bold uppercase text-text-tertiary"
-                style={{ letterSpacing: 1.5 }}
+                accessibilityRole="header"
+                className="mb-4 px-6 text-xl font-bold tracking-tight text-text-primary"
               >
                 Crew
               </Text>
@@ -3251,35 +2752,13 @@ export default function ShowScreen() {
             </View>
           )}
 
-        {seasonsWithEpisodes.length > 0 && (
-          <EpisodeGuide
-            seasons={seasonsWithEpisodes}
-            visibleSeasonCount={visibleSeasonCount}
-            seasonDetailsByNumber={seasonDetailsByNumber}
-            seasonLoadStateByNumber={seasonLoadStateByNumber}
-            seasonLoadErrorByNumber={seasonLoadErrorByNumber}
-            imdbSeasonRatings={imdbRatings.seasons}
-            isAuthenticated={isAuthenticated}
-            watchedEpisodeSet={watchedEpisodeSet}
-            episodeLogCounts={episodeLogCounts}
-            myEpisodeRatingMap={myEpisodeRatingMap}
-            isEpisodeAvailable={isEpisodeAvailable}
-            onLoadMoreSeasons={handleLoadMoreSeasons}
-            onRetrySeason={handleRetrySeason}
-            onMarkSeasonWatched={handleMarkSeasonWatched}
-            onUnmarkSeasonWatched={handleUnmarkSeasonWatched}
-            onToggleEpisode={handleToggleEpisode}
-            onSelectEpisode={handleSelectEpisode}
-          />
-        )}
-
         {/* ─── Trailers & Videos ─── */}
         {activeDetails?.videos &&
           activeDetails.videos.length > 0 && (
             <View className="mt-10">
               <Text
-                className="mb-4 px-6 text-xs font-bold uppercase text-text-tertiary"
-                style={{ letterSpacing: 1.5 }}
+                accessibilityRole="header"
+                className="mb-4 px-6 text-xl font-bold tracking-tight text-text-primary"
               >
                 Trailers & Videos
               </Text>
@@ -3302,74 +2781,44 @@ export default function ShowScreen() {
 
         {/* ─── Community Reviews ─── */}
         <View className="mt-8 px-6">
-          <Text
-            className="mb-4 text-xs font-bold uppercase text-text-tertiary"
-            style={{ letterSpacing: 1.5 }}
-          >
-            Community Reviews
-          </Text>
-          {communitySummary ? (() => {
-            // Server stats cover every review; the paginated list only covers
-            // loaded pages. Prefer the former when it has arrived.
-            const summaryAverage =
-              typeof showRatingStats?.averageRating === "number"
-                ? showRatingStats.averageRating
-                : communitySummary.averageRating;
-            const summaryCount =
-              showRatingStats?.reviewCount ??
-              showRatingStats?.count ??
-              communitySummary.reviewCount;
-            const summaryHistogram =
-              Array.isArray(showRatingStats?.histogram) && summaryCount > 0
-                ? showRatingStats.histogram
-                : null;
-            return (
-              <View className="mb-2 rounded-2xl border border-dark-border bg-dark-card px-4 py-3">
-                <View className="flex-row items-center">
-                  <View className="mr-3 flex-row">
-                    {communitySummary.recentReviewers.map((reviewer: any, index: number) => (
-                      <View
-                        key={reviewer.id}
-                        style={{ marginLeft: index === 0 ? 0 : -8 }}
-                        className="rounded-full border-2 border-dark-card"
-                      >
-                        <Avatar uri={reviewer.avatarUrl} label={reviewer.label} size={28} />
-                      </View>
-                    ))}
-                  </View>
-                  <View className="flex-1">
-                    <Text className="text-sm font-semibold text-text-primary">
-                      {summaryAverage.toFixed(1)} out of 5
-                    </Text>
-                    <Text className="mt-1 text-xs text-text-tertiary">
-                      Based on {summaryCount} community review
-                      {summaryCount === 1 ? "" : "s"}.
-                    </Text>
-                  </View>
-                </View>
-                {summaryHistogram ? (
-                  <View className="mt-3 border-t border-dark-border/60 pt-3">
-                    <RatingHistogram histogram={summaryHistogram} />
-                  </View>
-                ) : null}
+          <View className="mb-2 flex-row items-center justify-between gap-3">
+            <Text accessibilityRole="header" className="text-[24px] font-bold tracking-tight text-text-primary">
+              Reviews
+            </Text>
+            <Pressable accessibilityRole="button" onPress={openReview} className="min-h-[44px] flex-row items-center gap-1.5">
+              <Ionicons name="create-outline" size={18} color={accent.ramp[300]} />
+              <Text className="text-[15px] font-semibold text-brand-300">{ownReview ? "Edit review" : "Write a review"}</Text>
+            </Pressable>
+          </View>
+          {ratingCount > 0 && typeof showRatingStats?.averageRating === "number" && (
+            <View className="mb-1 flex-row items-center gap-6 border-b border-dark-border pb-5 pt-1">
+              <View>
+                <Text className="text-[40px] font-bold tracking-tight text-text-primary">
+                  {showRatingStats.averageRating.toFixed(1)}
+                  <Text className="text-[17px] font-medium text-text-tertiary"> / 5</Text>
+                </Text>
+                <Text className="text-[13px] text-text-secondary">{ratingCount.toLocaleString()} {ratingCount === 1 ? "rating" : "ratings"}</Text>
               </View>
-            );
-          })() : null}
-          {reviews.length > 0 ? (
+              {Array.isArray(showRatingStats.histogram) && (
+                <View className="flex-1"><RatingHistogram histogram={showRatingStats.histogram} compact /></View>
+              )}
+            </View>
+          )}
+          {reviewsStatus === "LoadingFirstPage" ? (
+            <View className="gap-3 py-3">
+              <ShimmerBlock width="42%" height={18} radius={5} />
+              <ShimmerBlock width="95%" height={16} radius={5} />
+              <ShimmerBlock width="70%" height={16} radius={5} />
+            </View>
+          ) : reviews.length > 0 ? (
             <View>
-              <FlashList
-                data={reviews}
-                renderItem={renderReview}
-                keyExtractor={(item: any) => item.review._id}
-                estimatedItemSize={76}
-                contentContainerStyle={{ paddingBottom: 4 }}
-                scrollEnabled={false}
-              />
+              {reviewRows}
+              {reviewsStatus === "LoadingMore" && <ShimmerBlock width="100%" height={56} radius={8} />}
               {reviewsStatus === "CanLoadMore" ? (
                 <Pressable
                   onPress={() => {
                     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                    loadMoreReviews(20);
+                    loadMoreReviews(8);
                   }}
                   accessibilityRole="button"
                   accessibilityLabel="View more reviews"
@@ -3381,52 +2830,10 @@ export default function ShowScreen() {
                 </Pressable>
               ) : null}
             </View>
-          ) : reviewsStatus === "LoadingFirstPage" ? (
-            <View style={{ alignItems: "center", paddingVertical: 24 }}>
-              <ActivityIndicator color={accent.ramp[300]} />
-            </View>
           ) : (
-            <EmptyState
-              title="No reviews yet"
-              description="Be the first to review this show!"
-            />
+            <Text className="py-3 text-[16px] text-text-secondary">No reviews yet.</Text>
           )}
         </View>
-
-        {/* ─── Similar Shows ─── */}
-        {!loadingSimilarShows &&
-          similarShowItems.length > 0 && (
-            <View className="mt-10">
-              <Text
-                className="mb-4 px-6 text-xs font-bold uppercase text-text-tertiary"
-                style={{ letterSpacing: 1.5 }}
-              >
-                More Like This
-              </Text>
-              <RailArrowsBox>
-              <FlashList
-                  data={similarShowItems}
-                  renderItem={renderSimilarShowItem}
-                keyExtractor={(item: any) => {
-                  const itemShow = item.show ?? item;
-                  return String(
-                    item.showId ??
-                      itemShow._id ??
-                      itemShow.id ??
-                      item._id ??
-                      itemShow.externalId ??
-                      itemShow.title ??
-                      itemShow.name,
-                  );
-                }}
-                estimatedItemSize={160}
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={{ paddingHorizontal: 24, paddingRight: 16 }}
-              />
-              </RailArrowsBox>
-            </View>
-          )}
 
         {/* Bottom spacing */}
         <View style={{ height: insets.bottom + 32 }} />
@@ -3535,7 +2942,7 @@ export default function ShowScreen() {
                 </ScrollView>
               ) : !newListMode ? (
                 <View className="items-center py-4">
-                  <Ionicons name="list-outline" size={28} color="#5A6070" />
+                  <Ionicons name="list-outline" size={28} color="#8993A6" />
                   <Text className="mt-2 text-sm text-text-tertiary">
                     No lists yet — create your first below
                   </Text>
@@ -3549,7 +2956,7 @@ export default function ShowScreen() {
                     value={newListTitle}
                     onChangeText={setNewListTitle}
                     placeholder="List name"
-                    placeholderTextColor="#5A6070"
+                    placeholderTextColor="#8993A6"
                     autoFocus
                     maxLength={100}
                     returnKeyType="done"
@@ -3609,161 +3016,19 @@ export default function ShowScreen() {
         </KeyboardAvoidingView>
       </Modal>
 
-      {/* Review sheet — full-screen page sheet on phones, centered dialog on
-          desktop web and wide iPad windows */}
-      <Modal
+      <ReviewComposer
+        key={`${showId}:${me?._id}`}
         visible={reviewSheetVisible}
-        transparent={isDesktopWeb}
-        animationType={isDesktopWeb ? "fade" : "slide"}
-        presentationStyle={isDesktopWeb ? "overFullScreen" : "pageSheet"}
-        statusBarTranslucent
-        onRequestClose={() => setReviewSheetVisible(false)}
-      >
-        {(() => {
-          const composer = (
-            <View className="flex-1 bg-dark-bg" style={{ backgroundColor: "#0D0F14" }}>
-              <View
-                className="flex-row items-center justify-between border-b border-dark-border px-6 py-4"
-                style={webReadingStyle}
-              >
-                <Pressable
-                  onPress={() => {
-                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                    setReviewSheetVisible(false);
-                  }}
-                >
-                  <Text className="text-base text-text-tertiary">Cancel</Text>
-                </Pressable>
-                <Text className="text-base font-semibold text-text-primary">
-                  Write a Review
-                </Text>
-                <Pressable
-                  onPress={() => {
-                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                    handleReview();
-                  }}
-                  disabled={rating < 0.5 || !reviewText}
-                >
-                  <Text
-                    className={`text-base font-semibold ${
-                      rating >= 0.5 && reviewText
-                        ? "text-brand-500"
-                        : "text-text-tertiary"
-                    }`}
-                  >
-                    Publish
-                  </Text>
-                </Pressable>
-              </View>
-
-              <ScrollView
-                className="flex-1"
-                showsVerticalScrollIndicator={false}
-                contentContainerStyle={[
-                  {
-                    paddingHorizontal: 24,
-                    paddingTop: 24,
-                    paddingBottom: insets.bottom + 32,
-                  },
-                  webReadingStyle,
-                ]}
-                keyboardShouldPersistTaps="handled"
-              >
-                <View className="mb-6">
-                  <Text className="mb-3 text-sm font-semibold text-text-secondary">
-                    Your rating
-                  </Text>
-                  <StarRating value={rating} onChange={setRating} size={36} />
-                  {rating > 0 && (
-                    <Text className="mt-2 text-sm text-text-tertiary">
-                      {rating} out of 5 stars
-                    </Text>
-                  )}
-                </View>
-
-                <Text className="mb-2 text-sm font-semibold text-text-secondary">
-                  Review
-                </Text>
-                <GlassSurface
-                  radius={18}
-                  variant="tinted"
-                  fallbackColor="rgba(22,26,34,0.72)"
-                  contentStyle={{ minHeight: 140 }}
-                >
-                  <TextInput
-                    value={reviewText}
-                    onChangeText={setReviewText}
-                    placeholder="Share your thoughts..."
-                    placeholderTextColor="#5A6070"
-                    multiline
-                    autoFocus
-                    className="text-base text-text-primary"
-                    style={{
-                      minHeight: 140,
-                      paddingHorizontal: 16,
-                      paddingVertical: 12,
-                      textAlignVertical: "top",
-                    }}
-                  />
-                </GlassSurface>
-
-                <GlassPressable
-                  onPress={() => {
-                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                    setSpoiler((prev) => !prev);
-                  }}
-                  radius={999}
-                  variant="tinted"
-                  fallbackColor={spoiler ? "rgba(239,68,68,0.10)" : "rgba(255,255,255,0.04)"}
-                  tintColor={spoiler ? "rgba(239,68,68,0.10)" : undefined}
-                  borderColor={spoiler ? "rgba(239,68,68,0.28)" : undefined}
-                  style={{ alignSelf: "flex-start", marginTop: 16 }}
-                  contentStyle={{
-                    alignItems: "center",
-                    flexDirection: "row",
-                    gap: 8,
-                    paddingHorizontal: 14,
-                    paddingVertical: 8,
-                  }}
-                >
-                  <Ionicons
-                    name={spoiler ? "warning" : "warning-outline"}
-                    size={14}
-                    color={spoiler ? "#EF4444" : "#9BA1B0"}
-                  />
-                  <Text
-                    className={`text-sm font-medium ${
-                      spoiler ? "text-red-400" : "text-text-secondary"
-                    }`}
-                  >
-                    {spoiler ? "Contains spoilers" : "No spoilers"}
-                  </Text>
-                </GlassPressable>
-              </ScrollView>
-            </View>
-          );
-          if (!isDesktopWeb) {
-            return composer;
-          }
-          return (
-            <Pressable
-              onPress={() => setReviewSheetVisible(false)}
-              className="flex-1 justify-center bg-black/50 px-6"
-            >
-              <Pressable onPress={(e) => e.stopPropagation()} style={webSheetStyle}>
-                <View
-                  className="overflow-hidden rounded-3xl border border-dark-border"
-                  // Definite height so the composer's flex-1 scroll area
-                  // resolves inside the centered dialog.
-                  style={{ height: Math.min(620, SCREEN_HEIGHT - 96) }}
-                >
-                  {composer}
-                </View>
-              </Pressable>
-            </Pressable>
-          );
-        })()}
-      </Modal>
+        showId={showId}
+        title={show.title}
+        posterUrl={show.posterUrl}
+        existing={ownReview}
+        preview={isShowPreview}
+        onClose={() => setReviewSheetVisible(false)}
+        onSubmit={async draft => {
+          if (!isShowPreview) await createReview({ showId, ...draft });
+        }}
+      />
 
       {/* Episode Detail Sheet */}
       {episodeSheetVisible && selectedEpisode && (() => {
@@ -3776,13 +3041,15 @@ export default function ShowScreen() {
           const myEpReviewText = myEpData?.reviewText;
           const epCode = `S${String(selectedEpisode.seasonNumber).padStart(2, "0")} E${String(selectedEpisode.episode.episodeNumber).padStart(2, "0")}`;
           const sheetImdbSeason = imdbRatings.seasons[selectedEpisode.seasonNumber];
-          const sheetImdbLoading = sheetImdbSeason === undefined;
+          const sheetImdbLoading = !imdbUnavailableRef.current && sheetImdbSeason === undefined;
           const sheetImdbRating =
             sheetImdbSeason?.episodes.find(
               (entry) => entry.episodeNumber === selectedEpisode.episode.episodeNumber,
             )?.rating ?? null;
-          const selectedStillPath =
-            selectedEpisode.episode.stillPath ?? selectedEpisode.episode.still_path ?? null;
+          const still = tmdbImageUrl(selectedEpisode.episode.stillPath ?? selectedEpisode.episode.still_path, "w780");
+          const selectedStillPath = still && still !== failedStill
+            ? still
+            : resizeTmdbImageUrl(heroUri, isWideLayout ? "w1280" : "w780");
           const sheetHistogram = Array.isArray(episodeStats?.histogram)
             ? episodeStats.histogram
             : null;
@@ -3817,10 +3084,10 @@ export default function ShowScreen() {
             typeof sheetNextEpisode?.stillPath === "string"
               ? resizeTmdbImageUrl(sheetNextEpisode.stillPath, "w300")
               : null;
-          const episodePosition =
-            episodeNavContext?.episodeCount
-              ? `Episode ${selectedEpisode.episode.episodeNumber} of ${episodeNavContext.episodeCount}`
-              : `Episode ${selectedEpisode.episode.episodeNumber}`;
+          const episodeMeta = [
+            selectedEpisode.episode.runtime ? `${selectedEpisode.episode.runtime} min` : null,
+            selectedEpisode.episode.airDate ? formatAirDate(selectedEpisode.episode.airDate) : null,
+          ].filter(Boolean).join("  ·  ");
 
           return (
           <View
@@ -3898,15 +3165,14 @@ export default function ShowScreen() {
                     // navigation; keying on the URI stops the previous
                     // episode's still from lingering while the new one loads.
                     recyclingKey={selectedStillPath}
-                    accessibilityLabel={`${selectedEpisode.episode.name} still`}
+                    accessible={false}
+                    onError={() => { if (still && still === selectedStillPath) setFailedStill(still); }}
                     style={{ width: "100%", height: "100%", backgroundColor: "#1C2028" }}
                     contentFit="cover"
                     transition={200}
                   />
                 ) : (
-                  <View className="h-full w-full items-center justify-center" style={{ backgroundColor: "#1C2028" }}>
-                    <Ionicons name="tv-outline" size={40} color="#3b3f4a" />
-                  </View>
+                  <LinearGradient colors={[accent.rgba(600, 0.26), "#0D0F14"]} style={StyleSheet.absoluteFill} />
                 )}
 
                 {/* Drag grabber overlaid on image (touch affordance — the
@@ -3965,16 +3231,16 @@ export default function ShowScreen() {
                   <GlassPressable
                     accessibilityLabel="Share this episode"
                     accessibilityRole="button"
-                    radius={16}
+                    radius={22}
                     variant="control"
                     fallbackColor="rgba(0,0,0,0.42)"
                     tintColor="rgba(255,255,255,0.08)"
-                    surfaceStyle={{ height: 32, width: 32 }}
+                    surfaceStyle={{ height: 44, width: 44 }}
                     contentStyle={{
                       alignItems: "center",
-                      height: 32,
+                      height: 44,
                       justifyContent: "center",
-                      width: 32,
+                      width: 44,
                     }}
                     onPress={() => {
                       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -3988,136 +3254,91 @@ export default function ShowScreen() {
                       );
                     }}
                   >
-                    <Ionicons name="share-outline" size={16} color="white" />
+                    <Ionicons name="share-outline" size={19} color="white" />
                   </GlassPressable>
                   <GlassPressable
                     accessibilityLabel="Close episode details"
                     accessibilityRole="button"
-                    radius={16}
+                    radius={22}
                     variant="control"
                     fallbackColor="rgba(0,0,0,0.42)"
                     tintColor="rgba(255,255,255,0.08)"
-                    surfaceStyle={{ height: 32, width: 32 }}
+                    surfaceStyle={{ height: 44, width: 44 }}
                     contentStyle={{
                       alignItems: "center",
-                      height: 32,
+                      height: 44,
                       justifyContent: "center",
-                      width: 32,
+                      width: 44,
                     }}
                     onPress={() => {
                       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                       closeEpisodeSheet();
                     }}
                   >
-                    <Ionicons name="close" size={18} color="white" />
+                    <Ionicons name="close" size={21} color="white" />
                   </GlassPressable>
                 </View>
 
-                {/* Episode code badge */}
-                <View className="absolute bottom-4 left-5 right-5">
-                  <GlassSurface
-                    radius={999}
-                    variant="surface"
-                    fallbackColor="rgba(0,0,0,0.42)"
-                    style={{ alignSelf: "flex-start" }}
-                    contentStyle={{
-                      alignItems: "center",
-                      flexDirection: "row",
-                      gap: 8,
-                      paddingHorizontal: 12,
-                      paddingVertical: 7,
-                    }}
-                  >
-                    <Text
-                      className="text-xs font-bold text-white/70"
-                      style={{ letterSpacing: 1.2 }}
-                    >
-                      {epCode}
-                    </Text>
-                    {selectedEpisode.episode.runtime ? (
-                      <>
-                        <View className="h-1 w-1 rounded-full bg-white/30" />
-                        <Text className="text-xs text-white/50">
-                          {selectedEpisode.episode.runtime} min
-                        </Text>
-                      </>
-                    ) : null}
-                    {selectedEpisode.episode.airDate ? (
-                      <>
-                        <View className="h-1 w-1 rounded-full bg-white/30" />
-                        <Text className="text-xs text-white/50">
-                          {formatAirDate(selectedEpisode.episode.airDate)}
-                        </Text>
-                      </>
-                    ) : null}
-                  </GlassSurface>
-                </View>
               </View>
-
-              {/* Seamless bridge: dissolves the still's dark bottom edge into the
-                  sheet material so there's no hard cutoff between thumbnail and
-                  content. Zero net layout height (negative margins cancel). */}
-              <LinearGradient
-                pointerEvents="none"
-                colors={["#0D0F14", "rgba(13, 15, 20, 0)"]}
-                style={{ height: 32, marginTop: -16, marginBottom: -16 }}
-              />
 
               <View className="px-5">
                 {/* Title, season context, and prev/next navigation */}
                 <View className="flex-row items-start gap-3">
                   <View className="min-w-0 flex-1">
-                    <Text className="text-2xl font-bold tracking-tight text-text-primary">
+                    <Text className="mb-1 text-[13px] font-semibold text-text-secondary">
+                      {epCode}{episodeNavContext && episodeNavContext.episodeCount > 1 ? ` of ${episodeNavContext.episodeCount}` : ""}
+                      {episodeMeta ? `  ·  ${episodeMeta}` : ""}
+                    </Text>
+                    <Text accessibilityRole="header" className="text-[26px] font-bold tracking-tight text-text-primary">
                       {selectedEpisode.episode.name}
                     </Text>
-                    <Text className="mt-1 text-[13px] text-text-tertiary">
-                      {selectedEpisode.seasonName} · {episodePosition}
-                    </Text>
                   </View>
-                  <View className="flex-row items-center gap-2 pt-1.5">
-                    <GlassPressable
-                      accessibilityLabel="Previous episode"
-                      accessibilityRole="button"
-                      disabled={!episodeNavContext?.prev}
-                      radius={16}
-                      variant="tinted"
-                      fallbackColor="rgba(255,255,255,0.05)"
-                      surfaceStyle={{ opacity: episodeNavContext?.prev ? 1 : 0.35 }}
-                      contentStyle={{
-                        alignItems: "center",
-                        height: 32,
-                        justifyContent: "center",
-                        width: 32,
-                      }}
-                      onPress={() => {
-                        if (!episodeNavContext?.prev) return;
-                        void goToEpisode(episodeNavContext.prev);
-                      }}
-                    >
-                      <Ionicons name="chevron-back" size={17} color="#D6DAE6" />
-                    </GlassPressable>
-                    <GlassPressable
-                      accessibilityLabel="Next episode"
-                      accessibilityRole="button"
-                      disabled={!episodeNavContext?.next}
-                      radius={16}
-                      variant="tinted"
-                      fallbackColor="rgba(255,255,255,0.05)"
-                      surfaceStyle={{ opacity: episodeNavContext?.next ? 1 : 0.35 }}
-                      contentStyle={{
-                        alignItems: "center",
-                        height: 32,
-                        justifyContent: "center",
-                        width: 32,
-                      }}
-                      onPress={() => {
-                        if (!episodeNavContext?.next) return;
-                        void goToEpisode(episodeNavContext.next);
-                      }}
-                    >
-                      <Ionicons name="chevron-forward" size={17} color="#D6DAE6" />
-                    </GlassPressable>
-                  </View>
+                  {(episodeNavContext?.prev || episodeNavContext?.next) && (
+                    <View className="flex-row items-center gap-1">
+                      <GlassPressable
+                        accessibilityLabel="Previous episode"
+                        accessibilityRole="button"
+                        disabled={!episodeNavContext?.prev}
+                        radius={22}
+                        variant="tinted"
+                        fallbackColor="rgba(255,255,255,0.05)"
+                        surfaceStyle={{ opacity: episodeNavContext?.prev ? 1 : 0.35 }}
+                        contentStyle={{
+                          alignItems: "center",
+                          height: 44,
+                          justifyContent: "center",
+                          width: 44,
+                        }}
+                        onPress={() => {
+                          if (!episodeNavContext?.prev) return;
+                          void goToEpisode(episodeNavContext.prev);
+                        }}
+                      >
+                        <Ionicons name="chevron-back" size={20} color="#D6DAE6" />
+                      </GlassPressable>
+                      <GlassPressable
+                        accessibilityLabel="Next episode"
+                        accessibilityRole="button"
+                        disabled={!episodeNavContext?.next}
+                        radius={22}
+                        variant="tinted"
+                        fallbackColor="rgba(255,255,255,0.05)"
+                        surfaceStyle={{ opacity: episodeNavContext?.next ? 1 : 0.35 }}
+                        contentStyle={{
+                          alignItems: "center",
+                          height: 44,
+                          justifyContent: "center",
+                          width: 44,
+                        }}
+                        onPress={() => {
+                          if (!episodeNavContext?.next) return;
+                          void goToEpisode(episodeNavContext.next);
+                        }}
+                      >
+                        <Ionicons name="chevron-forward" size={20} color="#D6DAE6" />
+                      </GlassPressable>
+                    </View>
+                  )}
                 </View>
 
                 {/* Ratings strip — visible to everyone, signed in or not */}
@@ -4126,41 +3347,17 @@ export default function ShowScreen() {
                   hasEpisodeRatingStats) && (
                   <View className="mt-4 flex-row flex-wrap items-center gap-2.5">
                     {sheetImdbLoading ? (
-                      <ShimmerBlock width={82} height={36} radius={999} />
+                      <ShimmerBlock width={76} height={18} radius={4} />
                     ) : sheetImdbRating !== null ? (
-                      <GlassSurface
-                        radius={999}
-                        variant="surface"
-                        fallbackColor="rgba(245,197,24,0.08)"
-                        borderColor="rgba(245,197,24,0.16)"
-                        contentStyle={{
-                          alignItems: "center",
-                          flexDirection: "row",
-                          gap: 6,
-                          paddingHorizontal: 12,
-                          paddingVertical: 8,
-                        }}
-                      >
+                      <View className="flex-row items-center gap-1.5">
                         <ImdbLogo height={13} />
                         <Text className="text-sm font-semibold" style={{ color: "#fcd34d" }}>
                           {sheetImdbRating.toFixed(1)}
                         </Text>
-                      </GlassSurface>
+                      </View>
                     ) : null}
                     {hasEpisodeRatingStats ? (
-                      <GlassSurface
-                        radius={999}
-                        variant="surface"
-                        fallbackColor="rgba(251,191,36,0.08)"
-                        borderColor="rgba(251,191,36,0.14)"
-                        contentStyle={{
-                          alignItems: "center",
-                          flexDirection: "row",
-                          gap: 5,
-                          paddingHorizontal: 12,
-                          paddingVertical: 8,
-                        }}
-                      >
+                      <View className="flex-row items-center gap-1.5">
                         <Ionicons name="star" size={12} color="#fbbf24" />
                         <Text className="text-sm font-semibold" style={{ color: "#fcd34d" }}>
                           {episodeStats.averageRating.toFixed(1)}
@@ -4168,35 +3365,21 @@ export default function ShowScreen() {
                         <Text className="text-xs text-text-tertiary">
                           ({episodeStats.reviewCount ?? episodeStats.count})
                         </Text>
-                      </GlassSurface>
+                      </View>
                     ) : null}
                   </View>
                 )}
 
                 {/* Action row: watched + log */}
                 {isAuthenticated && (
-                  <View className="mt-4 flex-row items-center gap-3">
-                    {/* Watched toggle */}
-                    <GlassPressable
+                  <View className="mt-5 flex-row flex-wrap items-center gap-5">
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityState={{ disabled: !sheetIsAvailable, selected: sheetIsWatched }}
+                      accessibilityLabel={sheetIsAvailable ? (sheetIsWatched ? "Unmark episode watched" : "Mark episode watched") : "Episode not yet available"}
                       disabled={!sheetIsAvailable}
-                      radius={999}
-                      variant="surface"
-                      fallbackColor={
-                        sheetIsWatched
-                          ? accent.rgba(500, 0.15)
-                          : "rgba(255,255,255,0.05)"
-                      }
-                      borderColor={
-                        sheetIsWatched ? accent.rgba(500, 0.28) : "rgba(255,255,255,0.08)"
-                      }
-                      surfaceStyle={{ opacity: sheetIsAvailable ? 1 : 0.5 }}
-                      contentStyle={{
-                        alignItems: "center",
-                        flexDirection: "row",
-                        gap: 8,
-                        paddingHorizontal: 16,
-                        paddingVertical: 10,
-                      }}
+                      className="min-h-[46px] flex-row items-center justify-center gap-2 rounded-full px-5 py-2 active:opacity-70 hover:opacity-80"
+                      style={{ backgroundColor: sheetIsWatched ? accent.rgba(500, 0.15) : sheetIsAvailable ? "#F1F3F7" : "#1C2028" }}
                       onPress={() => {
                         if (!sheetIsAvailable) return;
                         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
@@ -4212,11 +3395,11 @@ export default function ShowScreen() {
                       <Ionicons
                         name={sheetIsWatched ? "checkmark-circle" : "checkmark-circle-outline"}
                         size={18}
-                        color={sheetIsWatched ? accent.ramp[400] : "#6B7280"}
+                        color={sheetIsWatched ? accent.ramp[400] : sheetIsAvailable ? "#0D0F14" : "#9BA1B0"}
                       />
                       <Text
-                        className="text-sm font-semibold"
-                        style={{ color: sheetIsWatched ? accent.ramp[300] : "#9BA1B0" }}
+                        className="shrink text-center text-[15px] font-semibold"
+                        style={{ color: sheetIsWatched ? accent.ramp[300] : sheetIsAvailable ? "#0D0F14" : "#9BA1B0" }}
                       >
                         {sheetIsWatched
                           ? "Watched"
@@ -4226,23 +3409,12 @@ export default function ShowScreen() {
                               ? `Airs ${formatAirDate(selectedEpisode.episode.airDate)}`
                               : "Not yet available"}
                       </Text>
-                    </GlassPressable>
-
-                    {/* Log a viewing (rewatch, backdate, rate the viewing) */}
+                    </Pressable>
                     {sheetIsAvailable ? (
-                      <GlassPressable
+                      <Pressable
+                        accessibilityRole="button"
                         accessibilityLabel={sheetIsWatched ? "Log a rewatch" : "Log with details"}
-                        radius={999}
-                        variant="surface"
-                        fallbackColor={accent.rgba(500, 0.1)}
-                        borderColor={accent.rgba(500, 0.22)}
-                        contentStyle={{
-                          alignItems: "center",
-                          flexDirection: "row",
-                          gap: 8,
-                          paddingHorizontal: 16,
-                          paddingVertical: 10,
-                        }}
+                        className="min-h-[46px] min-w-[52px] flex-row items-center gap-2 active:opacity-60 hover:opacity-75"
                         onPress={() => {
                           Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
                           openLogSheetForEpisode(
@@ -4255,7 +3427,7 @@ export default function ShowScreen() {
                         <Text className="text-sm font-semibold" style={{ color: accent.ramp[300] }}>
                           Log
                         </Text>
-                      </GlassPressable>
+                      </Pressable>
                     ) : null}
 
                   </View>
@@ -4271,20 +3443,15 @@ export default function ShowScreen() {
                   </Text>
                 ) : null}
 
-                {/* ─── Your activity: rating, review, and viewings in one card ─── */}
                 {isAuthenticated && (sheetIsAvailable || sheetEpLogs.length > 0) && (
-                  <GlassSurface
-                    radius={18}
-                    variant="surface"
-                    fallbackColor="rgba(22,26,34,0.66)"
-                    style={{ marginTop: 24 }}
-                    contentStyle={{ padding: 16 }}
+                  <View
+                    className="mt-6 border-t border-dark-border/70 pt-5"
                     onLayout={(e) => {
-                      reviewCardYRef.current = e.nativeEvent.layout.y;
+                      activityYRef.current = e.nativeEvent.layout.y;
                     }}
                   >
                     <View className="flex-row items-center justify-between">
-                      <Text className="text-xs font-semibold uppercase text-text-tertiary" style={{ letterSpacing: 1.2 }}>
+                      <Text accessibilityRole="header" className="text-[19px] font-bold tracking-tight text-text-primary">
                         Your activity
                       </Text>
                       {myEpRating > 0 && (
@@ -4354,30 +3521,26 @@ export default function ShowScreen() {
                       <View className="mt-3">
                         {episodeReviewExpanded ? (
                           <View>
-                            <GlassSurface
-                              radius={12}
-                              variant="surface"
-                              fallbackColor="rgba(255,255,255,0.05)"
-                              contentStyle={{ minHeight: 80 }}
-                            >
+                            <View className="border-b border-dark-border">
                               <TextInput
                                 value={episodeReviewText}
                                 onChangeText={setEpisodeReviewText}
                                 placeholder="What did you think of this episode?"
-                                placeholderTextColor="#5A6070"
+                                placeholderTextColor="#8993A6"
                                 multiline
                                 autoFocus
                                 onFocus={revealReviewInput}
-                                className="text-sm text-text-primary"
+                                accessibilityLabel="Episode review"
+                                className="text-[17px] text-text-primary"
                                 style={{
-                                  minHeight: 80,
-                                  paddingHorizontal: 12,
+                                  minHeight: 112,
+                                  lineHeight: 25,
                                   paddingVertical: 10,
                                   textAlignVertical: "top",
                                 }}
                                 maxLength={5000}
                               />
-                            </GlassSurface>
+                            </View>
                             <View className="mt-2 flex-row items-center gap-4">
                               {myEpReviewText ? (
                                 <Pressable
@@ -4473,7 +3636,7 @@ export default function ShowScreen() {
                               {myEpReviewText}
                             </Text>
                             <View className="mt-1.5 flex-row items-center gap-1">
-                              <Ionicons name="pencil-outline" size={11} color="#5A6070" />
+                              <Ionicons name="pencil-outline" size={11} color="#8993A6" />
                               <Text className="text-[11px] text-text-tertiary">Tap to edit</Text>
                             </View>
                           </GlassPressable>
@@ -4539,7 +3702,7 @@ export default function ShowScreen() {
                               <Ionicons
                                 name={log.isRewatch ? "repeat" : "checkmark-circle-outline"}
                                 size={16}
-                                color={log.isRewatch ? accent.ramp[400] : "#5A6070"}
+                                color={log.isRewatch ? accent.ramp[400] : "#8993A6"}
                               />
                               <View className="min-w-0 flex-1">
                                 <Text className="text-[14px] font-medium text-text-primary">
@@ -4571,7 +3734,7 @@ export default function ShowScreen() {
                         </View>
                       </View>
                     )}
-                  </GlassSurface>
+                  </View>
                 )}
 
                 {/* ─── Friends who watched this ─── */}
@@ -4857,6 +4020,14 @@ export default function ShowScreen() {
 
       <CatchUpSheet
         visible={catchupVisible}
+        posterUrl={show?.posterUrl}
+        seasons={seasonsWithEpisodes}
+        onResume={async (ref) => {
+          const details = await loadSeasonDetails(ref.seasonNumber).catch(() => null);
+          const episode = details?.episodes?.find((e: any) => e.episodeNumber === ref.episodeNumber);
+          if (episode) handleSelectEpisode(details?.name ?? "Season " + ref.seasonNumber, ref.seasonNumber, episode);
+          else notifyError("Episode unavailable", "Try opening it from the season guide.");
+        }}
         onClose={() => setCatchupVisible(false)}
         showId={showId as string}
         showTitle={show?.title ?? "This show"}
@@ -4974,80 +4145,60 @@ function EpisodeReviewRow({ item, isLast }: { item: any; isLast: boolean }) {
             }
       }
     >
-      <LinkPressable
-        href={`/review/${review._id}`}
-        onPress={() => {
-          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-        }}
-        accessibilityRole="button"
-        accessibilityLabel={`Review by ${label}, ${review.rating} out of 5 stars`}
-        className="min-w-0 flex-1 flex-row gap-3 py-3 web:transition-opacity active:opacity-80 hover:opacity-80"
-      >
-        <Avatar uri={item.authorAvatarUrl} label={label} size={32} />
-        <View className="min-w-0 flex-1">
-          <View className="flex-row items-center gap-1.5">
-            <Text
-              className="shrink text-[13px] font-semibold text-text-primary"
-              numberOfLines={1}
-            >
-              {label}
-            </Text>
-            <View className="flex-row items-center gap-0.5">
-              {Array.from({ length: 5 }, (_, i) => (
-                <Ionicons
-                  key={i}
-                  name={i < Math.round(review.rating) ? "star" : "star-outline"}
-                  size={11}
-                  color={i < Math.round(review.rating) ? "#fbbf24" : "#3b3f4a"}
-                />
-              ))}
-            </View>
-            {review.createdAt ? (
-              <Text className="text-[11px] text-text-tertiary">
-                {formatRelativeTime(review.createdAt)}
-              </Text>
-            ) : null}
-          </View>
-          {review.reviewText ? (
-            <View className="mt-0.5">
-              <SpoilerShield active={Boolean(review.spoiler)}>
-                <Text
-                  className="text-sm leading-5 text-text-secondary"
-                  numberOfLines={4}
-                >
-                  {review.reviewText}
-                </Text>
-              </SpoilerShield>
-            </View>
-          ) : null}
-        </View>
-      </LinkPressable>
-      <EpisodeReviewLike
-        reviewId={review._id}
-        likeCount={item.likeCount ?? 0}
-        likedByViewer={Boolean(item.likedByViewer)}
-      />
+      <View className="flex-1">
+        <ReviewRowCompact id={review._id} rating={review.rating} authorName={label}
+          authorAvatarUrl={item.authorAvatarUrl} createdAt={review.createdAt}
+          reviewText={review.reviewText} spoiler={review.spoiler} />
+      </View>
+      {!review._id.startsWith("optimistic:") && (
+        <EpisodeReviewLike reviewId={review._id} likeCount={item.likeCount ?? 0}
+          likedByViewer={Boolean(item.likedByViewer)} />
+      )}
     </View>
   );
 }
 
-function GlanceItem({
-  label,
-  value,
-  border,
-}: {
+function ShowAction({ title, label, icon, active, onPress, onPressIn }: {
+  title: string;
   label: string;
-  value: string;
-  border?: boolean;
+  icon: React.ComponentProps<typeof Ionicons>["name"];
+  active?: boolean;
+  onPress: () => void;
+  onPressIn?: () => void;
 }) {
+  const accent = useAccent();
   return (
-    <View
-      className={`flex-1 items-center py-4 ${
-        border ? "border-r border-dark-border" : ""
-      }`}
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      onPressIn={onPressIn}
+      onPress={() => { void Haptics.selectionAsync(); onPress(); }}
+      className="min-h-[56px] flex-1 items-center justify-center gap-1 py-2 active:opacity-60 hover:opacity-75"
     >
-      <Text className="text-lg font-bold text-text-primary">{value}</Text>
-      <Text className="mt-1 text-xs text-text-tertiary">{label}</Text>
+      <Ionicons name={icon} size={22} color={active ? accent.ramp[400] : "#F1F3F7"} accessible={false} />
+      <Text className="text-center text-[13px] font-medium text-text-secondary">{title}</Text>
+    </Pressable>
+  );
+}
+
+function ShowOverview({ text }: { text: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const canExpand = text.length > 175;
+  const summary = canExpand && !expanded
+    ? text.slice(0, 174).replace(/\s+\S*$/, "").trimEnd() + "…"
+    : text;
+  return (
+    <View className="mt-3">
+      <Text selectable className="text-[15px] leading-[22px] text-text-secondary">
+        {summary}
+      </Text>
+      {canExpand && (
+        <Pressable accessibilityRole="button" accessibilityState={{ expanded }}
+          onPress={() => setExpanded((open) => !open)}
+          className="min-h-[44px] self-start justify-center pr-4 active:opacity-60">
+          <Text className="text-sm font-semibold text-brand-400">{expanded ? "Show less" : "Read more"}</Text>
+        </Pressable>
+      )}
     </View>
   );
 }
@@ -5056,7 +4207,7 @@ function DetailRow({ label, value }: { label: string; value: string }) {
   return (
     <View className="flex-row items-center border-b border-dark-border/50 py-3">
       <Text className="w-28 text-sm text-text-tertiary">{label}</Text>
-      <Text className="flex-1 text-sm font-medium text-text-primary">{value}</Text>
+      <Text className="flex-1 text-right text-sm font-medium leading-5 text-text-primary">{value}</Text>
     </View>
   );
 }

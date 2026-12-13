@@ -24,7 +24,7 @@ describe("HomeSectionHeader", () => {
     expect(screen.queryByText("02")).toBeNull();
     expect(screen.queryByText("Curated")).toBeNull();
     expect(screen.getByText("Today's edit").props.className).toContain(
-      "text-[17px] font-bold leading-[22px]",
+      "text-[22px] font-bold leading-[28px]",
     );
     expect(
       screen.getByLabelText(
