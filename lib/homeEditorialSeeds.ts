@@ -1,3 +1,5 @@
+import { snapshot } from "./homeEditorialSnapshot";
+
 export type HomeEditorialSeedGroup = "newOrBack" | "quality" | "quick";
 export type HomeEditorialProviderKey =
   | "netflix"
@@ -16,7 +18,7 @@ export type HomeEditorialPlatformKey =
   | "adult_swim"
   | "history";
 
-export const HOME_EDITORIAL_SEED_VALID_THROUGH_DATES: Record<
+const HOME_EDITORIAL_SEED_VALID_THROUGH_DATES: Record<
   HomeEditorialSeedGroup,
   string
 > = {
@@ -25,7 +27,10 @@ export const HOME_EDITORIAL_SEED_VALID_THROUGH_DATES: Record<
   quick: "2026-08-31",
 };
 
+type OfficialSourceId = `official_${typeof snapshot.rows[number]["externalId"]}`;
 export type HomeEditorialResearchSourceId =
+  | typeof snapshot.sourceId
+  | OfficialSourceId
   | "tmdb_live_catalog"
   | "rotten_tomatoes_may_anticipated"
   | "rotten_tomatoes_premiere_calendar"
@@ -135,6 +140,14 @@ export const HOME_EDITORIAL_RESEARCH_SOURCES: Record<
   HomeEditorialResearchSourceId,
   HomeEditorialResearchSource
 > = {
+  [snapshot.sourceId]: {
+    checkedAt: snapshot.checkedAt,
+    label: "JustWatch US daily TV chart",
+    url: snapshot.url,
+  },
+  ...Object.fromEntries(snapshot.rows.map(({ title, externalId, url }) => [
+    `official_${externalId}`, { label: title, checkedAt: snapshot.checkedAt, url },
+  ])) as Record<OfficialSourceId, HomeEditorialResearchSource>,
   tmdb_live_catalog: {
     label: "TMDB live catalog payload",
     url: "https://www.themoviedb.org/tv",
@@ -1908,6 +1921,7 @@ const DAILY_CHART_REFRESH_WARNING_DAYS = 2;
 const NONFICTION_TV_GENRE_IDS = new Set([99, 10763, 10764, 10767]);
 
 export const HOME_EDITORIAL_DEMAND_SOURCE_IDS: HomeEditorialResearchSourceId[] = [
+  snapshot.sourceId,
   "rotten_tomatoes_may_anticipated",
   "rotten_tomatoes_premiere_calendar",
   "axios_may_streaming",
@@ -1960,6 +1974,7 @@ const HOME_EDITORIAL_DEMAND_SOURCE_ID_SET = new Set(
 const HOME_EDITORIAL_DEMAND_SOURCE_WEIGHTS: Partial<
   Record<HomeEditorialResearchSourceId, number>
 > = {
+  [snapshot.sourceId]: 40,
   justwatch_us_daily_streaming_charts_jul2: 40,
   justwatch_us_daily_streaming_charts_jun1: 38,
   justwatch_us_daily_streaming_charts_may31: 36,
@@ -2004,7 +2019,7 @@ const HOME_EDITORIAL_DEMAND_SOURCE_WEIGHTS: Partial<
   rotten_tomatoes_premiere_calendar: 8,
 };
 
-export const HOME_EDITORIAL_JUSTWATCH_DAILY_TV_CHART = {
+const HOME_EDITORIAL_JUSTWATCH_DAILY_TV_CHART = {
   country: "US",
   period: "daily",
   checkedAt: "2026-07-02",
@@ -2050,7 +2065,7 @@ export const HOME_EDITORIAL_JUSTWATCH_DAILY_TV_CHART = {
   ],
 } as const;
 
-export const HOME_EDITORIAL_JUSTWATCH_DAILY_TV_CHART_TITLES =
+const HOME_EDITORIAL_JUSTWATCH_DAILY_TV_CHART_TITLES =
   HOME_EDITORIAL_JUSTWATCH_DAILY_TV_CHART.titles;
 const HOME_EDITORIAL_JUSTWATCH_DAILY_TV_CHART_BOOST_BASE = 60;
 const HOME_EDITORIAL_JUSTWATCH_DAILY_TV_CHART_RANK_STEP = 4;
@@ -2061,11 +2076,11 @@ const HOME_EDITORIAL_JUSTWATCH_DAILY_TV_CHART_RANK_BY_TITLE = new Map(
   ]),
 );
 
-function getHomeEditorialAcceptedDailyChartTitles() {
+function getHomeEditorialAcceptedDailyChartTitles(chart: Edition["chart"]) {
   return [
     ...new Set([
-      ...HOME_EDITORIAL_JUSTWATCH_DAILY_TV_CHART.titles,
-      ...HOME_EDITORIAL_JUSTWATCH_DAILY_TV_CHART.alternateTitleOrders.flat(),
+      ...chart.titles,
+      ...chart.alternateTitleOrders.flat(),
     ]),
   ];
 }
@@ -2721,6 +2736,90 @@ const HOME_EDITORIAL_SEED_PROVENANCE: Record<string, HomeEditorialSeedProvenance
   },
 };
 
+// Preserve historical audits and scoring when replaying a previous day.
+// All live lookups, availability, expiry and audit paths select one edition
+// by timestamp. Never overlay a returning show's new evidence on an old chart.
+type Edition = {
+  groups: typeof HOME_EDITORIAL_SEED_TITLES;
+  through: typeof HOME_EDITORIAL_SEED_VALID_THROUGH_DATES;
+  items: typeof HOME_EDITORIAL_SEED_ITEMS;
+  providers: typeof HOME_EDITORIAL_PROVIDER_SEED_TITLES;
+  platforms: typeof HOME_EDITORIAL_PLATFORM_BY_TITLE;
+  windows: typeof HOME_EDITORIAL_SEED_WINDOWS;
+  provenance: typeof HOME_EDITORIAL_SEED_PROVENANCE;
+  official: typeof HOME_EDITORIAL_OFFICIAL_SOURCE_BY_TITLE;
+  chart: {
+    sourceId: HomeEditorialResearchSourceId;
+    checkedAt: string;
+    titles: readonly string[];
+    alternateTitleOrders: readonly (readonly string[])[];
+    maxAgeDays: number;
+  };
+  ranks: Map<string, number>;
+};
+
+const archive: Edition = {
+  groups: HOME_EDITORIAL_SEED_TITLES,
+  through: HOME_EDITORIAL_SEED_VALID_THROUGH_DATES,
+  items: HOME_EDITORIAL_SEED_ITEMS,
+  providers: HOME_EDITORIAL_PROVIDER_SEED_TITLES,
+  platforms: HOME_EDITORIAL_PLATFORM_BY_TITLE,
+  windows: HOME_EDITORIAL_SEED_WINDOWS,
+  provenance: HOME_EDITORIAL_SEED_PROVENANCE,
+  official: HOME_EDITORIAL_OFFICIAL_SOURCE_BY_TITLE,
+  chart: HOME_EDITORIAL_JUSTWATCH_DAILY_TV_CHART,
+  ranks: HOME_EDITORIAL_JUSTWATCH_DAILY_TV_CHART_RANK_BY_TITLE,
+};
+const editionStart = Date.parse(snapshot.checkedAt);
+
+function buildEdition(): Edition {
+  const { checkedAt, maxAgeDays, sourceId, rows } = snapshot;
+  const validThrough = new Date(editionStart + maxAgeDays * SEED_DAY_MS).toISOString().slice(0, 10);
+  const edition: Edition = {
+    groups: { newOrBack: [], quality: [], quick: [] },
+    through: { newOrBack: validThrough, quick: validThrough, quality: validThrough },
+    items: {}, platforms: {}, windows: {}, provenance: {}, official: {},
+    providers: { netflix: [], apple_tv: [], max: [], disney_plus: [], hulu: [],
+      peacock: [], prime_video: [], paramount_plus: [], mgm_plus: [] },
+    chart: { checkedAt, sourceId, maxAgeDays, titles: rows.map((row) => row.title), alternateTitleOrders: [] },
+    ranks: new Map(),
+  };
+  rows.forEach(({ platform, group, url: _url, ...item }, index) => {
+    const { title, externalId } = item;
+    const official: OfficialSourceId = `official_${externalId}`;
+    edition.groups[group].push(title);
+    edition.providers[platform].push(title);
+    edition.platforms[title] = platform;
+    edition.windows[title] = { validFrom: checkedAt, validThrough };
+    edition.official[title] = official;
+    edition.ranks.set(title.toLowerCase().replace(/\s+/g, " "), index + 1);
+    edition.items[title] = {
+      ...item, genreIds: [...item.genreIds], editorialTier: "verified_current",
+      homeSignal: `JustWatch chart · ${checkedAt}`,
+    };
+    edition.provenance[title] = {
+      researchedAt: checkedAt,
+      rationale: "current_demand",
+      sourceIds: [sourceId, official],
+      note: `US daily TV chart position ${index + 1} on ${checkedAt}`,
+    };
+  });
+  return edition;
+}
+
+const latest = buildEdition();
+function editionAt(now: Date | string | number) {
+  return toSeedTimestamp(now) >= editionStart ? latest : archive;
+}
+
+export function getHomeEditorialDailyChart(now: Date | string | number) {
+  return editionAt(now).chart;
+}
+
+export function getHomeEditorialValidThrough(now: Date | string | number) {
+  return editionAt(now).through;
+}
+
 function toSeedTimestamp(value: Date | string | number) {
   if (value instanceof Date) {
     return value.getTime();
@@ -2778,7 +2877,7 @@ function isSeedTitleActive(
   if (!Number.isFinite(current)) {
     return false;
   }
-  const window = HOME_EDITORIAL_SEED_WINDOWS[title];
+  const window = editionAt(now).windows[title];
   if (!window) {
     return true;
   }
@@ -2827,7 +2926,7 @@ export function isHomeEditorialSeedGroupFresh(
   group: HomeEditorialSeedGroup,
   now: Date | string | number = new Date(),
 ) {
-  const validThroughDate = HOME_EDITORIAL_SEED_VALID_THROUGH_DATES[group];
+  const validThroughDate = getHomeEditorialValidThrough(now)[group];
   const validThrough = getCachedEndOfDayTimestamp(validThroughDate);
   const current = toSeedTimestamp(now);
   if (!Number.isFinite(validThrough) || !Number.isFinite(current)) {
@@ -2845,36 +2944,26 @@ export function getHomeEditorialSeedTitles(
   }
   return rotateSeedTitles(
     group,
-    HOME_EDITORIAL_SEED_TITLES[group].filter((title) =>
+    editionAt(now).groups[group].filter((title) =>
       isSeedTitleActive(title, now),
     ),
     now,
   );
 }
 
-export function getHomeEditorialSeedProvenance(title: string) {
-  const provenance = HOME_EDITORIAL_SEED_PROVENANCE[title];
+export function getHomeEditorialSeedProvenance(
+  title: string, now: Date | string | number = new Date(),
+) {
+  const provenance = editionAt(now).provenance[title];
   if (!provenance) return null;
   return { ...provenance, sourceIds: [...provenance.sourceIds] };
 }
 
-// Lazy index over the static seed catalog so title lookups avoid a
-// normalizing scan of every seed title per call.
-let seedTitleByNormalizedTitle: Map<string, string> | null = null;
-
-function getSeedTitleByNormalizedTitle(titleKey: string) {
-  if (!seedTitleByNormalizedTitle) {
-    const index = new Map<string, string>();
-    Object.keys(HOME_EDITORIAL_SEED_ITEMS).forEach((candidate) => {
-      const candidateKey = candidate.toLowerCase().replace(/\s+/g, " ");
-      if (!index.has(candidateKey)) {
-        index.set(candidateKey, candidate);
-      }
-    });
-    seedTitleByNormalizedTitle = index;
-  }
-  return seedTitleByNormalizedTitle.get(titleKey) ?? null;
-}
+const seedTitleByNormalizedTitle = new Map(
+  [...Object.keys(archive.items), ...Object.keys(latest.items)].map((title) => [
+    title.toLowerCase().replace(/\s+/g, " "), title,
+  ]),
+);
 
 function getActiveFreshGroupSeedTitle(
   title: string | null | undefined,
@@ -2882,12 +2971,12 @@ function getActiveFreshGroupSeedTitle(
 ) {
   const titleKey = title?.trim().toLowerCase().replace(/\s+/g, " ");
   if (!titleKey) return null;
-  const seedTitle = getSeedTitleByNormalizedTitle(titleKey);
+  const seedTitle = seedTitleByNormalizedTitle.get(titleKey);
   if (!seedTitle || !isSeedTitleActive(seedTitle, now)) return null;
 
-  const inFreshGroup = (Object.keys(HOME_EDITORIAL_SEED_TITLES) as HomeEditorialSeedGroup[]).some(
+  const inFreshGroup = (Object.keys(editionAt(now).groups) as HomeEditorialSeedGroup[]).some(
     (group) =>
-      HOME_EDITORIAL_SEED_TITLES[group].includes(seedTitle) &&
+      editionAt(now).groups[group].includes(seedTitle) &&
       isHomeEditorialSeedGroupFresh(group, now),
   );
   return inFreshGroup ? seedTitle : null;
@@ -2900,7 +2989,7 @@ export function getHomeEditorialSeedItemByTitle(
   const seedTitle = getActiveFreshGroupSeedTitle(title, now);
   if (!seedTitle) return null;
 
-  const item = HOME_EDITORIAL_SEED_ITEMS[seedTitle];
+  const item = editionAt(now).items[seedTitle];
   return item ? { ...item, genreIds: [...item.genreIds] } : null;
 }
 
@@ -2911,7 +3000,7 @@ export function getHomeEditorialPlatformKeyByTitle(
   const seedTitle = getActiveFreshGroupSeedTitle(title, now);
   if (!seedTitle) return null;
 
-  return HOME_EDITORIAL_PLATFORM_BY_TITLE[seedTitle] ?? null;
+  return editionAt(now).platforms[seedTitle] ?? null;
 }
 
 export function getHomeEditorialSeedItems(
@@ -2919,7 +3008,7 @@ export function getHomeEditorialSeedItems(
   now: Date | string | number = new Date(),
 ) {
   return getHomeEditorialSeedTitles(group, now).flatMap((title) => {
-    const item = HOME_EDITORIAL_SEED_ITEMS[title];
+    const item = editionAt(now).items[title];
     return item ? [{ ...item, genreIds: [...item.genreIds] }] : [];
   });
 }
@@ -2928,15 +3017,10 @@ export function getHomeEditorialProviderSeedItems(
   providerKey: HomeEditorialProviderKey,
   now: Date | string | number = new Date(),
 ) {
-  const activeTitles = new Set(
-    (Object.keys(HOME_EDITORIAL_SEED_TITLES) as HomeEditorialSeedGroup[]).flatMap(
-      (group) => getHomeEditorialSeedTitles(group, now),
-    ),
-  );
-
-  return HOME_EDITORIAL_PROVIDER_SEED_TITLES[providerKey].flatMap((title) => {
-    if (!activeTitles.has(title)) return [];
-    const item = HOME_EDITORIAL_SEED_ITEMS[title];
+  const edition = editionAt(now);
+  return edition.providers[providerKey].flatMap((title) => {
+    if (!getActiveFreshGroupSeedTitle(title, now)) return [];
+    const item = edition.items[title];
     return item ? [{ ...item, genreIds: [...item.genreIds] }] : [];
   });
 }
@@ -2946,8 +3030,8 @@ export function getHomeEditorialSeedEntries(
   now: Date | string | number = new Date(),
 ) {
   return getHomeEditorialSeedTitles(group, now).flatMap((title) => {
-    const item = HOME_EDITORIAL_SEED_ITEMS[title];
-    const provenance = getHomeEditorialSeedProvenance(title);
+    const item = editionAt(now).items[title];
+    const provenance = getHomeEditorialSeedProvenance(title, now);
     return item && provenance
       ? [{ title, item: { ...item, genreIds: [...item.genreIds] }, provenance }]
       : [];
@@ -2968,18 +3052,19 @@ export function getHomeEditorialDailyChartRank(
   title: string | null | undefined,
   now?: Date | string | number,
 ) {
-  // Historical audits inspect the pinned chart without a clock. Live
+  // An unclocked lookup inspects the latest pinned chart. Live
   // labels claiming a rank "today" require a same-day snapshot.
-  if (now !== undefined && getSeedDay(now) !== getSeedDay(HOME_EDITORIAL_JUSTWATCH_DAILY_TV_CHART.checkedAt)) {
+  const edition = now === undefined ? latest : editionAt(now);
+  if (now !== undefined && getSeedDay(now) !== getSeedDay(edition.chart.checkedAt)) {
     return null;
   }
   const titleKey = title?.trim().toLowerCase().replace(/\s+/g, " ");
   if (!titleKey) return null;
-  return HOME_EDITORIAL_JUSTWATCH_DAILY_TV_CHART_RANK_BY_TITLE.get(titleKey) ?? null;
+  return edition.ranks.get(titleKey) ?? null;
 }
 
-function getHomeEditorialChartPositionBoost(title: string) {
-  const dailyRank = getHomeEditorialDailyChartRank(title);
+function getHomeEditorialChartPositionBoost(title: string, edition: Edition) {
+  const dailyRank = getHomeEditorialDailyChartRank(title, edition.chart.checkedAt);
   if (dailyRank !== null) {
     return Math.max(
       0,
@@ -2994,9 +3079,9 @@ function getHomeEditorialChartPositionBoost(title: string) {
 // computed once and memoized for the rest of the session.
 const demandConfidenceScoreCache = new Map<string, number>();
 
-function computeHomeEditorialDemandConfidenceScore(title: string) {
-  const provenance = HOME_EDITORIAL_SEED_PROVENANCE[title];
-  const item = HOME_EDITORIAL_SEED_ITEMS[title];
+function computeHomeEditorialDemandConfidenceScore(title: string, edition: Edition) {
+  const provenance = edition.provenance[title];
+  const item = edition.items[title];
   if (!provenance || !item) return 0;
 
   const sourceScore = provenance.sourceIds.reduce((total, sourceId) => {
@@ -3005,23 +3090,26 @@ function computeHomeEditorialDemandConfidenceScore(title: string) {
     }
     return total + (HOME_EDITORIAL_DEMAND_SOURCE_ID_SET.has(sourceId) ? 6 : 0);
   }, 0);
-  const officialSourceId = HOME_EDITORIAL_OFFICIAL_SOURCE_BY_TITLE[title];
+  const officialSourceId = edition.official[title];
   const officialScore =
     officialSourceId && provenance.sourceIds.includes(officialSourceId) ? 10 : 0;
   const currentScore = provenance.rationale === "current_demand" ? 24 : 0;
   const signalScore =
     item.editorialTier === "verified_current" && item.homeSignal?.trim() ? 12 : 0;
-  const chartPositionScore = getHomeEditorialChartPositionBoost(title);
+  const chartPositionScore = getHomeEditorialChartPositionBoost(title, edition);
 
   return sourceScore + officialScore + currentScore + signalScore + chartPositionScore;
 }
 
 export function getHomeEditorialDemandConfidenceScore(title: string, now?: Date | string | number) {
   if (now !== undefined && !getActiveFreshGroupSeedTitle(title, now)) return 0;
-  let score = demandConfidenceScoreCache.get(title);
+  const edition = now === undefined ? latest : editionAt(now);
+  const key = edition.chart.sourceId + ":" + title;
+  if (!Object.prototype.hasOwnProperty.call(edition.items, title)) return 0;
+  let score = demandConfidenceScoreCache.get(key);
   if (score === undefined) {
-    score = computeHomeEditorialDemandConfidenceScore(title);
-    demandConfidenceScoreCache.set(title, score);
+    score = computeHomeEditorialDemandConfidenceScore(title, edition);
+    demandConfidenceScoreCache.set(key, score);
   }
   return score;
 }
@@ -3032,7 +3120,7 @@ export function getHomeEditorialSeedEntriesByRationale(
 ) {
   const entriesByTitle = new Map<string, ReturnType<typeof getHomeEditorialSeedEntries>[number]>();
 
-  (Object.keys(HOME_EDITORIAL_SEED_TITLES) as HomeEditorialSeedGroup[]).forEach((group) => {
+  (Object.keys(editionAt(now).groups) as HomeEditorialSeedGroup[]).forEach((group) => {
     getHomeEditorialSeedEntries(group, now).forEach((entry) => {
       if (entry.provenance.rationale !== rationale) return;
       if (!entriesByTitle.has(entry.title)) {
@@ -3044,7 +3132,7 @@ export function getHomeEditorialSeedEntriesByRationale(
   return [...entriesByTitle.values()]
     .map((entry) => ({
       entry,
-      confidence: getHomeEditorialDemandConfidenceScore(entry.title),
+      confidence: getHomeEditorialDemandConfidenceScore(entry.title, now),
     }))
     .sort((left, right) => {
       const confidenceDelta = right.confidence - left.confidence;
@@ -3063,6 +3151,7 @@ export function getHomeEditorialCurrentDemandSeedItems(
 }
 
 function getCurrentDemandCoverageFindings(
+  now: number,
   activeCurrentDemandTitles: Map<string, HomeEditorialSeedItem>,
 ) {
   const platformCounts = new Map<HomeEditorialPlatformKey, number>();
@@ -3070,7 +3159,7 @@ function getCurrentDemandCoverageFindings(
   let nonfictionCount = 0;
 
   activeCurrentDemandTitles.forEach((item, title) => {
-    const platform = HOME_EDITORIAL_PLATFORM_BY_TITLE[title];
+    const platform = editionAt(now).platforms[title];
     if (platform) {
       platformCounts.set(platform, (platformCounts.get(platform) ?? 0) + 1);
     }
@@ -3141,11 +3230,11 @@ function getCurrentDemandCoverageFindings(
 function getActiveCurrentDemandTitlesAt(now: number) {
   const activeCurrentDemandTitles = new Map<string, HomeEditorialSeedItem>();
 
-  (Object.keys(HOME_EDITORIAL_SEED_TITLES) as HomeEditorialSeedGroup[]).forEach(
+  (Object.keys(editionAt(now).groups) as HomeEditorialSeedGroup[]).forEach(
     (group) => {
-      HOME_EDITORIAL_SEED_TITLES[group].forEach((title) => {
-        const item = HOME_EDITORIAL_SEED_ITEMS[title];
-        const provenance = HOME_EDITORIAL_SEED_PROVENANCE[title];
+      editionAt(now).groups[group].forEach((title) => {
+        const item = editionAt(now).items[title];
+        const provenance = editionAt(now).provenance[title];
         if (!item || provenance?.rationale !== "current_demand") return;
         if (!isSeedTitleActive(title, now)) return;
         activeCurrentDemandTitles.set(title, item);
@@ -3180,49 +3269,50 @@ function getDailyChartCoverageFindings(
   now: number,
   activeCurrentDemandTitles: Map<string, HomeEditorialSeedItem>,
 ) {
+  const edition = editionAt(now);
   const findings: HomeEditorialSeedAuditFinding[] = [];
   const checkedAt = getStartOfUtcDayTimestamp(
-    getStartOfDayTimestamp(HOME_EDITORIAL_JUSTWATCH_DAILY_TV_CHART.checkedAt),
+    getStartOfDayTimestamp(edition.chart.checkedAt),
   );
   const currentDay = getStartOfUtcDayTimestamp(now);
   if (!Number.isFinite(checkedAt) || !Number.isFinite(currentDay)) {
     findings.push({
       issue: "daily_chart_snapshot_stale",
-      sourceId: HOME_EDITORIAL_JUSTWATCH_DAILY_TV_CHART.sourceId,
+      sourceId: edition.chart.sourceId,
       detail: "Current-demand daily chart snapshot has an invalid checkedAt date",
     });
     return findings;
   }
 
   const chartAgeDays = Math.floor((currentDay - checkedAt) / SEED_DAY_MS);
-  if (chartAgeDays > HOME_EDITORIAL_JUSTWATCH_DAILY_TV_CHART.maxAgeDays) {
+  if (chartAgeDays > edition.chart.maxAgeDays) {
     findings.push({
       issue: "daily_chart_snapshot_stale",
-      sourceId: HOME_EDITORIAL_JUSTWATCH_DAILY_TV_CHART.sourceId,
-      detail: `JustWatch daily chart snapshot is ${chartAgeDays} days old; refresh within ${HOME_EDITORIAL_JUSTWATCH_DAILY_TV_CHART.maxAgeDays} day(s)`,
+      sourceId: edition.chart.sourceId,
+      detail: `JustWatch daily chart snapshot is ${chartAgeDays} days old; refresh within ${edition.chart.maxAgeDays} day(s)`,
     });
     return findings;
   }
 
-  getHomeEditorialAcceptedDailyChartTitles().forEach((title) => {
+  getHomeEditorialAcceptedDailyChartTitles(edition.chart).forEach((title) => {
     if (!activeCurrentDemandTitles.has(title)) {
       findings.push({
         issue: "daily_chart_title_missing_seed",
         title,
-        sourceId: HOME_EDITORIAL_JUSTWATCH_DAILY_TV_CHART.sourceId,
+        sourceId: edition.chart.sourceId,
         detail: "Current JustWatch daily top-10 title must be active in current-demand seeds",
       });
       return;
     }
     if (
-      !HOME_EDITORIAL_SEED_PROVENANCE[title]?.sourceIds.includes(
-        HOME_EDITORIAL_JUSTWATCH_DAILY_TV_CHART.sourceId,
+      !edition.provenance[title]?.sourceIds.includes(
+        edition.chart.sourceId,
       )
     ) {
       findings.push({
         issue: "daily_chart_title_missing_source",
         title,
-        sourceId: HOME_EDITORIAL_JUSTWATCH_DAILY_TV_CHART.sourceId,
+        sourceId: edition.chart.sourceId,
         detail: "Current JustWatch daily top-10 title must cite the chart snapshot source",
       });
     }
@@ -3235,12 +3325,13 @@ function getDailyChartRefreshWarnings(
   now: number,
   chartFindings: HomeEditorialSeedAuditFinding[],
 ): HomeEditorialSeedAuditWarning[] {
+  const edition = editionAt(now);
   if (!Number.isFinite(now) || chartFindings.length > 0) {
     return [];
   }
 
   const checkedAt = getStartOfUtcDayTimestamp(
-    getStartOfDayTimestamp(HOME_EDITORIAL_JUSTWATCH_DAILY_TV_CHART.checkedAt),
+    getStartOfDayTimestamp(edition.chart.checkedAt),
   );
   const currentDay = getStartOfUtcDayTimestamp(now);
   if (!Number.isFinite(checkedAt) || !Number.isFinite(currentDay)) {
@@ -3249,7 +3340,7 @@ function getDailyChartRefreshWarnings(
 
   const staleAt =
     checkedAt +
-    (HOME_EDITORIAL_JUSTWATCH_DAILY_TV_CHART.maxAgeDays + 1) * SEED_DAY_MS;
+    (edition.chart.maxAgeDays + 1) * SEED_DAY_MS;
   const daysUntilStale = Math.floor((staleAt - currentDay) / SEED_DAY_MS);
   if (
     daysUntilStale < 0 ||
@@ -3263,16 +3354,16 @@ function getDailyChartRefreshWarnings(
       issue: "daily_chart_snapshot_expires_soon",
       effectiveAt: getIsoDate(staleAt),
       daysUntil: daysUntilStale,
-      expiringTitles: [...HOME_EDITORIAL_JUSTWATCH_DAILY_TV_CHART.titles],
+      expiringTitles: [...edition.chart.titles],
       findings: [
         {
           issue: "daily_chart_snapshot_stale",
-          sourceId: HOME_EDITORIAL_JUSTWATCH_DAILY_TV_CHART.sourceId,
+          sourceId: edition.chart.sourceId,
           detail:
             "Current JustWatch daily chart snapshot will exceed its freshness window",
         },
       ],
-      detail: `Refresh ${HOME_EDITORIAL_JUSTWATCH_DAILY_TV_CHART.sourceId} by ${getIsoDate(staleAt)} so current-demand ranking does not go stale. Affected daily-chart titles: ${HOME_EDITORIAL_JUSTWATCH_DAILY_TV_CHART.titles.join(", ")}.`,
+      detail: `Refresh ${edition.chart.sourceId} by ${getIsoDate(staleAt)} so current-demand ranking does not go stale. Affected daily-chart titles: ${edition.chart.titles.join(", ")}.`,
     },
   ];
 }
@@ -3293,7 +3384,7 @@ function getCurrentDemandCoverageWarnings(
   ) {
     const forecastAt = startOfToday + dayOffset * SEED_DAY_MS;
     const forecastTitles = getActiveCurrentDemandTitlesAt(forecastAt);
-    const forecastCoverage = getCurrentDemandCoverageFindings(forecastTitles);
+    const forecastCoverage = getCurrentDemandCoverageFindings(forecastAt, forecastTitles);
     if (forecastCoverage.findings.length === 0) {
       continue;
     }
@@ -3328,6 +3419,7 @@ function getCurrentDemandCoverageWarnings(
 export function auditHomeEditorialSeeds(
   now: Date | string | number = new Date(),
 ): HomeEditorialSeedAuditReport {
+  const edition = editionAt(now);
   const current = toSeedTimestamp(now);
   const currentYear = Number.isFinite(current)
     ? new Date(current).getUTCFullYear()
@@ -3343,9 +3435,9 @@ export function auditHomeEditorialSeeds(
     findings.push(finding);
   };
 
-  (Object.keys(HOME_EDITORIAL_SEED_VALID_THROUGH_DATES) as HomeEditorialSeedGroup[]).forEach(
+  (Object.keys(edition.through) as HomeEditorialSeedGroup[]).forEach(
     (group) => {
-      const validThroughDate = HOME_EDITORIAL_SEED_VALID_THROUGH_DATES[group];
+      const validThroughDate = edition.through[group];
       const validThrough = getEndOfDayTimestamp(validThroughDate);
       if (!Number.isFinite(validThrough)) {
         addFinding({
@@ -3361,10 +3453,10 @@ export function auditHomeEditorialSeeds(
         });
       }
 
-      HOME_EDITORIAL_SEED_TITLES[group].forEach((title) => {
-        const item = HOME_EDITORIAL_SEED_ITEMS[title];
-        const provenance = HOME_EDITORIAL_SEED_PROVENANCE[title];
-        const window = HOME_EDITORIAL_SEED_WINDOWS[title];
+      edition.groups[group].forEach((title) => {
+        const item = edition.items[title];
+        const provenance = edition.provenance[title];
+        const window = edition.windows[title];
         const active = Number.isFinite(current) ? isSeedTitleActive(title, current) : false;
 
         if (!item) {
@@ -3425,7 +3517,7 @@ export function auditHomeEditorialSeeds(
         }
 
         if (item.editorialTier === "verified_current") {
-          const officialSourceId = HOME_EDITORIAL_OFFICIAL_SOURCE_BY_TITLE[title];
+          const officialSourceId = edition.official[title];
           if (!item.homeSignal?.trim()) {
             addFinding({
               issue: "verified_current_missing_signal",
@@ -3453,7 +3545,7 @@ export function auditHomeEditorialSeeds(
           activeCurrentDemandCount += 1;
           activeCurrentDemandTitles.set(title, item);
         }
-        const officialSourceId = HOME_EDITORIAL_OFFICIAL_SOURCE_BY_TITLE[title];
+        const officialSourceId = edition.official[title];
         if (!window?.validThrough) {
           addFinding({
             issue: "current_demand_missing_title_window",
@@ -3506,7 +3598,7 @@ export function auditHomeEditorialSeeds(
   );
 
   const currentDemandCoverage =
-    getCurrentDemandCoverageFindings(activeCurrentDemandTitles);
+    getCurrentDemandCoverageFindings(current, activeCurrentDemandTitles);
   currentDemandCoverage.findings.forEach(addFinding);
   const dailyChartFindings = getDailyChartCoverageFindings(
     current,

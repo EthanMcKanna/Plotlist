@@ -91,6 +91,7 @@ describe("homepage feed refresh cron route", () => {
   });
 
   it("runs the homepage catalog action and returns no-store freshness diagnostics", async () => {
+    jest.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-13T12:00:00Z"));
     const consoleInfo = jest.spyOn(console, "info").mockImplementation(() => {});
     const consoleError = jest.spyOn(console, "error").mockImplementation(() => {});
     const consoleWarn = jest.spyOn(console, "warn").mockImplementation(() => {});
@@ -118,10 +119,10 @@ describe("homepage feed refresh cron route", () => {
         status: "critical",
         freshness: expect.objectContaining({
           currentDemandDailyChart: expect.objectContaining({
-            sourceId: "justwatch_us_daily_streaming_charts_jul2",
-            sourceCheckedAt: "2026-07-02",
+            sourceId: "justwatch_us_daily_streaming_charts_dec13",
+            sourceCheckedAt: "2026-12-13",
             sourceUrl: "https://www.justwatch.com/us/streaming-charts?ct=daily&t=shows",
-            staleAt: "2026-07-10",
+            staleAt: "2026-12-21",
           }),
         }),
       }),
@@ -134,7 +135,7 @@ describe("homepage feed refresh cron route", () => {
         criticalActionItemCount: expect.any(Number),
         freshness: expect.objectContaining({
           currentDemandDailyChart: expect.objectContaining({
-            sourceId: "justwatch_us_daily_streaming_charts_jul2",
+            sourceId: "justwatch_us_daily_streaming_charts_dec13",
           }),
         }),
       }),
@@ -147,7 +148,7 @@ describe("homepage feed refresh cron route", () => {
         healthy: false,
         freshness: expect.objectContaining({
           currentDemandDailyChart: expect.objectContaining({
-            sourceId: "justwatch_us_daily_streaming_charts_jul2",
+            sourceId: "justwatch_us_daily_streaming_charts_dec13",
           }),
         }),
       }),

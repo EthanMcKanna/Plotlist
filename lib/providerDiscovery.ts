@@ -136,8 +136,8 @@ export function mergeProviderCatalogItems({
       getProviderFreshnessScore(left, now);
     if (signalDelta !== 0) return signalDelta;
     const demandDelta =
-      getHomeEditorialDemandConfidenceScore(right.title) -
-      getHomeEditorialDemandConfidenceScore(left.title);
+      getHomeEditorialDemandConfidenceScore(right.title, now) -
+      getHomeEditorialDemandConfidenceScore(left.title, now);
     if (demandDelta !== 0) return demandDelta;
     return (right.homeScore ?? 0) - (left.homeScore ?? 0);
   });

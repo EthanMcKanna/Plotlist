@@ -647,7 +647,9 @@ function overlayHomeEditorialSeedSignal(
   now?: Date | string | number,
 ): CatalogItem {
   const seed = getHomeEditorialSeedItemByTitle(show.title, now);
-  if (!seed) return show;
+  // A chart entry for one series must not label a remake of the same name.
+  if (!seed || (show.externalId && String(show.externalId) !== seed.externalId) ||
+      (show.year && show.year !== seed.year)) return show;
 
   return {
     ...seed,

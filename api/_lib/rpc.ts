@@ -2953,7 +2953,9 @@ type TmdbListOptions = {
 };
 
 function tmdbListKey(category: string, limit: number, page = 1) {
-  return `v6:${category}:${page}:${limit}`;
+  // Only first provider pages need the new premiere candidate pool.
+  const version = page === 1 && providerIds[category] ? "v7" : "v6";
+  return `${version}:${category}:${page}:${limit}`;
 }
 
 // Cached TMDB list for a home category. A fresh row is served as-is; an
@@ -2995,7 +2997,14 @@ async function getTmdbList(
       deferSideWrites: !options.forceRefresh,
     });
   } catch (error) {
-    if (cachedRow && hasItems && isHomeCatalogCacheUsableAfterError(cachedRow.expiresAt)) {
+    // Retain outage protection across a cache version change. This read
+    // is only needed if the first fetch after deployment fails.
+    const fallback = !hasItems && cacheKey.startsWith("v7:")
+      ? (await db.select().from(tmdbListCache)
+          .where(eq(tmdbListCache.category, cacheKey.replace(/^v7:/, "v6:"))).limit(1))[0]
+      : cachedRow;
+    if (fallback && Array.isArray(fallback.results) && fallback.results.length &&
+        isHomeCatalogCacheUsableAfterError(fallback.expiresAt)) {
       console.warn("[home-catalog] Serving stale TMDB list cache after refresh failure.", {
         category,
         limit,
@@ -3003,7 +3012,7 @@ async function getTmdbList(
         error: error instanceof Error ? error.message : String(error),
       });
       onStaleFallback?.({ category, limit, page });
-      return cachedRow.results as any[];
+      return fallback.results;
     }
     throw error;
   }
@@ -3147,6 +3156,17 @@ async function refreshTmdbListCache(
     for (const item of wider?.results ?? []) {
       if (!ids.has(item.id)) tmdbResults.push(item);
     }
+  } else if (providerIds[category] && page === 1 && limit >= 6 &&
+      tmdbResults.filter((item: any) => item.first_air_date >= oneYearIso).length < 4) {
+    // A popular series with a new episode may have premiered decades ago.
+    // Mix in recent debuts from the same service when the first page is
+    // dominated by long-running titles. At most one extra fetch per refresh.
+    const premieres = await tmdb(request.path, {
+      ...request.params, "first_air_date.gte": oneYearIso, "first_air_date.lte": todayIso,
+      "vote_average.gte": 7, "vote_count.gte": 40, page,
+    }).catch(() => null);
+    const ids = new Set(tmdbResults.map((item: any) => item.id));
+    tmdbResults.push(...(premieres?.results ?? []).filter((item: any) => !ids.has(item.id)));
   }
   const editorialSeedGroup = editorialSeedGroupsByTmdbCategory[category];
   const editorialSeeds = editorialSeedGroup
@@ -3195,6 +3215,11 @@ async function refreshTmdbListCache(
     enriched.filter((item) => lane !== "quick" || !item.runtimeMinutes || item.runtimeMinutes <= 42),
     { lane, limit, diversityStrength: category === "hidden_gems" ? 0.2 : 0.1 },
   );
+  if (lane === "provider" && page === 1) {
+    const firstRecent = results.findIndex((item) => item.releaseDate && item.releaseDate >= oneYearIso &&
+      item.releaseDate <= todayIso && (item.tmdbVoteAverage ?? 0) >= 7);
+    if (firstRecent >= 5) results.splice(4, 0, ...results.splice(firstRecent, 1));
+  }
   if (existing) {
     const catalogUpsert = writeCatalogRows(results, existing).catch((error) => {
       console.warn("[home-catalog] Failed to upsert catalog shows", category, error);

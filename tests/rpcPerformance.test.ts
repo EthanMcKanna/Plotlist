@@ -32,7 +32,8 @@ function addShow(id: number) {
 }
 
 function cacheList(category: string, limit: number, page = 1) {
-  const key = `v6:${category}:${page}:${limit}`;
+  const isProvider = ["netflix", "apple_tv", "max", "disney_plus", "hulu", "peacock", "prime_video", "paramount_plus", "mgm_plus"].includes(category);
+  const key = `${isProvider && page === 1 ? "v7" : "v6"}:${category}:${page}:${limit}`;
   sqlite.prepare(
     "insert into tmdb_list_cache (id,category,results,fetched_at,expires_at) values (?,?,?,0,?)",
   ).run(key, key, JSON.stringify([{ title: category, overview: "description" }]), Date.now() + 60000);
@@ -193,6 +194,36 @@ describeSqlite("RPC read budgets", () => {
       expect(wider.get("with_watch_monetization_types")).toBe("flatrate");
       expect(wider.get("page")).toBe("4");
       await expect(actionHandlers["shows:getTmdbList"]({ req, args })).resolves.toEqual(rows);
+      expect(fetch).toHaveBeenCalledTimes(2);
+    } finally {
+      fetch.mockRestore();
+      if (apiKey === undefined) delete process.env.TMDB_API_KEY;
+      else process.env.TMDB_API_KEY = apiKey;
+    }
+  });
+
+  it("recovers recent debuts when a full provider page is entirely older series", async () => {
+    const apiKey = process.env.TMDB_API_KEY;
+    process.env.TMDB_API_KEY = "test";
+    const show = (id: number, date: string) => ({
+      id, first_air_date: date, name: `Show ${id}`, poster_path: "/sample.jpg", vote_average: 8, vote_count: 500,
+    });
+    const old = Array.from({ length: 20 }, (_, index) => show(index + 1, "2011-01-01"));
+    const fetch = jest.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ results: old }) } as Response)
+      .mockResolvedValueOnce({ ok: true, json: async () => ({
+        results: [show(30, new Date().toISOString().slice(0, 10))],
+      }) } as Response);
+    try {
+      const args = { category: "peacock", page: 1, limit: 18 };
+      const writes: Promise<unknown>[] = [];
+      const rows: any = await runWithBackgroundScope({ waitUntil: (task) => writes.push(task) },
+        () => actionHandlers["shows:getTmdbList"]({ req, args }));
+      await Promise.all(writes);
+      expect(rows.slice(0, 5)).toContainEqual(expect.objectContaining({ externalId: "30" }));
+      const [full, newSeries] = fetch.mock.calls.map(([url]) => new URL(String(url)).searchParams);
+      expect(newSeries.get("first_air_date.gte")).toBeTruthy();
+      expect(newSeries.get("with_watch_providers")).toEqual(full.get("with_watch_providers"));
       expect(fetch).toHaveBeenCalledTimes(2);
     } finally {
       fetch.mockRestore();

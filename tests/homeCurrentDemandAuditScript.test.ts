@@ -1,3 +1,4 @@
+import { snapshot } from "../lib/homeEditorialSnapshot";
 import { describe, expect, it } from "@jest/globals";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -117,7 +118,36 @@ function runAuditExpectingFailure(
   }
 }
 
+function buildNuxtFixture(count: number) {
+  const table: unknown[] = [];
+  const add = (value: unknown) => table.push(value) - 1;
+  const entities: Record<string, number> = {};
+  add(entities);
+  const edges = snapshot.rows.slice(0, count).map(({ title }, i) => {
+    const id = `Show:${i}`;
+    entities[id] = add({ 'content({"country":"US","language":"en"})': add({ title: add(title) }) });
+    return add({
+      node: add({ __ref: add(id) }),
+      streamingChartInfo: add({ rank: add(i + 1), updatedAt: add("2026-12-13T05:41:07.364Z") }),
+    });
+  });
+  const filter = { category: "DAILY_POPULARITY_SAME_CONTENT_TYPE", objectType: "SHOW" };
+  entities.ROOT_QUERY = add({
+    [`streamingCharts(${JSON.stringify({ country: "US", filter })})`]: add({ edges: add(edges) }),
+  });
+  return `<script type="application/json" id="__NUXT_DATA__">${JSON.stringify(table)}</script>`;
+}
+
 describe("home current-demand audit script", () => {
+  it("resolves Nuxt TV references and rejects incomplete connections", () => {
+    withFixture(buildNuxtFixture(10), (path) => {
+      expect(runAudit(path, "2026-12-13")).toContain(snapshot.sourceId);
+    });
+    withFixture(buildNuxtFixture(9), (path) => {
+      expect(runAuditExpectingFailure(path, "2026-12-13")).toContain("Incomplete US daily TV chart");
+    });
+  });
+
   it("can verify the checked-in JustWatch order from an offline fixture", () => {
     withFixture(buildJustWatchFixtureHtml({}), (fixturePath) => {
       const output = runAudit(fixturePath);
