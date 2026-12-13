@@ -7,7 +7,7 @@ import { initVectorizeIndex } from "../worker/vectorize";
 import { initDb } from "../api/_lib/db";
 import { readSeasonRuntimes } from "../api/_lib/season-cache";
 import { getWatchInsightsForUser } from "../api/_lib/watch-insights";
-import { actionHandlers, queryHandlers } from "../api/_lib/rpc";
+import { actionHandlers, mutationHandlers, queryHandlers } from "../api/_lib/rpc";
 import { getRpcEdgeCacheTtl, writeRpcEdgeCache } from "../api/_lib/edge-cache";
 import { getSearchDiscoverFetchPlan, SEARCH_DISCOVER_SECTIONS } from "../lib/searchDiscover";
 import {
@@ -48,6 +48,99 @@ describeSqlite("RPC read budgets", () => {
     sqlite = createMigratedSqlite();
     stats = { statements: 0 };
     initDb(createD1Binding(sqlite, stats));
+  });
+
+  it("resolves a long series from one indexed position, even with gaps or backdated watches", async () => {
+    addShow(1);
+    const seasons = Array.from({ length: 40 }, (_, index) => ({
+      ...(index % 2 === 0
+        ? { seasonNumber: index + 1, episodeCount: 25, airDate: "2001-01-01" }
+        : { season_number: index + 1, episode_count: 25, air_date: "2001-01-01" }),
+      overview: "x".repeat(2000),
+    }));
+    sqlite.prepare(`insert into tmdb_details_cache
+      (id, external_source, external_id, payload, fetched_at, expires_at)
+      values ('details', 'tmdb', '1', ?, 0, ?)`).run(JSON.stringify({
+      status: "Ended", seasons, lastEpisodeToAir: { seasonNumber: 40, episodeNumber: 25 },
+    }), Date.now() + 60000);
+    const insert = sqlite.prepare("insert into episode_progress values (?, 'viewer', 's1', ?, ?, ?)");
+    for (let n = 0; n < 999; n++) {
+      insert.run(String(n), Math.floor(n / 25) + 1, (n % 25) + 1, 1000 - n);
+    }
+    sqlite.exec("insert into episode_progress values ('other', 'friend', 's1', 40, 25, 0)");
+    let rows = 0;
+    let bytes = 0;
+    initDb(createD1Binding(sqlite, stats, (_, results) => {
+      rows += results.length;
+      bytes += Buffer.byteLength(JSON.stringify(results));
+    }));
+    const toggle = async (seasonNumber: number, episodeNumber: number) => {
+      rows = 0;
+      bytes = 0;
+      await mutationHandlers["episodeProgress:toggleEpisode"]({
+        req, args: { showId: "s1", seasonNumber, episodeNumber, createLog: false },
+      });
+      expect(rows).toBeLessThanOrEqual(4);
+      expect(bytes).toBeLessThan(5000);
+      return sqlite.prepare("select status from watch_states where user_id = 'viewer'").all()[0]?.status;
+    };
+    expect(await toggle(40, 25)).toBe("finished");
+    expect(await toggle(12, 12)).toBe("finished");
+    expect(await toggle(40, 25)).toBe("watching");
+    sqlite.exec("update watch_states set status = 'paused'");
+    expect(await toggle(1, 1)).toBe("paused");
+  });
+
+  it.each(["pause", "drop", "remove"])("respects a concurrent %s after reading progress", async (choice) => {
+    addShow(1);
+    sqlite.exec(`insert into watch_states (id, user_id, show_id, status, updated_at)
+      values ('state', 'viewer', 's1', 'watchlist', 1)`);
+    let changed = false;
+    initDb(createD1Binding(sqlite, stats, (sql) => {
+      if (changed || !sql.includes('from "watch_states"')) return;
+      changed = true;
+      if (choice === "remove") sqlite.exec("delete from watch_states");
+      else sqlite.prepare("update watch_states set status = ?, updated_at = 2")
+        .run(choice === "pause" ? "paused" : "dropped");
+    }));
+    await mutationHandlers["episodeProgress:toggleEpisode"]({
+      req, args: { showId: "s1", seasonNumber: 1, episodeNumber: 1, createLog: false },
+    });
+    expect(changed).toBe(true);
+    const rows = sqlite.prepare("select status from watch_states").all();
+    expect(rows).toEqual(choice === "remove" ? [] : [{ status: choice === "pause" ? "paused" : "dropped" }]);
+  });
+
+  it("resolves IMDb IDs without loading seasons and honors the negative cache", async () => {
+    addShow(1);
+    addShow(2);
+    const expires = Date.now() + 60000;
+    sqlite.exec("update shows set imdb_id = '' where id = 's2'");
+    const cache = sqlite.prepare("insert into tmdb_details_cache values (?, ?, '1', ?, 0, ?)");
+    for (const [source, imdbId] of [["tmdb-person", "tt999"], ["tmdb", "tt123"]]) {
+      cache.run(source, source, JSON.stringify({
+        external_ids: { imdb_id: imdbId }, seasons: [{ overview: "x".repeat(50000) }],
+      }), expires);
+    }
+    sqlite.prepare("insert into imdb_ratings_cache values ('rating', 'tt123', -1, ?, 0, ?)")
+      .run(JSON.stringify({ rating: 8.6 }), expires);
+    let bytes = 0;
+    initDb(createD1Binding(sqlite, stats, (_, rows) => { bytes += Buffer.byteLength(JSON.stringify(rows)); }));
+    const original = process.env.OMDB_API_KEY;
+    const fetch = jest.spyOn(globalThis, "fetch").mockRejectedValue(new Error("unexpected network request"));
+    try {
+      process.env.OMDB_API_KEY = "test";
+      const rating = (showId: string) => actionHandlers["shows:getImdbRatings"]({ req, args: { showId } });
+      await expect(rating("s1")).resolves.toMatchObject({ imdbId: "tt123", show: { rating: 8.6 } });
+      await expect(rating("s2")).resolves.toBeNull();
+      await expect(rating("missing")).resolves.toBeNull();
+      expect(fetch).not.toHaveBeenCalled();
+      expect(bytes).toBeLessThan(500);
+    } finally {
+      fetch.mockRestore();
+      if (original === undefined) delete process.env.OMDB_API_KEY;
+      else process.env.OMDB_API_KEY = original;
+    }
   });
 
   it("computes raw averages, rounded histograms and empty summaries without mixing episode ratings", async () => {

@@ -178,7 +178,7 @@ export function resolveStatusAfterEpisodeChange({
 }: {
   direction: "marked" | "unmarked";
   currentStatus: LegacyWatchStatus | null;
-  facts: ShowProgressFacts;
+  facts: WatchTierFacts;
 }): WatchStatus | null {
   if (direction === "marked") {
     // Marking is watching: any status — including paused and dropped —

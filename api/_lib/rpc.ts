@@ -235,9 +235,8 @@ import {
   startTraktDeviceAuth,
   startTraktImportJob,
 } from "./trakt-import";
-import { isEpisodeVerified } from "../../lib/episodeProgressState";
+import { getLatestWatchedEpisode, isEpisodeVerified } from "../../lib/episodeProgressState";
 import {
-  computeShowProgressFacts,
   computeWatchTierFacts,
   isWatchTierStatus,
   listReleasedEpisodes,
@@ -245,7 +244,7 @@ import {
   resolveStatusAfterEpisodeChange,
   resolveWatchTier,
   type LegacyWatchStatus,
-  type ShowProgressFacts,
+  type WatchTierFacts,
   type WatchStatus,
 } from "../../lib/watchStatusTransitions";
 
@@ -738,15 +737,18 @@ async function enrichUpNextEntriesWithSeasonMetadata(
   }
 }
 
+type ShowMetadataRef = Pick<
+  typeof shows.$inferSelect,
+  "id" | "externalSource" | "externalId" | "imdbId" | "posterUrl" | "backdropUrl"
+>;
+
 type ShowMetadataContext = {
-  show: typeof shows.$inferSelect | null;
+  show: ShowMetadataRef | null;
   /** Slim details payload (status / seasons / last-aired); undefined when uncached. */
   detailPayload: unknown;
   /** Cache row id, so a stale row can be refreshed in place without re-reading it. */
   detailCacheId: string | null;
   detailExpiresAt: number | null;
-  /** IMDb id from the cached payload's external_ids, when TMDB has one. */
-  detailImdbId: string | null;
 };
 
 // The details fields the progress engines read, extracted in SQL so a
@@ -754,29 +756,30 @@ type ShowMetadataContext = {
 // explicit SQL alias on purpose: inside `db.batch` D1 returns object rows
 // keyed by column name, so a bare joined `external_id` collides with the
 // show's own `external_id` and shifts every value one slot over.
-const slimTmdbDetailFields = {
+const progressDetailFields = {
   detailExternalId: sql<string | null>`${tmdbDetailsCache.externalId}`.as("detail_external_id"),
-  detailCacheId: sql<string | null>`${tmdbDetailsCache.id}`.as("detail_cache_id"),
-  detailExpiresAt: sql<number | null>`${tmdbDetailsCache.expiresAt}`.as("detail_expires_at"),
-  detailImdbId: sql<string | null>`json_extract(${tmdbDetailsCache.payload}, '$.external_ids.imdb_id')`.as(
-    "detail_imdb_id",
-  ),
   detailStatus: sql<string | null>`json_extract(${tmdbDetailsCache.payload}, '$.status')`.as(
     "detail_status",
-  ),
-  detailSeasonsJson: sql<string | null>`json_extract(${tmdbDetailsCache.payload}, '$.seasons')`.as(
-    "detail_seasons_json",
   ),
   detailLastEpisodeJson: sql<string | null>`coalesce(json_extract(${tmdbDetailsCache.payload}, '$.last_episode_to_air'), json_extract(${tmdbDetailsCache.payload}, '$.lastEpisodeToAir'))`.as(
     "detail_last_episode_json",
   ),
+  // Season synopses can outweigh the entire progress response.
+  detailSeasonsJson: sql<string | null>`(
+    select json_group_array(json_object(
+      'seasonNumber', coalesce(json_extract(s.value, '$.seasonNumber'), json_extract(s.value, '$.season_number')),
+      'episodeCount', coalesce(json_extract(s.value, '$.episodeCount'), json_extract(s.value, '$.episode_count')),
+      'airDate', coalesce(json_extract(s.value, '$.airDate'), json_extract(s.value, '$.air_date'))
+    ))
+    from json_each(${tmdbDetailsCache.payload}, '$.seasons') s
+    where s.type = 'object'
+  )`.as("detail_seasons_json"),
 };
 
 type SlimTmdbDetailFieldsRow = {
   detailExternalId: string | null;
   detailCacheId: string | null;
   detailExpiresAt: number | null;
-  detailImdbId: string | null;
   detailStatus: string | null;
   detailSeasonsJson: string | null;
   detailLastEpisodeJson: string | null;
@@ -790,23 +793,6 @@ function parseJsonField(raw: string | null) {
     return undefined;
   }
 }
-
-// Library and Continue reads span many shows. Only three fields from each
-// season participate in progress, even when TMDB includes multi-KB synopses.
-const progressDetailFields = {
-  detailExternalId: slimTmdbDetailFields.detailExternalId,
-  detailStatus: slimTmdbDetailFields.detailStatus,
-  detailLastEpisodeJson: slimTmdbDetailFields.detailLastEpisodeJson,
-  detailSeasonsJson: sql<string | null>`(
-    select json_group_array(json_object(
-      'seasonNumber', coalesce(json_extract(s.value, '$.seasonNumber'), json_extract(s.value, '$.season_number')),
-      'episodeCount', coalesce(json_extract(s.value, '$.episodeCount'), json_extract(s.value, '$.episode_count')),
-      'airDate', coalesce(json_extract(s.value, '$.airDate'), json_extract(s.value, '$.air_date'))
-    ))
-    from json_each(${tmdbDetailsCache.payload}, '$.seasons') s
-    where s.type = 'object'
-  )`.as("detail_seasons_json"),
-};
 
 const showDetailJoin = and(
   eq(tmdbDetailsCache.externalSource, shows.externalSource),
@@ -829,7 +815,19 @@ function slimDetailPayloadFromFields(
 // paths can ride it inside a db.batch alongside their own reads.
 function selectShowMetadataContextRows(showId: string) {
   return db
-    .select({ show: shows, ...slimTmdbDetailFields })
+    .select({
+      show: {
+        id: shows.id,
+        externalSource: shows.externalSource,
+        externalId: shows.externalId,
+        imdbId: shows.imdbId,
+        posterUrl: shows.posterUrl,
+        backdropUrl: shows.backdropUrl,
+      },
+      ...progressDetailFields,
+      detailCacheId: sql<string | null>`${tmdbDetailsCache.id}`.as("detail_cache_id"),
+      detailExpiresAt: sql<number | null>`${tmdbDetailsCache.expiresAt}`.as("detail_expires_at"),
+    })
     .from(shows)
     .leftJoin(tmdbDetailsCache, showDetailJoin)
     .where(eq(shows.id, showId))
@@ -837,7 +835,7 @@ function selectShowMetadataContextRows(showId: string) {
 }
 
 function showMetadataContextFromRows(
-  rows: ReadonlyArray<{ show: typeof shows.$inferSelect } & SlimTmdbDetailFieldsRow>,
+  rows: ReadonlyArray<{ show: ShowMetadataRef } & SlimTmdbDetailFieldsRow>,
 ): ShowMetadataContext {
   const row = rows[0];
   if (!row) {
@@ -846,7 +844,6 @@ function showMetadataContextFromRows(
       detailPayload: undefined,
       detailCacheId: null,
       detailExpiresAt: null,
-      detailImdbId: null,
     };
   }
   const hasCacheRow = row.detailExternalId !== null;
@@ -856,10 +853,6 @@ function showMetadataContextFromRows(
     detailCacheId: hasCacheRow ? row.detailCacheId : null,
     detailExpiresAt:
       hasCacheRow && typeof row.detailExpiresAt === "number" ? row.detailExpiresAt : null,
-    detailImdbId:
-      typeof row.detailImdbId === "string" && row.detailImdbId.startsWith("tt")
-        ? row.detailImdbId
-        : null,
   };
 }
 
@@ -867,66 +860,18 @@ async function loadShowMetadataContext(showId: string): Promise<ShowMetadataCont
   return showMetadataContextFromRows(await selectShowMetadataContextRows(showId));
 }
 
-// Where the user actually stands on a show, derived from their progress rows
-// plus the cached TMDB details. Shows without usable metadata report
-// releasedCount 0 so the state machine knows not to judge.
-function computeShowProgressFactsFromContext(
+// The watch tier only depends on the furthest position in series order.
+// Enumerate skipped episodes only on surfaces that actually display them.
+function watchTierFromContext(
   context: ShowMetadataContext,
-  progressRows: ReadonlyArray<{ seasonNumber: number; episodeNumber: number }>,
-): ShowProgressFacts {
-  if (!context.show || context.show.externalSource !== "tmdb") {
-    return {
-      hasWatchedAny: false,
-      hasReleasedAfterFrontier: false,
-      isEnded: false,
-      gapEpisodes: [],
-      releasedCount: 0,
-    };
-  }
-  const payload = context.detailPayload;
-  return computeShowProgressFacts({
-    watchedEpisodes: progressRows,
+  latest: EpisodeProgressPositionRow | null,
+): WatchTierFacts {
+  const payload = context.show?.externalSource === "tmdb" ? context.detailPayload : undefined;
+  return computeWatchTierFacts({
     seasons: readSeasonSummaries(payload),
     isEnded: isShowEnded(payload),
     lastAiredEpisode: readLastAiredEpisode(payload),
-  });
-}
-
-async function loadShowProgressFacts(
-  userId: string,
-  showId: string,
-  context?: ShowMetadataContext,
-): Promise<ShowProgressFacts> {
-  const resolved = context ?? (await loadShowMetadataContext(showId));
-  if (!resolved.show || resolved.show.externalSource !== "tmdb") {
-    return computeShowProgressFactsFromContext(resolved, []);
-  }
-  const progressRows = await selectEpisodeProgressPositions(userId, showId);
-  return computeShowProgressFactsFromContext(resolved, progressRows);
-}
-
-async function upsertWatchStatus(
-  userId: string,
-  showId: string,
-  status: WatchStatus,
-  updatedAt: number,
-) {
-  await db
-    .insert(watchStates)
-    .values({
-      id: createId("state"),
-      userId,
-      showId,
-      status,
-      updatedAt,
-    })
-    .onConflictDoUpdate({
-      target: [watchStates.userId, watchStates.showId],
-      set: {
-        status,
-        updatedAt,
-      },
-    });
+  }, latest);
 }
 
 // After any episode-progress change, recompute the show's watch status via
@@ -935,51 +880,27 @@ async function upsertWatchStatus(
 // the tier itself (watching / caught_up / finished) always re-resolves from
 // the release frontier; unmarking re-resolves the tier but never resurrects
 // watchlist/paused/dropped and never creates a status where none existed.
-// Callers that already hold the show's metadata pass it so the state row and
-// progress rows come back in a single round trip.
+// Read the state and newest position in series order in one round trip.
 async function syncWatchStateAfterEpisodeChange(
   userId: string,
   showId: string,
   updatedAt: number,
   direction: "marked" | "unmarked",
-  context?: ShowMetadataContext,
+  context: ShowMetadataContext,
 ) {
-  const stateQuery = db
-    .select()
-    .from(watchStates)
-    .where(and(eq(watchStates.userId, userId), eq(watchStates.showId, showId)))
-    .limit(1);
-
-  let currentStatus: LegacyWatchStatus | null;
-  let facts: ShowProgressFacts = {
-    hasWatchedAny: direction === "marked",
-    hasReleasedAfterFrontier: true,
-    isEnded: false,
-    gapEpisodes: [],
-    releasedCount: 0,
-  };
-  if (context) {
-    const [stateRows, progressRows] = await db.batch([
-      stateQuery,
-      db
-        .select({
-          seasonNumber: episodeProgress.seasonNumber,
-          episodeNumber: episodeProgress.episodeNumber,
-        })
-        .from(episodeProgress)
-        .where(and(eq(episodeProgress.userId, userId), eq(episodeProgress.showId, showId))),
-    ]);
-    currentStatus = (stateRows[0]?.status ?? null) as LegacyWatchStatus | null;
-    facts = computeShowProgressFactsFromContext(context, progressRows);
-  } else {
-    const stateRows = await stateQuery;
-    currentStatus = (stateRows[0]?.status ?? null) as LegacyWatchStatus | null;
-    try {
-      facts = await loadShowProgressFacts(userId, showId);
-    } catch {
-      // Status refinement is best-effort; the progress write already succeeded.
-    }
-  }
+  const [states, progress] = await db.batch([
+    db.select({ id: watchStates.id, status: watchStates.status, updatedAt: watchStates.updatedAt })
+      .from(watchStates)
+      .where(and(eq(watchStates.userId, userId), eq(watchStates.showId, showId)))
+      .limit(1),
+    selectEpisodeProgressPositions(userId, showId)
+      .orderBy(desc(episodeProgress.seasonNumber), desc(episodeProgress.episodeNumber))
+      .limit(1),
+  ]);
+  const state = states[0];
+  if (state && state.updatedAt > updatedAt) return;
+  const currentStatus = (state?.status ?? null) as LegacyWatchStatus | null;
+  let facts = watchTierFromContext(context, progress[0] ?? null);
   if (direction === "marked" && !facts.hasWatchedAny) {
     // The progress write can outrun replication of the read above; a mark
     // always implies at least one watched episode.
@@ -995,7 +916,18 @@ async function syncWatchStateAfterEpisodeChange(
     return;
   }
 
-  await upsertWatchStatus(userId, showId, status, updatedAt);
+  // A newer explicit pause, drop or removal must win over this derivation.
+  if (state) {
+    await db.update(watchStates).set({ status, updatedAt }).where(and(
+      eq(watchStates.id, state.id),
+      eq(watchStates.updatedAt, state.updatedAt),
+      eq(watchStates.status, state.status),
+    ));
+  } else {
+    await db.insert(watchStates)
+      .values({ id: createId("state"), userId, showId, status, updatedAt })
+      .onConflictDoNothing({ target: [watchStates.userId, watchStates.showId] });
+  }
 }
 
 // Details payload for a status change, from the slim context the caller
@@ -2576,7 +2508,7 @@ function readImdbIdFromDetailsPayload(payload: unknown): string | null {
 // Fetch full TMDB details for a show and refresh the details cache (plus the
 // imdb-id/artwork side channels that ride along with a fresh payload).
 async function fetchAndCacheShowDetails(
-  show: typeof shows.$inferSelect,
+  show: ShowMetadataRef,
   // Only the id is needed: an existing row is refreshed in place, so callers
   // holding just the slim projection can pass `{ id }`.
   cachedRow?: Pick<typeof tmdbDetailsCache.$inferSelect, "id">,
@@ -2781,8 +2713,21 @@ async function resolvePersonCredits(merged: PersonCreditAccumulator[]) {
 // mapping" so unrated shows don't refetch every call; transient TMDB failures
 // leave the column null so a later call retries. The write only ever fills a
 // null column — a concurrent fill of the same value never re-writes it.
-async function ensureShowImdbId(context: ShowMetadataContext): Promise<string | null> {
-  const show = context.show;
+async function ensureShowImdbId(showId: string): Promise<string | null> {
+  // Ratings don't need season summaries or watch progress. Only consult the
+  // details cache while the show's denormalized ID (or negative cache) is unset.
+  const [show] = await db
+    .select({
+      id: shows.id,
+      externalSource: shows.externalSource,
+      externalId: shows.externalId,
+      imdbId: shows.imdbId,
+      cachedId: sql<string | null>`json_extract(${tmdbDetailsCache.payload}, '$.external_ids.imdb_id')`,
+    })
+    .from(shows)
+    .leftJoin(tmdbDetailsCache, and(showDetailJoin, isNull(shows.imdbId)))
+    .where(eq(shows.id, showId))
+    .limit(1);
   if (!show) {
     return null;
   }
@@ -2792,7 +2737,8 @@ async function ensureShowImdbId(context: ShowMetadataContext): Promise<string | 
   if (show.externalSource !== "tmdb") {
     return null;
   }
-  let imdbId = context.detailImdbId;
+  let imdbId =
+    typeof show.cachedId === "string" && show.cachedId.startsWith("tt") ? show.cachedId : null;
   if (!imdbId) {
     try {
       const payload = (await tmdb(`/tv/${show.externalId}/external_ids`)) as {
@@ -7135,9 +7081,9 @@ export const mutationHandlers: Record<string, RpcHandler> = {
           context,
           existingProgress,
         });
-        const facts = computeShowProgressFactsFromContext(
+        const facts = watchTierFromContext(
           { ...context, detailPayload: backfill.detailPayload },
-          backfill.progressRows ?? existingProgress,
+          getLatestWatchedEpisode(backfill.progressRows ?? existingProgress),
         );
         status = resolveWatchTier(facts);
         if (status === "watching" && facts.releasedCount === 0) {
@@ -8453,9 +8399,7 @@ export const actionHandlers: Record<string, RpcHandler> = {
     if (!process.env.OMDB_API_KEY) return null;
     // Show + cached external_ids in one slim read; no full payload crosses
     // the wire and the id write-back never blocks the rating fetch.
-    const context = await loadShowMetadataContext(parsed.showId);
-    if (!context.show) return null;
-    const imdbId = await ensureShowImdbId(context);
+    const imdbId = await ensureShowImdbId(parsed.showId);
     if (!imdbId) return null;
     return await getImdbRatings(imdbId, parsed.seasonNumbers ?? []);
   },

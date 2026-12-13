@@ -40,19 +40,27 @@ export function createMigratedSqlite(): SqliteDatabase {
   return sqlite;
 }
 
-export function createD1Binding(sqlite: SqliteDatabase, stats = { statements: 0 }) {
+export function createD1Binding(
+  sqlite: SqliteDatabase,
+  stats = { statements: 0 },
+  onRead?: (sql: string, rows: readonly unknown[]) => void,
+) {
   const normalize = (value: unknown) => (typeof value === "boolean" ? (value ? 1 : 0) : value);
   const statement = (sql: string, params: unknown[] = []): any => ({
     bind: (...next: unknown[]) => statement(sql, next.map(normalize)),
     all: async () => {
       stats.statements += 1;
-      return { results: sqlite.prepare(sql).all(...params), success: true, meta: {} };
+      const results = sqlite.prepare(sql).all(...params);
+      onRead?.(sql, results);
+      return { results, success: true, meta: {} };
     },
     raw: async () => {
       stats.statements += 1;
       const prepared = sqlite.prepare(sql);
       prepared.setReturnArrays(true);
-      return prepared.all(...params);
+      const results = prepared.all(...params);
+      onRead?.(sql, results);
+      return results;
     },
     first: async () => (await statement(sql, params).all()).results[0] ?? null,
     run: async () => {
