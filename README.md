@@ -54,7 +54,7 @@ Plotlist combines personal tracking, social discovery, and release planning for 
 
 ### Prerequisites
 
-- Node.js 22.13 or newer and npm (run installs with project postinstall scripts enabled)
+- Node.js 22.19 or newer and npm (run installs with project postinstall scripts enabled)
 - An Expo-compatible simulator/device environment
 - A Cloudflare account (Workers, D1, R2) — `wrangler` is a dev dependency
 - TMDB, Twilio, and Gemini credentials for the full feature set
@@ -137,7 +137,8 @@ npm run web
 - `npm run check`: run typecheck, lint, and tests together
 - `npm run audit:prod`: audit production dependencies before release
 - `npm run check:homepage`: export the web build, verify dev-preview code is absent from the bundle, audit the homepage freshness summary, and audit the live homepage current-demand chart
-- `npm run check:release`: run the app checks, production dependency audit, and homepage release gate together
+- `npm run check:release` runs the app checks, production dependency audit (including development tooling), and homepage release gate together.
+- After deploying, run `npm run smoke:prod` from the same checkout to compare the deployed web bundles with `dist/` and exercise the public API.
 
 ## Repository Layout
 

@@ -3,6 +3,12 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
+import { require as loadTypeScript } from "tsx/cjs/api";
+
+const { buildHomepageFeedRefreshRouteSummary } = loadTypeScript(
+  "../lib/homepageFeedRefreshRoute.ts", import.meta.url,
+);
 
 const origin = "https://plotlist.app";
 async function request(url, payload) {
@@ -34,9 +40,22 @@ const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const local = entry(await readFile("dist/index.html", "utf8"));
 const expected = digest(await readFile("dist" + local));
 for (const host of [origin, "https://www.plotlist.app"]) {
-  const remote = entry(await (await request(host + "/")).text());
-  assert.equal(remote, local, host);
-  assert.equal(digest(new Uint8Array(await (await request(host + remote)).arrayBuffer())), expected, host);
+  // Static assets and the HTML shell can propagate at different times.
+  // Always require exact equality, including on the last attempt.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const remote = entry(await (await request(host + "/")).text());
+      assert.equal(remote, local, host);
+      const response = await request(host + remote);
+      assert.match(response.headers.get("content-type") ?? "", /javascript/);
+      assert.equal(digest(new Uint8Array(await response.arrayBuffer())), expected, host);
+      break;
+    } catch (error) {
+      if (attempt === 3) throw error;
+      console.warn(host, "bundle check failed, retrying", error.message);
+      await delay(3000);
+    }
+  }
   console.log(host, "matches local bundle", expected.slice(0, 12));
 }
 const home = await action("shows:getHomeCatalog");
@@ -46,6 +65,9 @@ for (const key of ["risingNow", "breakoutPremieres", "criticsChoice", "quickPick
 }
 assert.equal(Object.keys(home.providers).length, 9);
 for (const [key, rows] of Object.entries(home.providers)) assert(rows.length, key);
+const { body } = await buildHomepageFeedRefreshRouteSummary({ loadCatalog: async () => home });
+for (const item of body.actionItems) console.warn(item.severity, item.code, item.message);
+assert.notEqual(body.status, "critical", "Home composition or freshness failed");
 const sections = [
   { category: "trending_day", page: 1 }, { category: "fresh_premieres", page: 1 },
   { category: "apple_tv", page: 4 }, { category: "prime_video", page: 4 },
