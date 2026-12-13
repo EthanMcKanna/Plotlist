@@ -17,6 +17,7 @@ export type HomeCuratedEditItem = {
   backdropUrl?: string | null;
   overview?: string | null;
   year?: number | null;
+  releaseDate?: string | null;
   genreLabel?: string | null;
   signal?: string | null;
   homeSignal?: string | null;
