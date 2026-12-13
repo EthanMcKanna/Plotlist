@@ -543,20 +543,12 @@ export async function getFacetShows(facetKey: string, limit: number) {
   return { key: def.key, title: def.title, description: def.description, items };
 }
 
-// One round trip for a group of browse cards. Each branch stops at its
-// indexed top 15 before joining the catalog. A partitioned row_number()
-// would instead rank every assignment in each requested category.
+// D1 allows only five terms in a compound SELECT. Drive one indexed
+// top-N lookup per key from a JSON array instead of joining UNION branches.
 export async function getFacetPreviews(facetKeys: string[]) {
   const validKeys = [...new Set(facetKeys.filter((key) => facetByKey(key)))];
   if (!validKeys.length) return [];
   const limit = 3;
-  // RPC caps the batch at 40 keys: two bindings each stays within D1's 100.
-  const pools = validKeys.map((key) => sql`
-    select * from (
-      select show_id, facet_key, score from ${showFacets}
-      where facet_key = ${key} order by score desc, show_id limit ${limit * 5}
-    )
-  `);
   const rows = await db
     .select({
       key: sql<string>`pool.facet_key`,
@@ -567,7 +559,12 @@ export async function getFacetPreviews(facetKeys: string[]) {
         tmdbPopularity: shows.tmdbPopularity, year: shows.year, genreIds: shows.genreIds,
       },
     })
-    .from(sql`(${sql.join(pools, sql` union all `)}) pool`)
+    .from(sql`json_each(${JSON.stringify(validKeys)}) requested
+      cross join ${showFacets} pool on pool.id in (
+        select id from ${showFacets}
+        where facet_key = requested.value
+        order by score desc, show_id limit ${limit * 5}
+      )`)
     .innerJoin(shows, sql`${shows.id} = pool.show_id`)
     .orderBy(sql`pool.facet_key, pool.score desc, pool.show_id`);
   const groups = new Map<string, FacetRankRow[]>();
