@@ -34,7 +34,8 @@ import { getUpNextQueryArgs } from "../../lib/upNextQueryArgs";
 import { api } from "../../lib/plotlist/api";
 
 import { ContactsSyncCard } from "../../components/ContactsSyncCard";
-import { GlassPressable } from "../../components/NativeGlass";
+import { LinkPressable } from "../../components/LinkPressable";
+import { HomePicks } from "../../components/HomePicks";
 import {
   ContinueWatchingRail,
   type ContinueWatchingItem,
@@ -925,7 +926,7 @@ export function HomeSurface({
     );
     add(
       "for-you",
-      data.hasProfile && (data.loading.forYou || forYouItems.length > 0),
+      data.hasProfile && (data.loading.forYou || forYouItems.length > 0 || data.tasteRails.length > 0),
     );
     add("heat", data.loading.heat || heatItems.length > 0);
     add("fresh", data.loading.fresh || freshItems.length > 0);
@@ -940,6 +941,7 @@ export function HomeSurface({
     data.hasProfile,
     data.loading.critics,
     data.loading.forYou,
+    data.tasteRails.length,
     data.loading.fresh,
     data.loading.heat,
     data.loading.quick,
@@ -1001,61 +1003,40 @@ export function HomeSurface({
           />
         );
       case "ask":
-        // Static entry card — no RPC on mount, safe for the warm-start cache.
         if (!data.hasProfile) return null;
         return (
-          <View className="mt-6 px-6">
-            <GlassPressable
-              onPress={() => {
-                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                guardedPush("/ask");
-              }}
-              radius={16}
-              variant="tinted"
+          <View className="mt-6 flex-row items-center gap-3 px-6">
+            <LinkPressable
+              href="/ask"
               accessibilityRole="button"
-              fallbackColor={accent.rgba(500, 0.09)}
-              borderColor={accent.rgba(400, 0.22)}
               accessibilityLabel="Ask Plotlist what to watch tonight"
-              contentStyle={styles.askCardContent}
+              style={[styles.discoveryLink, { flex: 1, backgroundColor: accent.rgba(400, 0.1) }]}
+              className="active:opacity-75 hover:opacity-80"
             >
-              <View
-                style={[
-                  styles.askCardIcon,
-                  { backgroundColor: accent.rgba(400, 0.16) },
-                ]}
-              >
-                <Ionicons
-                  name="sparkles"
-                  size={17}
-                  color={accent.ramp[400]}
-                  accessible={false}
-                  accessibilityElementsHidden
-                  aria-hidden={true}
-                  importantForAccessibility="no"
-                />
-              </View>
+              <Ionicons name="sparkles" size={18} color={accent.ramp[400]} />
               <View className="min-w-0 flex-1">
-                <Text className="text-[15px] font-bold text-text-primary">
-                  Ask Plotlist
-                </Text>
-                <Text className="mt-0.5 text-[13px] leading-[18px] text-text-secondary">
-                  Find a show for your mood
-                </Text>
+                <Text className="text-[15px] font-semibold text-text-primary">Ask Plotlist</Text>
+                {isWideLayout && <Text className="mt-1 text-[13px] text-text-secondary">Describe what you feel like watching</Text>}
               </View>
-              <Ionicons
-                name="chevron-forward"
-                size={15}
-                color={accent.ramp[400]}
-                accessible={false}
-                accessibilityElementsHidden
-                aria-hidden={true}
-                importantForAccessibility="no"
-              />
-            </GlassPressable>
+              {width >= 360 && <Ionicons name="arrow-forward" size={16} color={accent.ramp[400]} />}
+            </LinkPressable>
+            <LinkPressable
+              href="/explore"
+              accessibilityRole="button"
+              accessibilityLabel="Explore categories"
+              style={[styles.discoveryLink, isWideLayout && { flex: 1 }]}
+              className="active:opacity-75 hover:opacity-80"
+            >
+              <Ionicons name="grid-outline" size={17} color="#BDC5D2" />
+              <View>
+                <Text className="text-[14px] font-semibold text-text-primary">Explore</Text>
+                {isWideLayout && <Text className="mt-1 text-[13px] text-text-secondary">Browse moods, genres and formats</Text>}
+              </View>
+            </LinkPressable>
           </View>
         );
       case "for-you": {
-        if (data.loading.forYou && forYouItems.length === 0) {
+        if (data.loading.forYou && forYouItems.length === 0 && !data.tasteRails.length) {
           return (
             <RailSkeleton
               index={getSectionDisplayIndex(item.kind)}
@@ -1067,41 +1048,17 @@ export function HomeSurface({
             />
           );
         }
-        if (forYouItems.length === 0) return null;
         return (
-          <SignatureRail
+          <HomePicks
             index={getSectionDisplayIndex(item.kind)}
-            kicker={hasPersonalTasteSignals ? "Personal" : "Start"}
-            title={hasPersonalTasteSignals ? "For you" : "Start here"}
+            personal={hasPersonalTasteSignals}
             accent={FOR_YOU_ACCENT}
-            icon="sparkles"
-            layout="poster"
-            items={withShowHrefs(forYouItems)}
+            items={forYouItems}
+            rails={data.tasteRails}
             featureCardWidth={featureCardWidth}
+            withShowHrefs={withShowHrefs}
             onPressItem={handlePressRailItem}
           />
-        );
-      }
-      case "taste-rails": {
-        // Recs v2 facet rails; silent until the taste profile produces them,
-        // so there is no skeleton — the section simply appears when ready.
-        if (data.tasteRails.length === 0) return null;
-        return (
-          <View>
-            {data.tasteRails.map((rail) => (
-              <SignatureRail
-                key={rail.key}
-                kicker="Because you're into"
-                title={rail.title}
-                accent={FOR_YOU_ACCENT}
-                icon="color-wand"
-                layout="poster"
-                items={withShowHrefs(rail.items)}
-                featureCardWidth={featureCardWidth}
-                onPressItem={handlePressRailItem}
-              />
-            ))}
-          </View>
         );
       }
       case "heat": {
@@ -1270,6 +1227,8 @@ export function HomeSurface({
     data.similarTaste,
     data.suggested,
     data.tasteRails,
+    isWideLayout,
+    width,
     featureCardWidth,
     forYouItems,
     freshItems,
@@ -1446,19 +1405,15 @@ export default function HomeScreen() {
 }
 
 const styles = StyleSheet.create({
-  askCardContent: {
+  discoveryLink: {
     alignItems: "center",
+    backgroundColor: "#1C2028",
+    borderRadius: 15,
     flexDirection: "row",
-    gap: 12,
+    gap: 9,
+    minHeight: 50,
     paddingHorizontal: 14,
-    paddingVertical: 12,
-  },
-  askCardIcon: {
-    alignItems: "center",
-    borderRadius: 12,
-    height: 36,
-    justifyContent: "center",
-    width: 36,
+    paddingVertical: 10,
   },
   root: {
     backgroundColor: "#0D0F14",

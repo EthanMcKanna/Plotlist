@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   FlatList,
   Platform,
@@ -11,10 +11,9 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 
-import { FanPreviewCard } from "./FanPreviewCard";
+import { CATEGORY_WIDTH, CategoryCard } from "./CategoryCard";
 import { HomeSectionHeader } from "./HomeSectionHeader";
-import { HorizontalRail } from "./HorizontalRail";
-import { LinkPressable } from "./LinkPressable";
+import { HorizontalRail, RailArrowsBox } from "./HorizontalRail";
 import { useAccent } from "../lib/appearanceStore";
 import {
   GENRE_EXPLORER_GROUPS,
@@ -22,12 +21,9 @@ import {
   getGenreExplorerGroup,
   withAlpha,
 } from "../lib/genreExplorer";
-import { useFacetPosters, useLoadFacetPreviews } from "../lib/useFacetPosters";
+import { useLoadFacetPreviews } from "../lib/useFacetPosters";
 import { useIsDesktopWeb } from "../lib/webLayout";
-import { FACET_DEFS, type FacetDef, type FacetGroupKey } from "../lib/plotlist/facets";
-
-const CARD_WIDTH = 148;
-const CARD_HEIGHT = 198;
+import { type FacetDef, type FacetGroupKey } from "../lib/plotlist/facets";
 
 // Horizontal row of facet-group pills (icon + title, tinted by the group
 // accent when active). Shared between the search page explorer and /explore
@@ -42,6 +38,8 @@ export function FacetGroupPills({
   style?: object;
 }) {
   const isDesktopWeb = useIsDesktopWeb();
+  const scroll = useRef<ScrollView>(null);
+  const initialGroup = useRef<FacetGroupKey | null>(selected);
   // Subscribe to accent changes; the brand-accented group resolves through
   // getGenreExplorerGroup below.
   useAccent();
@@ -57,6 +55,13 @@ export function FacetGroupPills({
         }}
         accessibilityRole="button"
         accessibilityState={{ selected: isActive }}
+        aria-pressed={Platform.OS === "web" ? isActive : undefined}
+        onLayout={(event) => {
+          if (initialGroup.current !== candidate.key) return;
+          initialGroup.current = null;
+          const x = event.nativeEvent.layout.x;
+          if (x > 24) scroll.current?.scrollTo({ x: x - 24, animated: false });
+        }}
         accessibilityLabel={`Show ${candidate.title} categories`}
         style={[
           styles.pill,
@@ -96,6 +101,7 @@ export function FacetGroupPills({
     // constraint below isn't needed there.
     return (
       <HorizontalRail
+        scrollRef={scroll}
         accessibilityLabel="Category groups"
         contentContainerStyle={[styles.pillRow, style]}
       >
@@ -106,6 +112,7 @@ export function FacetGroupPills({
 
   return (
     <ScrollView
+      ref={scroll}
       horizontal
       showsHorizontalScrollIndicator={false}
       // Never compete for height with a sibling vertical ScrollView (both
@@ -119,61 +126,10 @@ export function FacetGroupPills({
   );
 }
 
-function FacetCard({
-  facet,
-  accent,
-}: {
-  facet: FacetDef;
-  accent: string;
-}) {
-  const posters = useFacetPosters(facet.key);
-  return (
-    <FanPreviewCard
-      title={facet.title}
-      accent={accent}
-      posters={posters}
-      action="Browse"
-      accessibilityLabel={`Browse ${facet.title}`}
-      style={styles.cardSpacing}
-      href={`/facet/${facet.key}`}
-      onPress={() => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)}
-    />
-  );
+function renderCategory({ item }: { item: FacetDef }) {
+  return <CategoryCard facet={item} />;
 }
 
-function AllCategoriesCard() {
-  return (
-    <LinkPressable
-      href="/explore"
-      onPress={() => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)}
-      accessibilityRole="button"
-      accessibilityLabel={`Browse all ${FACET_DEFS.length} categories`}
-      style={[styles.card, styles.allCard]}
-      className="active:opacity-85 hover:opacity-90 web:transition-opacity"
-    >
-      <View style={styles.allCardIcon}>
-        <Ionicons
-          name="grid"
-          size={20}
-          color="#F1F3F7"
-          accessible={false}
-          accessibilityElementsHidden
-          aria-hidden={true}
-          importantForAccessibility="no"
-        />
-      </View>
-      <Text className="mt-3 text-center text-[14px] font-extrabold text-text-primary">
-        All categories
-      </Text>
-      <Text className="mt-1 text-center text-[12px] font-semibold text-text-tertiary">
-        {FACET_DEFS.length} ways in
-      </Text>
-    </LinkPressable>
-  );
-}
-
-// Genre explorer for the search page's idle surface: pick a group, skim its
-// categories as poster-fan cards, tap through to the /facet/[key] page.
 export function GenreExplorer() {
   const [selectedGroup, setSelectedGroup] = useState<FacetGroupKey>("mood");
 
@@ -185,97 +141,45 @@ export function GenreExplorer() {
 
   useLoadFacetPreviews(facets);
 
-  const renderCard = useCallback(
-    ({ item }: { item: FacetDef | "all" }) => {
-      if (item === "all") {
-        return <AllCategoriesCard />;
-      }
-      return <FacetCard facet={item} accent={group.accent} />;
-    },
-    [group.accent],
-  );
-
-  const cards = useMemo<Array<FacetDef | "all">>(
-    () => [...facets, "all"],
-    [facets],
-  );
-
   return (
     <View className="mt-5">
       <HomeSectionHeader
         kicker="Explore"
-        title="Explore by category"
+        title="Moods & genres"
         accent={group.accent}
-        actionLabel="All"
-        actionHref="/explore"
+        actionLabel="Explore all"
+        actionHref={{ pathname: "/explore", params: { group: selectedGroup } }}
       />
 
       <FacetGroupPills selected={selectedGroup} onSelect={setSelectedGroup} />
 
-      {Platform.OS === "web" ? (
-        // Desktop web gets hover scroll-arrows; card counts are small enough
-        // to render eagerly there.
-        <HorizontalRail
-          accessibilityLabel={`${group.title} categories`}
-          contentContainerStyle={styles.cardRow}
-        >
-          {cards.map((item) => (
-            <View key={item === "all" ? "all" : item.key}>
-              {renderCard({ item })}
-            </View>
-          ))}
-        </HorizontalRail>
-      ) : (
+      <RailArrowsBox>
         <FlatList
           horizontal
-          data={cards}
-          renderItem={renderCard}
-          keyExtractor={(item) => (item === "all" ? "all" : item.key)}
+          key={selectedGroup}
+          data={facets}
+          renderItem={renderCategory}
+          keyExtractor={(item) => item.key}
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.cardRow}
+          getItemLayout={(_, index) => ({
+            index, length: CATEGORY_WIDTH + 12, offset: index * (CATEGORY_WIDTH + 12),
+          })}
           initialNumToRender={4}
           maxToRenderPerBatch={4}
-          windowSize={5}
+          windowSize={3}
           accessibilityLabel={`${group.title} categories`}
         />
-      )}
+      </RailArrowsBox>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  allCard: {
-    alignItems: "center",
-    borderColor: "rgba(255,255,255,0.14)",
-    borderStyle: "dashed",
-    borderWidth: 1,
-    justifyContent: "center",
-    paddingHorizontal: 14,
-  },
-  allCardIcon: {
-    alignItems: "center",
-    backgroundColor: "rgba(255,255,255,0.08)",
-    borderRadius: 14,
-    height: 44,
-    justifyContent: "center",
-    width: 44,
-  },
-  card: {
-    backgroundColor: "#161A22",
-    borderColor: "rgba(255,255,255,0.08)",
-    borderRadius: 20,
-    borderWidth: StyleSheet.hairlineWidth,
-    height: CARD_HEIGHT,
-    marginRight: 12,
-    overflow: "hidden",
-    width: CARD_WIDTH,
-  },
   cardRow: {
     paddingHorizontal: 24,
     paddingTop: 12,
-  },
-  cardSpacing: {
-    marginRight: 12,
+    gap: 12,
   },
   pill: {
     alignItems: "center",

@@ -1,12 +1,15 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 import {
   Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   View,
 } from "react-native";
+import { discoveryChoices } from "../../lib/plotlist/discoveryFacets";
+import { DiscoveryFilters } from "../../components/DiscoveryFilters";
+import { useAccent } from "../../lib/appearanceStore";
+import { resizeTmdbImageUrl } from "../../lib/tmdbImages";
 import { PageHeading } from "../../components/PageHeading";
 import { FlashList } from "../../components/FlashList";
 import { Image } from "expo-image";
@@ -23,13 +26,10 @@ import { PageTitle } from "../../components/PageTitle";
 import { Poster } from "../../components/Poster";
 import { api } from "../../lib/plotlist/api";
 import { facetByKey, FACET_GROUPS } from "../../lib/plotlist/facets";
-import {
-  getFacetsForGroup,
-  getGenreExplorerGroup,
-  withAlpha,
-} from "../../lib/genreExplorer";
+import { getGenreExplorerGroup } from "../../lib/genreExplorer";
 import { seedShowPreview } from "../../lib/showPreview";
 import { SHOW_BACK_BUTTON, usePosterGridLayout,
+  useIsWideLayout,
   useWebPageStyle,
   WEB_PAGE_MAX_WIDTH } from "../../lib/webLayout";
 
@@ -38,6 +38,7 @@ const GAP = 12;
 type FacetItem = {
   _id: string;
   score: number;
+  facetKeys?: string[];
   show: {
     _id: string;
     title: string;
@@ -74,7 +75,8 @@ function GridSkeleton() {
   });
   const pageStyle = useWebPageStyle(WEB_PAGE_MAX_WIDTH);
   return (
-    <View className="flex-1 px-6 pt-6" style={pageStyle}>
+    <View className="flex-1 px-6 pt-5" style={pageStyle}>
+      <View className="mb-5 h-[214px] rounded-[20px] bg-dark-elevated" />
       <View className="flex-row flex-wrap">
         {Array.from({ length: 9 }, (_, index) => (
           <View
@@ -102,6 +104,9 @@ function GridSkeleton() {
 export default function FacetScreen() {
   const params = useLocalSearchParams();
   const router = useRouter();
+  useAccent();
+  const wide = useIsWideLayout();
+  const [filter, setFilter] = useState({ category: "", key: "" });
   const insets = useSafeAreaInsets();
   const facetKey = typeof params.key === "string" ? params.key : "";
   const facet = facetByKey(facetKey);
@@ -122,21 +127,21 @@ export default function FacetScreen() {
   const items = useMemo<FacetItem[]>(() => {
     const result = facetShowsQuery.data as { items?: unknown } | undefined;
     const nextItems = Array.isArray(result?.items) ? result.items : [];
-    return nextItems.filter((item: any) => item?.show?.posterUrl);
+    return nextItems.filter((item: FacetItem) =>
+      item?.show?._id && !item.show._id.startsWith("optimistic:") && item.show.posterUrl,
+    );
   }, [facetShowsQuery.data]);
   const isLoading = Boolean(facet) && facetShowsQuery.isLoading;
 
-  const relatedFacets = useMemo(
-    () =>
-      facet
-        ? getFacetsForGroup(facet.group).filter(
-            (candidate) => candidate.key !== facet.key,
-          )
-        : [],
-    [facet],
-  );
-
-  const { hero, rest } = useMemo(() => splitFacetFeature(items), [items]);
+  const choices = useMemo(() => [
+    { key: "", title: "All", count: items.length },
+    ...discoveryChoices(items, 3, 7),
+  ], [items]);
+  const selected = filter.category === facetKey && choices.some((entry) => entry.key === filter.key)
+    ? filter.key : "";
+  const { hero, rest } = useMemo(() => splitFacetFeature(
+    selected ? items.filter((item) => item.facetKeys?.includes(selected)) : items,
+  ), [items, selected]);
 
   // Press side effect only — seeds the show query so the detail hero paints
   // immediately; the LinkPressable owns the navigation.
@@ -151,6 +156,7 @@ export default function FacetScreen() {
   const renderItem = useCallback(
     ({ item, index }: { item: FacetItem; index: number }) => {
       const isLastInRow = index % numColumns === numColumns - 1;
+      const detail = item.facetKeys?.find((key) => key !== selected && facetByKey(key));
       return (
         <View
           style={{
@@ -177,25 +183,20 @@ export default function FacetScreen() {
             >
               {item.show.title}
             </Text>
-            {item.show.year ? (
-              <Text className="mt-0.5 text-xs text-text-tertiary">
-                {item.show.year}
+            {detail || item.show.year ? (
+              <Text numberOfLines={2} className="mt-0.5 text-[12px] leading-[16px] text-text-tertiary">
+                {[item.show.year, detail && facetByKey(detail)?.title].filter(Boolean).join(" · ")}
               </Text>
             ) : null}
           </LinkPressable>
         </View>
       );
     },
-    [seedShow, itemWidth, numColumns],
+    [seedShow, itemWidth, numColumns, selected],
   );
 
   const listHeader = useMemo(() => {
     if (!hero || !group) return null;
-    const vote =
-      typeof hero.show.tmdbVoteAverage === "number" &&
-      hero.show.tmdbVoteAverage > 0
-        ? hero.show.tmdbVoteAverage.toFixed(1)
-        : null;
     return (
       <View className="pb-5">
         <LinkPressable
@@ -203,13 +204,15 @@ export default function FacetScreen() {
           onPress={() => seedShow(hero)}
           accessibilityRole="button"
           accessibilityLabel={`Open ${hero.show.title}, featured in ${facet?.title}`}
-          style={styles.heroCard}
+          style={[styles.heroCard, wide && styles.wideHero]}
           className="active:opacity-90 hover:opacity-90 web:transition-opacity"
         >
           <Image
-            source={{ uri: hero.show.backdropUrl ?? undefined }}
+            source={{ uri: resizeTmdbImageUrl(hero.show.backdropUrl, wide ? "w1280" : "w780") ?? undefined }}
+            recyclingKey={hero._id}
             style={StyleSheet.absoluteFill}
             contentFit="cover"
+            contentPosition={wide ? { top: "30%" } : "center"}
             cachePolicy="memory-disk"
             transition={220}
           />
@@ -219,7 +222,7 @@ export default function FacetScreen() {
             end={{ x: 0.5, y: 1 }}
             style={StyleSheet.absoluteFill}
           />
-          <View style={styles.heroContent}>
+          <View style={[styles.heroContent, wide && { maxWidth: 590 }]}>
             <View
               style={[styles.heroBadge, { backgroundColor: group.accent }]}
             >
@@ -233,7 +236,7 @@ export default function FacetScreen() {
                 importantForAccessibility="no"
               />
               <Text className="text-[10px] font-black uppercase text-text-inverse">
-                Featured
+                Top pick
               </Text>
             </View>
             <Text
@@ -242,46 +245,28 @@ export default function FacetScreen() {
             >
               {hero.show.title}
             </Text>
-            <View className="mt-1 flex-row items-center gap-2">
-              {hero.show.year ? (
-                <Text className="text-[13px] font-semibold text-text-secondary">
-                  {hero.show.year}
-                </Text>
-              ) : null}
-              {vote ? (
-                <View className="flex-row items-center gap-1">
-                  <Ionicons
-                    name="star"
-                    size={11}
-                    color="#FACC15"
-                    accessible={false}
-                    accessibilityElementsHidden
-                    aria-hidden={true}
-                    importantForAccessibility="no"
-                  />
-                  <Text className="text-[13px] font-semibold text-text-secondary">
-                    {vote}
-                  </Text>
-                </View>
-              ) : null}
-            </View>
+            <Text numberOfLines={1} className="mt-1 text-[13px] font-semibold text-text-secondary">
+              {[hero.show.year, ...(hero.facetKeys ?? []).filter((key) => key !== selected)
+                .slice(0, 2).map((key) => facetByKey(key)?.title)].filter(Boolean).join(" · ")}
+            </Text>
+            {hero.show.overview ? (
+              <Text numberOfLines={2} className="mt-2 text-[13px] leading-[18px] text-text-primary">
+                {hero.show.overview}
+              </Text>
+            ) : null}
           </View>
         </LinkPressable>
-
-        <View className="mt-6 mb-1 flex-row items-center gap-2">
-          <Text className="text-[11px] font-bold uppercase text-text-tertiary">
-            All shows
-          </Text>
-          <View className="flex-1 h-px bg-dark-border" />
-        </View>
       </View>
     );
-  }, [facet?.title, group, seedShow, hero]);
+  }, [facet?.title, group, seedShow, hero, selected, wide]);
 
   if (!facet || !group) {
     return (
       <View className="flex-1 bg-dark-bg items-center justify-center">
         <Text className="text-text-tertiary">Unknown category</Text>
+        <LinkPressable href="/explore" className="p-4">
+          <Text className="text-brand-400">Explore categories</Text>
+        </LinkPressable>
       </View>
     );
   }
@@ -291,10 +276,10 @@ export default function FacetScreen() {
       <PageTitle title={facet.title} />
       {/* Header (band is full-bleed; inner content tracks the page column) */}
       <View
-        className="pb-4 border-b border-dark-border"
+        className="border-b border-dark-border"
         style={{ paddingTop: insets.top + 8 }}
       >
-        <View className="px-6" style={pageStyle}>
+        <View className="px-6 pb-2" style={pageStyle}>
           <View className="flex-row items-center gap-3">
             {SHOW_BACK_BUTTON ? (
               <GlassPressable
@@ -337,70 +322,26 @@ export default function FacetScreen() {
                 </Text>
               </View>
             </View>
-          </View>
-          <Text
-            className="mt-3 text-[13px] leading-5 text-text-secondary"
-            numberOfLines={3}
-          >
-            {facet.description}
-          </Text>
-
-          {relatedFacets.length > 0 ? (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              className="mt-3 -mx-6"
-              contentContainerStyle={styles.relatedRow}
-              accessibilityLabel={`More ${group.title} categories`}
+            <LinkPressable
+              href={{ pathname: "/explore", params: { group: facet.group } }}
+              accessibilityLabel="Browse all categories"
+              className="h-11 w-11 items-center justify-center active:opacity-70"
             >
-              {relatedFacets.map((related) => {
-                const chipStyle = [
-                  styles.relatedChip,
-                  {
-                    backgroundColor: withAlpha(group.accent, 0.1),
-                    borderColor: withAlpha(group.accent, 0.3),
-                  },
-                ];
-                const chipText = (
-                  <Text className="text-[12px] font-semibold text-text-secondary">
-                    {related.title}
-                  </Text>
-                );
-                // Web pushes a real link so Back steps through categories;
-                // native keeps replace so chips don't stack screens.
-                if (Platform.OS === "web") {
-                  return (
-                    <LinkPressable
-                      key={related.key}
-                      href={`/facet/${related.key}`}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Browse ${related.title}`}
-                      style={chipStyle}
-                      className="active:opacity-75 hover:opacity-90 web:transition-opacity"
-                    >
-                      {chipText}
-                    </LinkPressable>
-                  );
-                }
-                return (
-                  <Pressable
-                    key={related.key}
-                    onPress={() => {
-                      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                      router.replace(`/facet/${related.key}`);
-                    }}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Browse ${related.title}`}
-                    style={chipStyle}
-                    className="active:opacity-75"
-                  >
-                    {chipText}
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-          ) : null}
+              <Ionicons name="grid-outline" size={21} color={group.accent} />
+            </LinkPressable>
+          </View>
         </View>
+        {choices.length > 1 && (
+          <View style={pageStyle}>
+            <DiscoveryFilters
+              label="Narrow these picks"
+              choices={choices}
+              selected={selected}
+              onChange={(key) => setFilter({ category: facetKey, key })}
+              accent={group.accent}
+            />
+          </View>
+        )}
       </View>
 
       {/* Featured + grid */}
@@ -409,7 +350,8 @@ export default function FacetScreen() {
       ) : (
         <View className="flex-1 px-6 pt-5" style={pageStyle}>
           <FlashList
-            key={`grid-${numColumns}`}
+            key={`grid-${numColumns}-${facetKey}-${selected}`}
+            {...(Platform.OS === "web" ? { windowSize: 3, initialNumToRender: 4, maxToRenderPerBatch: 4 } : {})}
             data={rest}
             renderItem={renderItem}
             numColumns={numColumns}
@@ -418,7 +360,14 @@ export default function FacetScreen() {
             keyExtractor={(item: FacetItem) => item._id}
             ListHeaderComponent={listHeader}
             ListEmptyComponent={
-              hero ? null : (
+              hero ? null : facetShowsQuery.isError ? (
+                <View className="items-center py-12">
+                  <Text className="text-text-secondary">Couldn’t load these shows.</Text>
+                  <Pressable accessibilityRole="button" onPress={() => facetShowsQuery.refetch()} className="p-4">
+                    <Text className="font-bold text-brand-400">Try again</Text>
+                  </Pressable>
+                </View>
+              ) : (
                 <View className="flex-1 items-center justify-center px-4 py-20">
                   <Ionicons name="sparkles" size={28} color="#6B7280" />
                   <Text className="mt-4 text-center text-[16px] font-bold text-text-primary">
@@ -452,22 +401,13 @@ const styles = StyleSheet.create({
     borderColor: "rgba(255,255,255,0.08)",
     borderRadius: 20,
     borderWidth: StyleSheet.hairlineWidth,
-    height: 190,
+    minHeight: 214,
     overflow: "hidden",
   },
+  wideHero: { minHeight: 300 },
   heroContent: {
     flex: 1,
     justifyContent: "flex-end",
     padding: 16,
-  },
-  relatedChip: {
-    borderRadius: 999,
-    borderWidth: StyleSheet.hairlineWidth,
-    marginRight: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-  },
-  relatedRow: {
-    paddingHorizontal: 24,
   },
 });

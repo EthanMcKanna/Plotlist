@@ -1,126 +1,49 @@
-import { memo, useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import {
   Platform,
   Pressable,
-  ScrollView,
+  FlatList,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from "react-native";
-import { Image } from "expo-image";
-import { LinearGradient } from "expo-linear-gradient";
+import { CategoryCard } from "../components/CategoryCard";
 import { Ionicons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import * as Haptics from "expo-haptics";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { PageHeading } from "../components/PageHeading";
 import { GlassPressable } from "../components/NativeGlass";
 import { FacetGroupPills } from "../components/GenreExplorer";
-import { LinkPressable } from "../components/LinkPressable";
 import { api } from "../lib/plotlist/api";
 import { useAction } from "../lib/plotlist/react";
 import {
   FACET_DEFS,
-  type FacetDef,
   type FacetGroupKey,
 } from "../lib/plotlist/facets";
 import {
   filterFacets,
-  formatShowCount,
+  GENRE_EXPLORER_GROUPS,
   getFacetsForGroup,
-  getGenreExplorerGroup,
-  withAlpha,
 } from "../lib/genreExplorer";
-import { useFacetPosters, useLoadFacetPreviews } from "../lib/useFacetPosters";
+import { useLoadFacetPreviews } from "../lib/useFacetPosters";
 import { SHOW_BACK_BUTTON, useIsDesktopWeb, usePosterGridLayout,
   useWebPageStyle,
   WEB_PAGE_MAX_WIDTH } from "../lib/webLayout";
 
-const H_PADDING = 24;
 const TILE_GAP = 12;
-const TILE_HEIGHT = 96;
 
 // Show counts change slowly (nightly-ish ingest), so one fetch per app
 // session is plenty.
 let showCountCache: Map<string, number> | null = null;
 
-const FacetTile = memo(function FacetTile({
-  facet,
-  accent,
-  count,
-  width,
-  onPress,
-}: {
-  facet: FacetDef;
-  accent: string;
-  count: number;
-  width: number;
-  onPress: (facet: FacetDef) => void;
-}) {
-  const poster = useFacetPosters(facet.key)[0];
-  const countLabel = formatShowCount(count);
-  return (
-    <LinkPressable
-      href={`/facet/${facet.key}`}
-      onPress={() => onPress(facet)}
-      accessibilityRole="button"
-      accessibilityLabel={
-        countLabel
-          ? `Browse ${facet.title}, ${countLabel} shows`
-          : `Browse ${facet.title}`
-      }
-      style={[styles.tile, { width }]}
-      className="active:opacity-85 hover:opacity-90 web:transition-opacity"
-    >
-      <LinearGradient
-        colors={[withAlpha(accent, 0.3), withAlpha(accent, 0.06)]}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 1 }}
-        style={StyleSheet.absoluteFill}
-      />
-      {poster ? (
-        <View style={styles.tilePoster}>
-          <Image
-            source={{ uri: poster }}
-            style={StyleSheet.absoluteFill}
-            contentFit="cover"
-            cachePolicy="memory-disk"
-            priority="low"
-            transition={220}
-          />
-        </View>
-      ) : null}
-      <View style={styles.tileContent}>
-        <Text
-          className="text-[14px] font-extrabold leading-[18px] text-text-primary"
-          numberOfLines={2}
-        >
-          {facet.title}
-        </Text>
-        {countLabel ? (
-          <Text
-            className="text-xs font-bold"
-            style={{ color: accent, paddingRight: 40 }}
-            numberOfLines={1}
-          >
-            {countLabel} shows
-          </Text>
-        ) : null}
-      </View>
-    </LinkPressable>
-  );
-});
-
-// The full facet catalog, Spotify-browse style: pick a group, scan its
-// categories as accent-washed tiles with poster art peeking from the corner.
-// The filter cuts across every group. Reached from the search page explorer.
 export default function ExploreScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const getFacetBrowse = useAction(api.embeddings.getFacetBrowse);
-  const { itemWidth: tileWidth } = usePosterGridLayout({
+  const { numColumns, itemWidth: tileWidth } = usePosterGridLayout({
     horizontalPadding: 48,
     gap: TILE_GAP,
     minColumns: 2,
@@ -130,7 +53,10 @@ export default function ExploreScreen() {
   const isDesktopWeb = useIsDesktopWeb();
 
   const [filter, setFilter] = useState("");
-  const [selectedGroup, setSelectedGroup] = useState<FacetGroupKey>("mood");
+  const params = useLocalSearchParams();
+  const [selectedGroup, setSelectedGroup] = useState<FacetGroupKey>(() =>
+    GENRE_EXPLORER_GROUPS.find(({ key }) => key === params.group)?.key ?? "mood",
+  );
   const [showCounts, setShowCounts] = useState<Map<string, number> | null>(
     showCountCache,
   );
@@ -139,7 +65,6 @@ export default function ExploreScreen() {
   // follows the deferred value so typing never blocks on re-rendering it.
   const deferredFilter = useDeferredValue(filter);
   const isFiltering = deferredFilter.trim().length > 0;
-  const group = getGenreExplorerGroup(selectedGroup);
   const groupFacets = useMemo(
     () => getFacetsForGroup(selectedGroup),
     [selectedGroup],
@@ -176,27 +101,6 @@ export default function ExploreScreen() {
   // cross-group filter matches while filtering.
   const visibleFacets = isFiltering ? filteredFacets : groupFacets;
   useLoadFacetPreviews(visibleFacets);
-
-  // Navigation belongs to the tile's LinkPressable; this is the press
-  // side effect only. Stable identity keeps the memoized tiles quiet.
-  const handleOpenFacet = useCallback(() => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-  }, []);
-
-  const renderTiles = (facets: FacetDef[], accentFor: (facet: FacetDef) => string) => (
-    <View style={styles.tileGrid}>
-      {facets.map((facet) => (
-        <FacetTile
-          key={facet.key}
-          facet={facet}
-          accent={accentFor(facet)}
-          count={showCounts?.get(facet.key) ?? 0}
-          width={tileWidth}
-          onPress={handleOpenFacet}
-        />
-      ))}
-    </View>
-  );
 
   return (
     <View className="flex-1 bg-dark-bg">
@@ -290,47 +194,37 @@ export default function ExploreScreen() {
         />
       ) : null}
 
-      {/* Tiles */}
-      <ScrollView
-        contentContainerStyle={{
-          paddingBottom: insets.bottom + 40,
-          paddingHorizontal: H_PADDING,
-          paddingTop: isFiltering ? 16 : 14,
-          ...pageStyle,
-        }}
-        keyboardShouldPersistTaps="handled"
-      >
-        {isFiltering ? (
-          filteredFacets.length === 0 ? (
-            <View className="items-center px-4 py-20">
-              <Ionicons name="search" size={28} color="#6B7280" />
-              <Text className="mt-4 text-center text-[16px] font-bold text-text-primary">
-                No categories match
-              </Text>
-              <Text className="mt-2 text-center text-[13px] leading-5 text-text-tertiary">
-                Try a different word — moods, genres, and formats all count.
-              </Text>
-            </View>
-          ) : (
-            <View>
-              <Text className="mb-3 text-xs font-bold uppercase text-text-tertiary">
-                {filteredFacets.length}{" "}
-                {filteredFacets.length === 1 ? "match" : "matches"}
-              </Text>
-              {renderTiles(filteredFacets, (facet) =>
-                getGenreExplorerGroup(facet.group).accent,
-              )}
-            </View>
-          )
-        ) : (
-          <View>
-            <Text className="mb-3 text-[12px] leading-[17px] text-text-tertiary">
-              {group.title} · {groupFacets.length} categories
+      <View style={pageStyle} className="flex-1 px-6">
+        <FlatList
+          key={`${numColumns}-${isFiltering ? "filter" : selectedGroup}`}
+          data={visibleFacets}
+          keyExtractor={(item) => item.key}
+          renderItem={({ item }) => (
+            <CategoryCard facet={item} count={showCounts?.get(item.key)} width={tileWidth} />
+          )}
+          numColumns={numColumns}
+          initialNumToRender={5}
+          windowSize={3}
+          columnWrapperStyle={{ gap: TILE_GAP }}
+          contentContainerStyle={{ paddingBottom: insets.bottom + 40, paddingTop: 14, gap: TILE_GAP }}
+          keyboardShouldPersistTaps="handled"
+          automaticallyAdjustKeyboardInsets
+          ListHeaderComponent={
+            <Text className="text-[13px] font-semibold text-text-secondary">
+              {isFiltering ? `${filteredFacets.length} ${filteredFacets.length === 1 ? "match" : "matches"}`
+                : `${groupFacets.length} categories`}
             </Text>
-            {renderTiles(groupFacets, () => group.accent)}
-          </View>
-        )}
-      </ScrollView>
+          }
+          ListEmptyComponent={
+            <View className="items-center px-4 py-16">
+              <Text className="text-[16px] font-bold text-text-primary">No categories match</Text>
+              <Text className="mt-2 text-center text-[13px] leading-5 text-text-tertiary">
+                Try a mood, genre or format.
+              </Text>
+            </View>
+          }
+        />
+      </View>
     </View>
   );
 }
@@ -345,38 +239,5 @@ const styles = StyleSheet.create({
   },
   groupPills: {
     paddingTop: 12,
-  },
-  tile: {
-    backgroundColor: "#161A22",
-    borderColor: "rgba(255,255,255,0.08)",
-    borderRadius: 16,
-    borderWidth: StyleSheet.hairlineWidth,
-    height: TILE_HEIGHT,
-    overflow: "hidden",
-  },
-  // The corner poster only intrudes on the lower-right, so the title keeps
-  // the full width; only the count row needs to clear the artwork.
-  tileContent: {
-    flex: 1,
-    justifyContent: "space-between",
-    padding: 12,
-  },
-  tileGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: TILE_GAP,
-  },
-  tilePoster: {
-    backgroundColor: "#1C2028",
-    borderColor: "rgba(255,255,255,0.16)",
-    borderRadius: 7,
-    borderWidth: StyleSheet.hairlineWidth,
-    bottom: -12,
-    height: 72,
-    overflow: "hidden",
-    position: "absolute",
-    right: -10,
-    transform: [{ rotate: "14deg" }],
-    width: 48,
   },
 });
