@@ -57,6 +57,25 @@ function build(overrides: Partial<ContinueCandidateInput> & { status?: string })
 }
 
 describe("buildContinueCandidate", () => {
+  it("preserves ranking and gaps when the database returns positions and last activity separately", () => {
+    const detailPayload = {
+      status: "Returning Series",
+      seasons: [{ seasonNumber: 1, episodeCount: 7 }],
+      lastEpisodeToAir: { seasonNumber: 1, episodeNumber: 7 },
+    };
+    const progressEpisodes = [
+      { seasonNumber: 1, episodeNumber: 4, watchedAt: NOW - DAY_MS },
+      { seasonNumber: 1, episodeNumber: 1, watchedAt: NOW },
+    ];
+    const grouped = build({
+      detailPayload,
+      progressEpisodes: progressEpisodes.map(({ seasonNumber, episodeNumber }) => ({ seasonNumber, episodeNumber })),
+      lastWatchedAt: NOW,
+    });
+    expect(grouped).toEqual(build({ detailPayload, progressEpisodes }));
+    expect(grouped).toMatchObject({ lastWatchedAt: NOW, nextEpisodeNumber: 5, gapCount: 2 });
+  });
+
   it("ranks tonight's drop by the start of the user's local day, above last night's binge", () => {
     const candidate = build({
       detailPayload: {

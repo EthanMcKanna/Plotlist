@@ -121,7 +121,7 @@ export function computeShowProgressFacts({
   isEnded: boolean;
   lastAiredEpisode: EpisodePosition | null;
 }): ShowProgressFacts {
-  const released = listReleasedEpisodes({ seasons, isEnded, lastAiredEpisode });
+  const released = releasedSeasons({ seasons, isEnded, lastAiredEpisode });
   const watchedKeys = new Set<string>();
   let latestWatched: EpisodePosition | null = null;
   for (const episode of watchedEpisodes ?? []) {
@@ -142,15 +142,23 @@ export function computeShowProgressFacts({
   }
 
   let hasReleasedAfterFrontier = false;
+  let releasedCount = 0;
   const gapEpisodes: EpisodePosition[] = [];
-  for (const episode of released) {
-    if (watchedKeys.has(`${episode.seasonNumber}:${episode.episodeNumber}`)) {
-      continue;
-    }
-    if (!latestWatched || compareEpisodePositions(episode, latestWatched) > 0) {
-      hasReleasedAfterFrontier = true;
-    } else {
-      gapEpisodes.push(episode);
+  for (const season of released) {
+    const { seasonNumber } = season;
+    releasedCount += season.releasedCount;
+    // Gaps are strictly behind the frontier. A new viewer of a long-running
+    // show shouldn't pay to allocate or walk its entire back catalog.
+    const watchedThrough = !latestWatched || seasonNumber > latestWatched.seasonNumber
+      ? 0
+      : seasonNumber === latestWatched.seasonNumber
+        ? Math.min(season.releasedCount, latestWatched.episodeNumber)
+        : season.releasedCount;
+    if (watchedThrough < season.releasedCount) hasReleasedAfterFrontier = true;
+    for (let episodeNumber = 1; episodeNumber <= watchedThrough; episodeNumber++) {
+      if (!watchedKeys.has(`${seasonNumber}:${episodeNumber}`)) {
+        gapEpisodes.push({ seasonNumber, episodeNumber });
+      }
     }
   }
 
@@ -159,7 +167,7 @@ export function computeShowProgressFacts({
     hasReleasedAfterFrontier,
     isEnded,
     gapEpisodes,
-    releasedCount: released.length,
+    releasedCount,
   };
 }
 

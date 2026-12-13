@@ -85,8 +85,10 @@ export type ContinueCandidateInput = {
   progressEpisodes: ReadonlyArray<{
     seasonNumber: number;
     episodeNumber: number;
-    watchedAt: number;
+    watchedAt?: number;
   }>;
+  /** Most recent activity when storage returns positions and max time separately. */
+  lastWatchedAt?: number;
   releaseEvents: ReadonlyArray<UpNextReleaseEvent>;
   day: ContinueDayContext;
   /** Date-only lower bound for release events that still count as "new". */
@@ -134,10 +136,12 @@ export function buildContinueCandidate(input: ContinueCandidateInput): ContinueC
     watchedEpisodes: progressEpisodes,
     seasons,
   });
-  let latestWatchedAt: number | null = null;
-  for (const episode of progressEpisodes) {
-    if (Number.isFinite(episode.watchedAt)) {
-      latestWatchedAt = Math.max(latestWatchedAt ?? 0, episode.watchedAt);
+  let latestWatchedAt = input.lastWatchedAt ?? null;
+  if (latestWatchedAt === null) {
+    for (const { watchedAt } of progressEpisodes) {
+      if (typeof watchedAt === "number" && Number.isFinite(watchedAt)) {
+        latestWatchedAt = Math.max(latestWatchedAt ?? 0, watchedAt);
+      }
     }
   }
 

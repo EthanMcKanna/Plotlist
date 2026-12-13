@@ -7,6 +7,7 @@ import {
   desc,
   eq,
   getTableColumns,
+  gt,
   gte,
   inArray,
   isNull,
@@ -41,6 +42,7 @@ import {
   showNotificationMutes,
   shows,
   tmdbDetailsCache,
+  tmdbSeasonCache,
   tmdbListCache,
   tmdbSearchCache,
   userTastePreferences,
@@ -5063,18 +5065,23 @@ async function loadContinueCandidates(
       .leftJoin(tmdbDetailsCache, showDetailJoin)
       .where(inArray(shows.id, chunk)),
   );
+  // Continue needs gaps and a viewer's latest activity, but the individual
+  // watch timestamps don't affect ordering within a show. Group by series
+  // before crossing D1 so a long history doesn't hydrate thousands of rows.
   const progressStatements = scopedChunks.map((chunk) =>
     db
       .select({
         showId: episodeProgress.showId,
-        seasonNumber: episodeProgress.seasonNumber,
-        episodeNumber: episodeProgress.episodeNumber,
-        watchedAt: episodeProgress.watchedAt,
+        lastWatchedAt: sql<number>`max(${episodeProgress.watchedAt})`.as("last_watched_at"),
+        positions: sql<string>`json_group_array(json_array(
+          ${episodeProgress.seasonNumber}, ${episodeProgress.episodeNumber}
+        ))`.as("positions"),
       })
       .from(episodeProgress)
       .where(
         and(eq(episodeProgress.userId, userId), inArray(episodeProgress.showId, chunk)),
-      ),
+      )
+      .groupBy(episodeProgress.showId),
   );
   const releaseStatements = scopedChunks.map((chunk) =>
     db
@@ -5120,25 +5127,15 @@ async function loadContinueCandidates(
     existing.push(event);
     releaseRowsByShowId.set(event.showId, existing);
   }
-  const progressByShow = new Map<
-    string,
-    Array<{ seasonNumber: number; episodeNumber: number; watchedAt: number }>
-  >();
-  for (const entry of progressRows) {
-    const existing = progressByShow.get(entry.showId) ?? [];
-    existing.push({
-      seasonNumber: entry.seasonNumber,
-      episodeNumber: entry.episodeNumber,
-      watchedAt: entry.watchedAt,
-    });
-    progressByShow.set(entry.showId, existing);
-  }
+  const progressByShow = new Map(progressRows.map((row) => [row.showId, row]));
 
   const statusWriteBacks: ReturnType<typeof statusCorrection>[] = [];
   const candidates: ContinueCandidate[] = [];
   for (const row of rows) {
     const show = showById.get(row.showId);
     if (!show) continue;
+    const progress = progressByShow.get(show.id);
+    const positions: [number, number][] = progress ? JSON.parse(progress.positions) : [];
     const core = buildContinueCandidate({
       state: {
         id: row.id,
@@ -5147,7 +5144,8 @@ async function loadContinueCandidates(
         updatedAt: row.updatedAt,
       },
       detailPayload: show.externalSource === "tmdb" ? detailsByShowId.get(show.id) : undefined,
-      progressEpisodes: progressByShow.get(show.id) ?? [],
+      progressEpisodes: positions.map(([seasonNumber, episodeNumber]) => ({ seasonNumber, episodeNumber })),
+      lastWatchedAt: progress?.lastWatchedAt,
       releaseEvents: releaseRowsByShowId.get(show.id) ?? [],
       day,
       releasedSince,
@@ -8455,25 +8453,23 @@ export const actionHandlers: Record<string, RpcHandler> = {
   },
   "shows:getSeasonDetails": async ({ args }) => {
     const parsed = z.object({ showId: z.string(), seasonNumber: z.number() }).parse(args ?? {});
-    const showRows = await db.select().from(shows).where(eq(shows.id, parsed.showId)).limit(1);
-    const show = showRows[0];
-    if (!show || show.externalSource !== "tmdb") return null;
-    // Read-through: v2 cache rows carry everything the guide and episode
-    // sheet render, so a fresh hit skips TMDB entirely (this handler used to
-    // fetch live on every call — 3 TMDB round trips per show open). v1 rows
-    // (up-next-only shape) fall through and get upgraded by the write below.
-    const cachedSeasons = await readSeasonCacheEntries([
-      { externalId: show.externalId, seasonNumber: parsed.seasonNumber },
-    ]).catch(() => new Map<string, never>());
-    const cachedEntry = cachedSeasons.get(
-      seasonCacheKey(show.externalId, parsed.seasonNumber),
-    );
-    if (
-      cachedEntry &&
-      cachedEntry.expiresAt > Date.now() &&
-      (cachedEntry.payload.version ?? 1) >= SEASON_CACHE_PAYLOAD_VERSION
-    ) {
-      return seasonDetailsFromCachedPayload(cachedEntry.payload);
+    // One indexed lookup on a warm guide. Don't pull the full show row or
+    // transfer expired detail payloads we cannot use.
+    const [show] = await db
+      .select({ externalId: shows.externalId, cached: tmdbSeasonCache.payload })
+      .from(shows)
+      .leftJoin(tmdbSeasonCache, and(
+        eq(tmdbSeasonCache.externalSource, shows.externalSource),
+        eq(tmdbSeasonCache.externalId, shows.externalId),
+        eq(tmdbSeasonCache.seasonNumber, parsed.seasonNumber),
+        gt(tmdbSeasonCache.expiresAt, Date.now()),
+      ))
+      .where(and(eq(shows.id, parsed.showId), eq(shows.externalSource, "tmdb")))
+      .limit(1);
+    if (!show) return null;
+    const cached = show.cached as CachedSeasonPayload | null;
+    if (Array.isArray(cached?.episodes) && (cached.version ?? 1) >= SEASON_CACHE_PAYLOAD_VERSION) {
+      return seasonDetailsFromCachedPayload(cached);
     }
     const payload = normalizeTmdbSeasonDetails(
       await tmdb(`/tv/${show.externalId}/season/${parsed.seasonNumber}`),
@@ -8482,7 +8478,10 @@ export const actionHandlers: Record<string, RpcHandler> = {
     // guide so the continue rail has metadata without its own TMDB call.
     const slim = slimSeasonPayload(payload);
     if (slim) {
-      await upsertSeasonCacheEntry(show.externalId, slim).catch(() => {});
+      deferBackgroundWork(
+        upsertSeasonCacheEntry(show.externalId, slim),
+        "episode guide cache refresh",
+      );
     }
     return payload;
   },

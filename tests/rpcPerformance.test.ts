@@ -5,6 +5,8 @@ import { clientRateLimitKey, getClientIp } from "../api/_lib/rate-limit";
 import { runWithBackgroundScope } from "../api/_lib/background";
 import { initVectorizeIndex } from "../worker/vectorize";
 import { initDb } from "../api/_lib/db";
+import { readSeasonRuntimes } from "../api/_lib/season-cache";
+import { getWatchInsightsForUser } from "../api/_lib/watch-insights";
 import { actionHandlers, queryHandlers } from "../api/_lib/rpc";
 import { getRpcEdgeCacheTtl, writeRpcEdgeCache } from "../api/_lib/edge-cache";
 import { getSearchDiscoverFetchPlan, SEARCH_DISCOVER_SECTIONS } from "../lib/searchDiscover";
@@ -323,6 +325,58 @@ describeSqlite("RPC read budgets", () => {
       if (apiKey === undefined) delete process.env.TMDB_API_KEY;
       else process.env.TMDB_API_KEY = apiKey;
     }
+  });
+
+  it("uses one query for a cached season and keeps runtime projections scoped to exact TV pairs", async () => {
+    addShow(1);
+    const insert = sqlite.prepare(
+      "insert into tmdb_season_cache (id,external_source,external_id,season_number,payload,fetched_at,expires_at) values (?,?,?,?,?,0,?)",
+    );
+    for (const [source, season, minutes] of [
+      ["tmdb", 1, 36], ["tmdb", 2, 40], ["tmdb-person", 1, 92],
+    ] as const) {
+      insert.run(`${source}-${season}`, source, "1", season, JSON.stringify({
+        version: 2, seasonNumber: season, episodes: [
+          { episodeNumber: 1, seasonNumber: season, name: "Pilot", runtime: minutes, guestStars: [{ name: "Test" }] },
+          { episodeNumber: 2, seasonNumber: season, runtime: null },
+        ],
+      }), Date.now() + 60000);
+    }
+    await expect(actionHandlers["shows:getSeasonDetails"]({
+      req, args: { showId: "s1", seasonNumber: 1 },
+    })).resolves.toMatchObject({
+      seasonNumber: 1,
+      episodes: [{ runtime: 36, name: "Pilot", guestStars: [{ name: "Test" }] }, { episodeNumber: 2 }],
+    });
+    expect(stats.statements).toBe(1);
+    const first = { externalId: "1", seasonNumber: 1 };
+    const runtimes = await readSeasonRuntimes([first, first, { externalId: "2", seasonNumber: 2 }]);
+    expect(runtimes).toEqual(new Map([["1:1", [{ episodeNumber: 1, runtime: 36 }]]]));
+    expect(stats.statements).toBe(2);
+  });
+
+  it("keeps timestamps, episode IDs and runtime fallbacks identical on a stats cache hit", async () => {
+    addShow(1);
+    const now = Date.UTC(2026, 11, 12, 20);
+    sqlite.exec(`
+      insert into episode_progress values ('one','viewer','s1',1,1,${now - 1000});
+      insert into episode_progress values ('two','viewer','s1',2,1,${now});
+      insert into episode_progress values ('ignored','another','s1',1,2,${now});
+      insert into tmdb_season_cache values ('s','tmdb','1',1,
+        '{"episodes":[{"episodeNumber":1,"runtime":28},{"episodeNumber":2,"runtime":32}]}',0,1);
+    `);
+    const writes: Promise<unknown>[] = [];
+    const cold = await runWithBackgroundScope({ waitUntil: (task) => writes.push(task) },
+      () => getWatchInsightsForUser("viewer", -360, now));
+    await Promise.all(writes);
+    expect(cold.totals).toMatchObject({ episodes: 2, minutes: 58, exactRuntimeShare: 0.5 });
+    expect(cold.recentEpisodes).toMatchObject([
+      { id: "two", watchedAt: now, runtimeMinutes: 30 },
+      { id: "one", watchedAt: now - 1000, runtimeMinutes: 28 },
+    ]);
+    stats.statements = 0;
+    expect(await getWatchInsightsForUser("viewer", -360, now + 1000)).toEqual(cold);
+    expect(stats.statements).toBe(4);
   });
 
   it("hydrates ranked FTS hits in one statement and returns the navigation id", async () => {
