@@ -1,7 +1,8 @@
-import { describe, expect, it } from "@jest/globals";
+import { afterEach, describe, expect, it, jest } from "@jest/globals";
 
 import {
   buildProviderSectionsFromCatalog,
+  coordinateHomeLoads,
   getHomeShowSignal,
   normalizeHomeCatalogPayload,
   shouldUseBatchedHomeCatalog,
@@ -792,5 +793,40 @@ describe("home catalog payload", () => {
       ),
     ).toBe(true);
     expect(shouldUseBatchedHomeCatalog("https://plotlist.app", null)).toBe(true);
+  });
+});
+
+describe("home load coordination", () => {
+  afterEach(() => { jest.useRealTimers(); });
+
+  it("reveals cold content early, then applies late results once", async () => {
+    jest.useFakeTimers();
+    const first = jest.fn();
+    const second = jest.fn();
+    let finish!: (apply: () => void) => void;
+    const slow = new Promise<() => void>((resolve) => { finish = resolve; });
+    const cancel = coordinateHomeLoads([Promise.resolve(first), slow], true);
+    await Promise.resolve();
+    expect(first).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(500);
+    expect(first).toHaveBeenCalledTimes(1);
+    finish(second);
+    await Promise.resolve();
+    jest.advanceTimersByTime(4000);
+    expect(second).toHaveBeenCalledTimes(1);
+    expect(first).toHaveBeenCalledTimes(1);
+    cancel();
+  });
+
+  it("keeps warm rails together and drops canceled loads", async () => {
+    jest.useFakeTimers();
+    const apply = jest.fn();
+    const cancel = coordinateHomeLoads([Promise.resolve(apply), new Promise(() => {})], false);
+    await Promise.resolve();
+    jest.advanceTimersByTime(500);
+    expect(apply).not.toHaveBeenCalled();
+    cancel();
+    jest.advanceTimersByTime(4000);
+    expect(apply).not.toHaveBeenCalled();
   });
 });

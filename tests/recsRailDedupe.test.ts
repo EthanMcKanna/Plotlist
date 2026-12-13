@@ -21,6 +21,12 @@ describe("dedupeRailItems", () => {
     expect([...used].sort()).toEqual(["v", "w", "x", "y", "z"]);
   });
 
+  it("releases all picks when a shelf would be too short to display", () => {
+    const used = new Set(["seen"]);
+    expect(dedupeRailItems(rail(["a", "seen", "a", "b"]), used, 10, 4)).toEqual([]);
+    expect([...used]).toEqual(["seen"]);
+  });
+
   it("does not claim items beyond the limit", () => {
     const used = new Set<string>();
     dedupeRailItems(rail(["a", "b", "c"]), used, 1);

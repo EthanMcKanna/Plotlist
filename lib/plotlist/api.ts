@@ -84,6 +84,7 @@ export const api = {
     search: ref("query", "shows:search"),
     searchCatalog: ref("action", "shows:searchCatalog"),
     getHomeCatalog: ref("action", "shows:getHomeCatalog"),
+    getSearchDiscover: ref("action", "shows:getSearchDiscover"),
     getTmdbList: ref("action", "shows:getTmdbList"),
     ingestFromCatalog: ref("action", "shows:ingestFromCatalog"),
     getExtendedDetails: ref("action", "shows:getExtendedDetails"),

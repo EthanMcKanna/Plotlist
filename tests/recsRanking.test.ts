@@ -124,6 +124,16 @@ describe("rankCandidates", () => {
 });
 
 describe("aggregateProfileFacets", () => {
+  it("uses repeated negative evidence to demote a theme while preserving other interests", () => {
+    const shared = { key: "cozy-crime", score: 0.9 };
+    const facets = aggregateProfileFacets([
+      { weight: 1, facets: [shared, { key: "space-opera", score: 0.7 }] },
+      { weight: -1, facets: [shared] },
+      { weight: -1.2, facets: [shared] },
+    ]);
+    expect(facets).toEqual([{ key: "space-opera", score: 1 }]);
+  });
+
   it("weights facets by seed affinity and normalizes to the max", () => {
     const facets = aggregateProfileFacets([
       { weight: 2, facets: [{ key: "cozy-crime", score: 0.8 }] },

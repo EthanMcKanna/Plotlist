@@ -132,6 +132,7 @@ describe("home rail health", () => {
 
   it("counts explicit home signals as recent demand without accepting generic score copy", () => {
     const report = auditHomeRailHealth({
+      now: Date.UTC(2026, 5, 22),
       items: [
         { ...item("returning-1"), year: 2013, homeSignal: "S9 airing now" },
         { ...item("returning-2"), year: 2022, homeSignal: "Returns Jun 21" },

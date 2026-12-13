@@ -31,6 +31,7 @@ import {
   useMutation,
   usePaginatedQuery,
   useQuery,
+  useQueryState,
 } from "../../lib/plotlist/react";
 import {
   SHOW_BACK_BUTTON,
@@ -168,7 +169,6 @@ type WatchStatus =
   | "finished"
   | "paused"
   | "dropped";
-type ExtendedDetailsLoadState = "idle" | "loading" | "ready";
 const EMPTY_SIMILAR_SHOWS: any[] = [];
 
 // "Finished" lands on caught_up server-side when the show is still airing
@@ -725,7 +725,7 @@ export default function ShowScreen() {
 
   const { isAuthenticated: sessionAuthenticated } = useAuth();
   const isAuthenticated = isShowPreview || sessionAuthenticated;
-  const queriedShow = useQuery(
+  const { data: queriedShow, isFetching: loadingShow } = useQueryState(
     api.shows.get,
     !isShowPreview && showId ? { showId } : "skip",
   );
@@ -1261,11 +1261,13 @@ export default function ShowScreen() {
     [show?.extendedDetails],
   );
   const hasCachedExtendedDetails = Boolean(cachedExtendedDetails);
-  // Only shows the server hasn't cached details for need the live fetch; it
-  // rides the react-query cache so back-navigation reuses the answer.
+  // A card preview has no details yet. Wait for shows:get to confirm a
+  // cache miss before starting a second request for the same payload.
+  const loadingPreview = Boolean(queriedShow?.isShowPreview && loadingShow);
   const shouldFetchExtendedDetails =
     !isShowPreview &&
     showHasLoaded &&
+    !loadingPreview &&
     Boolean(showId) &&
     Boolean(showExternalId) &&
     !hasCachedExtendedDetails;
@@ -1280,13 +1282,6 @@ export default function ShowScreen() {
         : null,
     [extendedDetailsQuery.data, shouldFetchExtendedDetails],
   );
-  const extendedDetailsLoadState: ExtendedDetailsLoadState = isShowPreview
-    ? "ready"
-    : !showHasLoaded
-      ? "idle"
-      : shouldFetchExtendedDetails && extendedDetailsQuery.isLoading
-        ? "loading"
-        : "ready";
   useEffect(() => {
     if (extendedDetailsQuery.isError) {
       console.error("Failed to fetch extended details");
@@ -2615,18 +2610,9 @@ export default function ShowScreen() {
     activeDetails?.backdropPath ??
     show?.backdropUrl ??
     null;
-  const showQuerySettled = isShowPreview || showHasLoaded;
-  const extendedDetailsSettled =
-    isShowPreview ||
-    !showExternalId ||
-    Boolean(activeDetails) ||
-    extendedDetailsLoadState === "ready";
-  // Reviews render below the fold and stream in on their own; gating first
-  // paint on them (or showing the app-icon boot screen) made every show tap
-  // feel like an app relaunch.
-  const initialDetailSurfaceReady = showQuerySettled && extendedDetailsSettled;
-
-  if (!initialDetailSurfaceReady) {
+  // Title, artwork and overview can paint before live TMDB details arrive.
+  // Only a direct link without a cached show needs the full skeleton.
+  if (!showHasLoaded) {
     return <ShowDetailSkeleton onBack={handleBackPress} />;
   }
 
@@ -3064,18 +3050,27 @@ export default function ShowScreen() {
 
         {/* ─── Overview ─── */}
         <View className="mt-8 px-6">
-          <Text
-            className="text-sm text-text-secondary"
-            style={[
-              { lineHeight: 22 },
-              Platform.OS === "web" && { userSelect: "text" as const },
-            ]}
-          >
-            {show?.overview ?? "No overview available."}
-          </Text>
+          {loadingPreview && !show?.overview ? (
+            <ShimmerBlock width="100%" height={56} radius={10} />
+          ) : (
+            <Text
+              className="text-sm text-text-secondary"
+              style={[
+                { lineHeight: 22 },
+                Platform.OS === "web" && { userSelect: "text" as const },
+              ]}
+            >
+              {show?.overview ?? "No overview available."}
+            </Text>
+          )}
         </View>
 
         {/* ─── At a Glance ─── */}
+        {!activeDetails && (loadingPreview || extendedDetailsQuery.isLoading) && (
+          <View className="mx-6 mt-8">
+            <ShimmerBlock width="100%" height={76} radius={18} />
+          </View>
+        )}
         {activeDetails && (
           <GlassSurface
             radius={18}

@@ -10,7 +10,6 @@ import {
 import {
   AppState,
   Platform,
-  Pressable,
   RefreshControl,
   StyleSheet,
   Text,
@@ -29,6 +28,7 @@ import { useAccent } from "../../lib/appearanceStore";
 import { notifyError } from "../../lib/dialogs";
 import { guardedPush } from "../../lib/navigation";
 import { queryDataUpdatedAt, useAction, useQuery } from "../../lib/plotlist/react";
+import { seedShowPreview } from "../../lib/showPreview";
 import { queryClient } from "../../lib/queryClient";
 import { getUpNextQueryArgs } from "../../lib/upNextQueryArgs";
 import { api } from "../../lib/plotlist/api";
@@ -75,6 +75,7 @@ import {
   buildVisibleFreshRailItems,
 } from "../../lib/homeFreshRail";
 import {
+  getHomeSignalReleaseDistanceDays,
   hasChartOnlyHomeSignal,
   hasReleaseWindowHomeSignal,
 } from "../../lib/homeCurrentSignal";
@@ -114,6 +115,7 @@ import {
   HOME_RAIL_DISTINCT_FLOOR,
   HOME_RAIL_POOL_LIMIT,
   type HomeData,
+  getHomeShowSignal,
   useHomeData,
 } from "../../lib/useHomeData";
 import { useScrollToTopOnTabPress } from "../../lib/useScrollToTopOnTabPress";
@@ -183,13 +185,17 @@ function getShelfTopUpCandidates(items: SignatureRailItem[], minimum: number) {
 const homeSectionKeyExtractor = (item: HomeSection) => item.kind;
 
 function getFreshRoomTopUpItems(
-  data: Pick<HomeData, "streamingRooms" | "getCatalogForKey">,
+  data: Pick<HomeData, "streamingRooms" | "getCatalogForKey" | "generatedAt">,
 ): SignatureRailItem[] {
   const rooms = data.streamingRooms.map((room) => ({
     items: room.items.flatMap((item) => {
       const key = String(getProviderRoomItemRailKey(item));
       const catalog = data.getCatalogForKey(key);
       const title = catalog?.title ?? item.title;
+      if (catalog?.releaseDate) {
+        const days = getHomeSignalReleaseDistanceDays(catalog, data.generatedAt);
+        if (days === null || days < -90 || days > 14) return [];
+      }
       const railItem: SignatureRailItem = {
         key,
         title,
@@ -197,7 +203,11 @@ function getFreshRoomTopUpItems(
         backdropUrl: catalog?.backdropUrl ?? item.backdropUrl ?? null,
         overview: catalog?.overview ?? null,
         year: catalog?.year ?? null,
-        signal: catalog?.homeSignal ?? item.homeSignal ?? null,
+        releaseDate: catalog?.releaseDate,
+        homeScore: catalog?.homeScore,
+        signal: catalog?.releaseDate
+          ? getHomeShowSignal(catalog, data.generatedAt)
+          : catalog?.homeSignal ?? item.homeSignal ?? null,
       };
       return hasReleaseWindowHomeSignal(railItem) ? [railItem] : [];
     }),
@@ -371,8 +381,8 @@ export function HomeSurface({
       surfaceNow,
     ],
   );
-  // For You borrows from the other rails only while each keeps its distinct
-  // floor, so filling the shelf never leaves a later rail short.
+  // Only the starter shelf borrows from discovery. A personalized shelf
+  // must stay within the server pool that excludes previously seen titles.
   const forYouTopUpSources = useMemo(
     () => [
       {
@@ -402,7 +412,7 @@ export function HomeSurface({
     () => {
       const candidates = topUpHomeRailItemsPreservingSources(
         primaryShelfItems,
-        forYouTopUpSources,
+        hasPersonalTasteSignals && primaryShelfItems[0]?.personalRank ? [] : forYouTopUpSources,
         forYouPreviewKeys,
         MIN_FEATURE_RAIL_ITEMS,
         targetRailItems,
@@ -485,7 +495,7 @@ export function HomeSurface({
   );
   const freshRoomTopUpItems = useMemo(
     () => getFreshRoomTopUpItems(data),
-    [data.getCatalogForKey, data.streamingRooms],
+    [data.generatedAt, data.getCatalogForKey, data.streamingRooms],
   );
   // Reserves: the leading fresh/critics titles are settled before Quick
   // picks so a later rail cannot take them; they keep the strict (small)
@@ -773,6 +783,7 @@ export function HomeSurface({
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
       const knownId = catalog._id ?? catalog.showId;
       if (knownId) {
+        seedShowPreview(knownId, catalog);
         guardedPush({ pathname: "/show/[id]", params: { id: knownId } });
         return;
       }
@@ -794,6 +805,7 @@ export function HomeSurface({
           tmdbVoteAverage: catalog.tmdbVoteAverage,
           tmdbVoteCount: catalog.tmdbVoteCount,
         });
+        seedShowPreview(nextShowId, catalog);
         guardedPush(`/show/${nextShowId}`);
       } catch (error) {
         notifyError("Could not add show", String(error));
@@ -818,9 +830,12 @@ export function HomeSurface({
       return items.map((item) => {
         const catalog = data.getCatalogForKey(item.key);
         const knownId = catalog?._id ?? catalog?.showId;
-        return knownId
-          ? { ...item, href: `/show/${knownId}` as Href }
-          : item;
+        if (!knownId || !catalog) return item;
+        return {
+          ...item,
+          href: `/show/${knownId}` as Href,
+          onLinkPress: () => seedShowPreview(knownId, catalog),
+        };
       });
     },
     [data.getCatalogForKey],

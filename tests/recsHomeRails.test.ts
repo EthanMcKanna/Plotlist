@@ -1,12 +1,15 @@
 import { beforeEach, describe, expect, it } from "@jest/globals";
 
+import { cosineSimilarity } from "../lib/plotlist/embeddingUtils";
 import { initDb } from "../api/_lib/db";
 import {
   getFacetShows,
   getHomeRecommendationRailsV2,
+  getHomeRecommendationsV2,
   getPersonalizedRecommendationsV2,
 } from "../api/_lib/recs-handlers";
 import { getTasteProfile } from "../api/_lib/recs";
+import { projectHomeRailRankedItems } from "../lib/plotlist/homeRailPayload";
 import { FACET_DEFS } from "../lib/plotlist/facets";
 import { initVectorizeIndex } from "../worker/vectorize";
 import { createD1Binding, createMigratedSqlite, sqliteAvailable, type SqliteDatabase } from "./fixtures/sqliteD1";
@@ -82,6 +85,68 @@ beforeEach(() => {
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describeSqlite("getHomeRecommendationRailsV2", () => {
+  it("includes profile favorites and invalidates a cached vector on diary changes", async () => {
+    sqlite.exec(`insert into users (id,username,favorite_show_ids,created_at)
+      values ('viewer','viewer','["show_101"]',0)`);
+    const before = await getTasteProfile("viewer");
+    expect(before?.seenShowIds.has("show_101")).toBe(true);
+    expect(before?.positiveSeeds[0].showId).toBe("show_101");
+    await flush();
+    const reads = calls.getByIds;
+    await getTasteProfile("viewer");
+    expect(calls.getByIds).toBe(reads);
+    sqlite.prepare("insert into watch_logs (id,user_id,show_id,watched_at) values ('log','viewer','show_090',?)")
+      .run(Date.now());
+    const after = await getTasteProfile("viewer");
+    expect(calls.getByIds).toBeGreaterThan(reads);
+    expect(after?.positiveSeeds.some(({ showId }) => showId === "show_090")).toBe(true);
+    expect(after?.vector).not.toEqual(before?.vector);
+    await flush();
+  });
+
+  it("shares one ranking across both home sections with no reason-only vector lookups", async () => {
+    const picks = await getPersonalizedRecommendationsV2("viewer", 30);
+    const rails = await getHomeRecommendationRailsV2("viewer", 20);
+    await flush();
+    calls = { query: 0, getByIds: 0 };
+    const combined = await getHomeRecommendationsV2("viewer", 30, 20);
+    expect(calls).toEqual({ query: 1, getByIds: 0 });
+    expect(combined?.forYou).toHaveLength(30);
+    expect(projectHomeRailRankedItems(combined?.forYou)).toEqual(projectHomeRailRankedItems(picks));
+    expect(combined?.rails?.map((rail) => rail.key)).toEqual(rails?.map((rail) => rail.key));
+    const forYouIds = new Set(combined!.forYou!.map((item) => item._id));
+    const facetIds = combined!.rails!.flatMap((rail) =>
+      (rail.items as Array<{ _id: string }>).map((item) => item._id));
+    expect(facetIds.length).toBeGreaterThan(0);
+    expect(facetIds.some((id) => forYouIds.has(id))).toBe(false);
+    expect(new Set(facetIds).size).toBe(facetIds.length);
+  });
+
+  it("fills sparse neighbor results with unseen profile facets using the same reads", async () => {
+    const profile = await getTasteProfile("viewer");
+    await flush();
+    calls = { query: 0, getByIds: 0 };
+    initVectorizeIndex({
+      async query() {
+        calls.query++;
+        return { matches: ["show_000", "show_011"].map((id) => ({ id, score: 0.64 })) };
+      },
+      async getByIds() { calls.getByIds++; return []; },
+      async upsert() {},
+      async deleteByIds() {},
+    });
+    const sections = await getHomeRecommendationsV2("viewer", 12, 8);
+    expect(calls).toEqual({ query: 1, getByIds: 0 });
+    expect(sections?.forYou).toHaveLength(12);
+    expect(sections?.forYou?.[0]._id).toBe("show_011");
+    const ids = [
+      ...sections!.forYou!.map((item) => item._id),
+      ...sections!.rails!.flatMap((rail) => (rail.items as { _id: string }[]).map((item) => item._id)),
+    ];
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids.some((id) => profile!.seenShowIds.has(id))).toBe(false);
+  });
+
   it("returns only facet rails, still deduped against the For You picks", async () => {
     const limit = 8;
     const rails = await getHomeRecommendationRailsV2("viewer", limit);
@@ -107,6 +172,26 @@ describeSqlite("getHomeRecommendationRailsV2", () => {
     // contains For You picks that the rail skipped.
     const raw = await getFacetShows(rails![0].key.slice("facet:".length), limit * 2);
     expect(raw!.items.some((item) => forYouIds.has(item._id))).toBe(true);
+  });
+
+  it("changes the leading neighborhood for viewers with opposing tastes", async () => {
+    sqlite.exec(`insert into users (id,username,favorite_show_ids,created_at)
+      values ('second','second','["show_084","show_087","show_090"]',0)`);
+    const first = await getHomeRecommendationsV2("viewer", 10);
+    const second = await getHomeRecommendationsV2("second", 10);
+    const firstIds = first!.forYou!.map(({ _id }) => _id);
+    const secondIds = second!.forYou!.map(({ _id }) => _id);
+    expect(firstIds).toHaveLength(10);
+    expect(secondIds).toHaveLength(10);
+    expect(firstIds.some((id) => secondIds.includes(id))).toBe(false);
+    // Compare affinity to the two tastes rather than imposing a cutoff
+    // on the candidate index. A highly rated neighbor can cross that line.
+    const affinity = (id: string, center: number) =>
+      cosineSimilarity(vectorFor(Number(id.slice(5))), vectorFor(center));
+    expect(firstIds.every((id) => affinity(id, 10) > affinity(id, 87))).toBe(true);
+    expect(secondIds.every((id) => affinity(id, 87) > affinity(id, 10))).toBe(true);
+    expect(secondIds.some((id) => ["show_084", "show_087", "show_090"].includes(id))).toBe(false);
+    await flush();
   });
 
   it("builds the taste profile once and skips reason attribution", async () => {

@@ -9,16 +9,12 @@
 import { and, asc, eq, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 
 import { listItems, lists, showNotificationMutes, users, watchStates } from "../../db/schema";
-import { applyConstraintFilters, type AskCandidate, type AskConstraints } from "../../lib/askPlotlist";
+import { type AskConstraints } from "../../lib/askPlotlist";
 import {
   buildVibeArrivalNotificationContent,
   buildVibeDigestNotificationContent,
   resolveNotificationPreferences,
 } from "../../lib/notificationContent";
-import {
-  normalizeSemanticScores,
-  rankCandidates,
-} from "../../lib/plotlist/recsRanking";
 import { STREAMING_PROVIDER_OPTIONS } from "../../lib/streamingProviders";
 import {
   VIBE_LIST_MAX_ITEMS,
@@ -28,29 +24,23 @@ import {
   computeVibeListAdditions,
   deriveVibeListTitle,
 } from "../../lib/vibeLists";
-import { loadDetailsByShowId, loadShowsByIds } from "./ask-plotlist";
+import { discoverShows, embedDiscoveryQuery } from "./discovery";
 import { db } from "./db";
 import { ApiError } from "./errors";
-import { embedText } from "./gemini";
 import { createId } from "./ids";
 import { moderateText } from "./moderation";
 import { createNotificationsAndPush, type NotificationInput } from "./notifications";
 import { requirePro, userHasPro } from "./pro";
-import { queryVectorCandidates, vectorsAvailable } from "./recs";
+import { vectorsAvailable } from "./recs";
 import { chunkForSqlParams } from "./sql-dialect";
 
 const PROVIDER_LABEL_BY_KEY = new Map(
   STREAMING_PROVIDER_OPTIONS.map((option) => [option.key, option.label] as const),
 );
 
-const VIBE_RETRIEVAL_TOP_K = 80;
-const VIBE_DETAILS_LIMIT = 40;
-
 type UserRow = typeof users.$inferSelect;
 type ListRow = typeof lists.$inferSelect;
-type ShowRow = Awaited<ReturnType<typeof loadShowsByIds>> extends Map<string, infer T>
-  ? T
-  : never;
+type ShowRow = typeof import("../../db/schema").shows.$inferSelect;
 
 // Rank the catalog against a stored vibe vector, mirroring the Ask pipeline
 // (same weights) minus the personal watched-filter — a list is a collection,
@@ -60,64 +50,13 @@ async function computeVibeMatches(args: {
   constraints: AskConstraints;
   ownerProviderKeys: string[] | null;
   limit: number;
+  exclude?: string[];
 }): Promise<{ rankedShowIds: string[]; showsById: Map<string, ShowRow> }> {
   const empty = { rankedShowIds: [], showsById: new Map<string, ShowRow>() };
   if (args.vector.length === 0) return empty;
-  const matches = await queryVectorCandidates(args.vector, {
-    topK: VIBE_RETRIEVAL_TOP_K,
-  });
-  if (matches.length === 0) return empty;
-
-  const showsById = await loadShowsByIds(matches.map((match) => match.showId));
-  const surviving = matches.filter((match) => {
-    const row = showsById.get(match.showId);
-    return Boolean(row && row.posterUrl && row.title);
-  });
-  const detailRows = surviving
-    .slice(0, VIBE_DETAILS_LIMIT)
-    .map((match) => showsById.get(match.showId)!);
-  const detailsByShowId = await loadDetailsByShowId(detailRows);
-
-  const pool: Array<AskCandidate & { semanticScore: number }> = surviving.map(
-    (match) => {
-      const row = showsById.get(match.showId)!;
-      const details = detailsByShowId.get(match.showId);
-      return {
-        showId: match.showId,
-        semanticScore: match.score,
-        year: row.year,
-        episodeRunTimeMinutes: details?.episodeRunTimeMinutes ?? null,
-        status: details?.status ?? null,
-        providerKeys: details ? details.providerKeys : null,
-        onWatchlist: false,
-        text: `${row.title} ${row.overview ?? ""}`,
-      };
-    },
-  );
-  const filtered = applyConstraintFilters(
-    pool,
-    args.constraints,
-    args.ownerProviderKeys ?? [],
-  ) as Array<AskCandidate & { semanticScore: number }>;
-
-  const normalized = normalizeSemanticScores(
-    filtered.map((candidate) => {
-      const row = showsById.get(candidate.showId)!;
-      return {
-        showId: candidate.showId,
-        semanticScore: candidate.semanticScore,
-        voteAverage: row.tmdbVoteAverage,
-        voteCount: row.tmdbVoteCount,
-        popularity: row.tmdbPopularity,
-        year: row.year,
-        genreIds: row.genreIds,
-      };
-    }),
-  );
-  const ranked = rankCandidates(normalized, {
-    limit: args.limit,
-    semanticWeight: 0.78,
-    diversityStrength: 0.06,
+  const { ranked, showsById } = await discoverShows({
+    vector: args.vector, constraints: args.constraints, providers: args.ownerProviderKeys, limit: args.limit,
+    exclude: args.exclude,
   });
   return { rankedShowIds: ranked.map((item) => item.showId), showsById };
 }
@@ -160,7 +99,7 @@ export async function createVibeList(
 
   const semanticQuery = input.constraints.semanticQuery?.trim() || query;
   const constraints: AskConstraints = { ...input.constraints, semanticQuery };
-  const vector = await embedText(semanticQuery, { taskType: "RETRIEVAL_QUERY" });
+  const vector = await embedDiscoveryQuery(constraints);
   const { rankedShowIds } = await computeVibeMatches({
     vector,
     constraints,
@@ -192,7 +131,6 @@ export async function createVibeList(
   console.info(
     "[vibe-list] created",
     `list=${listId}`,
-    `query="${query.slice(0, 80)}"`,
     `seeded=${rankedShowIds.length}`,
   );
   return { listId, added: rankedShowIds.length, title };
@@ -247,19 +185,26 @@ export async function runVibeListRefreshTick(
           .where(eq(lists.id, list.id));
         continue;
       }
-      const { rankedShowIds, showsById } = await computeVibeMatches({
-        vector,
-        constraints,
-        ownerProviderKeys: owner?.streamingProviders ?? null,
-        limit: VIBE_LIST_MAX_ITEMS,
-      });
       const existingRows = await db
         .select({ showId: listItems.showId })
         .from(listItems)
         .where(eq(listItems.listId, list.id));
+      const existingShowIds = existingRows.map((row) => row.showId);
+      const room = VIBE_LIST_MAX_ITEMS - existingShowIds.length;
+      // Never let existing picks and explicit removals take the top slots
+      // before filtering. Full lists do not need a Vectorize request.
+      const { rankedShowIds, showsById } = room > 0
+        ? await computeVibeMatches({
+            vector,
+            constraints,
+            ownerProviderKeys: owner?.streamingProviders ?? null,
+            exclude: [...existingShowIds, ...(list.vibeExcludedShowIds ?? [])],
+            limit: room,
+          })
+        : { rankedShowIds: [], showsById: new Map<string, ShowRow>() };
       const additions = computeVibeListAdditions({
         rankedShowIds,
-        existingShowIds: existingRows.map((row) => row.showId),
+        existingShowIds,
         excludedShowIds: list.vibeExcludedShowIds ?? null,
       });
       await appendListItems(list.id, additions, now);

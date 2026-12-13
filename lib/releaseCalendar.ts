@@ -479,6 +479,19 @@ function isUsableReleaseEvent(event: ReleaseEventRecord) {
   );
 }
 
+function rankHomeReleases(items: ReleaseCalendarItem[], priority: ReadonlyMap<string, number>) {
+  const counts = new Map<string, number>();
+  return items.map((item, index) => {
+    const key = `${item.airDate}:${item.show._id}`;
+    const round = counts.get(key) ?? 0;
+    counts.set(key, round + 1);
+    return { item, index, round, score: priority.get(item.show._id) ?? 0 };
+  }).sort((a, b) =>
+    a.item.airDate.localeCompare(b.item.airDate) ||
+    a.round - b.round || b.score - a.score || a.index - b.index,
+  ).map(({ item }) => item);
+}
+
 export function buildReleaseCalendarData(args: {
   shows: ReleaseCalendarShowSource[];
   today: string;
@@ -486,6 +499,7 @@ export function buildReleaseCalendarData(args: {
   selectedProviders?: string[] | null;
   limit?: number;
   cursor?: string | null;
+  homePriority?: ReadonlyMap<string, number>;
 }) {
   const normalizedProviders = normalizeSelectedProviders(args.selectedProviders);
   const view = normalizeReleaseCalendarView(args.view);
@@ -535,7 +549,11 @@ export function buildReleaseCalendarData(args: {
 
   const limit = Math.max(1, Math.min(args.limit ?? 25, RELEASE_CALENDAR_MAX_ITEMS));
   const start = parseOffsetCursor(args.cursor);
-  const pageItems = items.slice(start, start + limit);
+  // The home strip has only eight cards per window. Spread a same-day
+  // season drop over rounds, preserving chronological episode order.
+  // The full calendar keeps its ordinary ordering and pagination.
+  const ordered = args.homePriority ? rankHomeReleases(items, args.homePriority) : items;
+  const pageItems = ordered.slice(start, start + limit);
   const nextOffset = start + pageItems.length;
 
   const groups: ReleaseCalendarGroup[] = [];

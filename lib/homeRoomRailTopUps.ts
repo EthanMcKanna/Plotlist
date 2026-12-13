@@ -2,6 +2,7 @@ import type { SignatureRailItem } from "../components/SignatureRail";
 import type { ProviderItem, ProviderRoom } from "./providerRoom";
 
 import {
+  getHomeSignalReleaseDistanceDays,
   hasCurrentHomeSignal,
   hasReleaseWindowHomeSignal,
 } from "./homeCurrentSignal";
@@ -14,6 +15,9 @@ export type HomeRoomRailTopUpCatalogItem = {
   overview?: string | null;
   year?: number | null;
   genreIds?: number[] | null;
+  runtimeMinutes?: number | null;
+  releaseDate?: string | null;
+  homeScore?: number;
   tmdbVoteAverage?: number | null;
   tmdbVoteCount?: number | null;
   homeSignal?: string | null;
@@ -68,6 +72,8 @@ function toRoomRailCandidate(
       backdropUrl: catalog?.backdropUrl ?? providerItem.backdropUrl ?? null,
       overview: catalog?.overview ?? null,
       year: catalog?.year ?? null,
+      releaseDate: catalog?.releaseDate,
+      homeScore: catalog?.homeScore,
       signal: catalog?.homeSignal ?? providerItem.homeSignal ?? null,
     },
     room,
@@ -122,6 +128,11 @@ function getDistinctRoomRailTopUpItems(
   );
 }
 
+function availableNow(item: SignatureRailItem, now: number) {
+  if (item.year && item.year > new Date(now).getFullYear()) return false;
+  return (getHomeSignalReleaseDistanceDays(item, now) ?? 0) <= 0;
+}
+
 function hasCatalogQualityFloor(
   catalog: HomeRoomRailTopUpCatalogItem | null,
   minAverage: number,
@@ -136,6 +147,8 @@ function hasCatalogQualityFloor(
 }
 
 function getQuickRoomTopUpPriority(candidate: RoomRailCandidate) {
+  const minutes = candidate.catalog?.runtimeMinutes;
+  if (minutes && minutes > 0) return Math.min(42, minutes) - 50;
   const genreIds = candidate.catalog?.genreIds ?? [];
   const primaryGenreId = genreIds[0];
   const primaryQuickGenre =
@@ -165,7 +178,7 @@ export function getHomeRoomQualityTopUpItems(
 ) {
   return getDistinctRoomRailTopUpItems(
     data,
-    ({ catalog }) => hasCatalogQualityFloor(catalog, 7.6, 75),
+    ({ catalog, item }) => availableNow(item, data.generatedAt) && hasCatalogQualityFloor(catalog, 7.6, 75),
     limit,
   );
 }
@@ -176,11 +189,14 @@ export function getHomeRoomQuickTopUpItems(
 ) {
   const candidates = getRoomRailTopUpCandidates(
     data,
-    ({ catalog }) => {
+    ({ catalog, item }) => {
+      if (!availableNow(item, data.generatedAt)) return false;
       const genreIds = catalog?.genreIds ?? [];
       return Boolean(
         hasCatalogQualityFloor(catalog, 6.5, 25) &&
-          genreIds.some((genreId) => QUICK_ROOM_GENRE_IDS.has(genreId)),
+          (catalog?.runtimeMinutes
+            ? catalog.runtimeMinutes > 0 && catalog.runtimeMinutes <= 42
+            : genreIds.some((genreId) => QUICK_ROOM_GENRE_IDS.has(genreId))),
       );
     },
   ).sort((left, right) => {

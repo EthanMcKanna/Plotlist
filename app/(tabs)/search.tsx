@@ -35,8 +35,11 @@ import {
 import { SearchDiscoveryRail } from "../../components/SearchDiscoveryRail";
 import { SearchResultRow } from "../../components/SearchResultRow";
 import { api } from "../../lib/plotlist/api";
+import { callAction } from "../../lib/plotlist/rpc";
+import { PlotlistApiError } from "../../lib/api/client";
 import { notifyError } from "../../lib/dialogs";
 import {
+  DISCOVER_FETCH_LIMIT,
   SEARCH_DISCOVER_SECTIONS,
   buildSearchDiscoverSections,
   getSearchDiscoverCacheKey,
@@ -55,7 +58,8 @@ import {
 import type { AccentTheme } from "../../lib/appearance";
 import { useAccent } from "../../lib/appearanceStore";
 import { normalizeStreamingProviderKeys } from "../../lib/streamingProviders";
-import { queryClient } from "../../lib/queryClient";
+import { useSearchResults } from "../../lib/useSearchResults";
+import { seedShowPreview } from "../../lib/showPreview";
 import { TabMountPlaceholder, useDeferredTabMount } from "../../lib/useDeferredTabMount";
 import { useIsDesktopWeb } from "../../lib/webLayout";
 import { FACET_DEFS } from "../../lib/plotlist/facets";
@@ -73,7 +77,6 @@ const VIBE_EXAMPLE_PROMPTS = [
   "dark crime saga with a magnetic antihero",
 ];
 
-const DISCOVER_FETCH_LIMIT = 18;
 // `null` accents are the brand color, resolved from the live theme at render.
 const DISCOVER_SKELETONS = [
   { accent: "#F59E0B", kicker: "Discover", title: "Trending Today" },
@@ -252,19 +255,30 @@ function SearchScreenContent() {
   const [debouncedQuery, setDebouncedQuery] = useState(
     getTrimmedSearchQuery(initialQueryParam),
   );
-  const [vibeResults, setVibeResults] = useState<any[]>([]);
-  const [vibeResultsQuery, setVibeResultsQuery] = useState("");
-  const [isSearchingVibe, setIsSearchingVibe] = useState(false);
-  const [vibeError, setVibeError] = useState<string | null>(null);
-  const [vibeRetryKey, setVibeRetryKey] = useState(0);
-  const [catalogResults, setCatalogResults] = useState<any[]>([]);
-  const [catalogResultsQuery, setCatalogResultsQuery] = useState("");
-  const [isSearchingCatalog, setIsSearchingCatalog] = useState(false);
-  const [catalogError, setCatalogError] = useState<{
-    query: string;
-    message: string;
-  } | null>(null);
-  const [catalogRetryKey, setCatalogRetryKey] = useState(0);
+  const {
+    rows: vibeResults,
+    query: vibeResultsQuery,
+    busy: isSearchingVibe,
+    error: vibeError,
+    retry: retryVibe,
+  } = useSearchResults(
+    "vibe",
+    mode === "vibe" && isAuthenticated && trimmedQuery.length >= VIBE_QUERY_MIN_LENGTH,
+    trimmedQuery,
+    debouncedQuery,
+  );
+  const {
+    rows: catalogResults,
+    query: catalogResultsQuery,
+    busy: isSearchingCatalog,
+    error: catalogError,
+    retry: retryCatalog,
+  } = useSearchResults(
+    "shows",
+    mode === "shows" && isAuthenticated && trimmedQuery.length >= SHOW_QUERY_MIN_LENGTH,
+    trimmedQuery,
+    debouncedQuery,
+  );
   const [isFocused, setIsFocused] = useState(false);
   const [sortKey, setSortKey] = useState<CatalogSortKey>("match");
   const deferredCatalogResults = useDeferredValue(catalogResults);
@@ -285,7 +299,7 @@ function SearchScreenContent() {
         resultCount: deferredCatalogResults.length,
         pendingResultCount: catalogResults.length,
         resultsQuery: catalogResultsQuery,
-        hasError: catalogError?.query === debouncedQuery,
+        hasError: Boolean(catalogError),
       }),
     [
       mode,
@@ -296,7 +310,7 @@ function SearchScreenContent() {
       deferredCatalogResults.length,
       catalogResults.length,
       catalogResultsQuery,
-      catalogError?.query,
+      catalogError,
     ],
   );
   const showCatalogPanel =
@@ -365,9 +379,6 @@ function SearchScreenContent() {
 
   /* ── Actions / Mutations ───────────────────────────────────── */
 
-  const searchCatalog = useAction(api.shows.searchCatalog);
-  const searchByVibe = useAction(api.embeddings.searchByVibe);
-  const getTmdbList = useAction(api.shows.getTmdbList);
   const ingestFromCatalog = useAction(api.shows.ingestFromCatalog);
 
   const [discoverSections, setDiscoverSections] = useState<
@@ -378,117 +389,9 @@ function SearchScreenContent() {
   /* ── Effects ───────────────────────────────────────────────── */
 
   useEffect(() => {
-    let active = true;
-
-    if (
-      mode !== "shows" ||
-      !isAuthenticated ||
-      debouncedQuery.length < SHOW_QUERY_MIN_LENGTH
-    ) {
-      setIsSearchingCatalog(false);
-      setCatalogError(null);
-      return;
-    }
-
-    setIsSearchingCatalog(true);
-    setCatalogError(null);
-    const requestQuery = debouncedQuery;
-
-    searchCatalog({ text: requestQuery })
-      .then((results) => {
-        if (active) {
-          setCatalogResults(results);
-          setCatalogResultsQuery(requestQuery);
-        }
-      })
-      .catch((error) => {
-        if (active) {
-          // Keep whatever results are on screen; the error banner renders
-          // above them instead of blanking the list.
-          setCatalogError({
-            query: requestQuery,
-            message:
-              error instanceof Error
-                ? error.message
-                : "Catalog search failed. Please try again.",
-          });
-        }
-      })
-      .finally(() => {
-        if (active) setIsSearchingCatalog(false);
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [mode, searchCatalog, debouncedQuery, isAuthenticated, catalogRetryKey]);
-
-  useEffect(() => {
     const handle = setTimeout(() => setDebouncedQuery(trimmedQuery), 250);
     return () => clearTimeout(handle);
   }, [trimmedQuery]);
-
-  /* ── Vibe (semantic) search ─────────────────────────────────── */
-
-  useEffect(() => {
-    let active = true;
-
-    if (
-      mode !== "vibe" ||
-      !isAuthenticated ||
-      debouncedQuery.length < VIBE_QUERY_MIN_LENGTH
-    ) {
-      setIsSearchingVibe(false);
-      setVibeError(null);
-      return;
-    }
-
-    setIsSearchingVibe(true);
-    setVibeError(null);
-    const requestQuery = debouncedQuery;
-
-    searchByVibe({ query: requestQuery, limit: 20 })
-      .then((results) => {
-        if (active) {
-          setVibeResults(Array.isArray(results) ? results : []);
-          setVibeResultsQuery(requestQuery);
-        }
-      })
-      .catch((error) => {
-        if (active) {
-          setVibeError(
-            error instanceof Error
-              ? error.message
-              : "Vibe search failed. Please try again.",
-          );
-        }
-      })
-      .finally(() => {
-        if (active) setIsSearchingVibe(false);
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [mode, searchByVibe, debouncedQuery, isAuthenticated, vibeRetryKey]);
-
-  useEffect(() => {
-    if (mode !== "vibe" || trimmedQuery.length >= VIBE_QUERY_MIN_LENGTH) {
-      return;
-    }
-    setVibeResults([]);
-    setVibeResultsQuery("");
-    setVibeError(null);
-  }, [mode, trimmedQuery]);
-
-  useEffect(() => {
-    if (mode !== "shows" || trimmedQuery.length >= SHOW_QUERY_MIN_LENGTH) {
-      return;
-    }
-    setCatalogResults([]);
-    setCatalogResultsQuery("");
-    setCatalogError(null);
-  }, [mode, trimmedQuery]);
 
   /* ── Fetch TMDB discover sections when idle ─────────────────── */
 
@@ -507,8 +410,6 @@ function SearchScreenContent() {
       setIsLoadingDiscover(false);
       return;
     }
-    let cancelled = false;
-
     const cacheKey = getSearchDiscoverCacheKey(discoverDefinitions);
     if (searchDiscoverCache?.key === cacheKey) {
       setDiscoverSections(searchDiscoverCache.sections);
@@ -519,61 +420,59 @@ function SearchScreenContent() {
     setDiscoverSections([]);
     setIsLoadingDiscover(true);
 
+    const controller = new AbortController();
+    const { signal } = controller;
     const resultsByKey: Record<string, any[]> = {};
-    const loadSections = async (
-      sections: typeof SEARCH_DISCOVER_SECTIONS,
-    ) => {
-      const results = await Promise.allSettled(
-        sections.map((section) =>
-          getTmdbList({
-            category: section.category,
-            limit: DISCOVER_FETCH_LIMIT,
-            page: getDailyDiscoverPage(section),
-          }),
-        ),
-      );
-
-      sections.forEach((section, index) => {
-        const result = results[index];
-        if (result?.status === "fulfilled" && Array.isArray(result.value)) {
-          resultsByKey[section.key] = result.value;
+    const loadSections = async (sections: typeof SEARCH_DISCOVER_SECTIONS) => {
+      const plan = sections.map((section) => ({
+        category: section.category,
+        page: getDailyDiscoverPage(section),
+      }));
+      try {
+        const results = await callAction<Record<string, any[]>>(
+          api.shows.getSearchDiscover, { sections: plan }, { signal },
+        );
+        for (const section of sections) {
+          const items = results[section.category];
+          if (Array.isArray(items)) resultsByKey[section.key] = items;
         }
-      });
+      } catch (error) {
+        // Only older workers need individual calls. Don't turn a network
+        // failure into up to 15 more requests.
+        if (signal.aborted || !(error instanceof PlotlistApiError) || error.status !== 501) return [];
+        await Promise.all(plan.map(async (request, index) => {
+          const items = await callAction(api.shows.getTmdbList, {
+            ...request, limit: DISCOVER_FETCH_LIMIT,
+          }, { signal }).catch(() => null);
+          if (Array.isArray(items)) resultsByKey[sections[index].key] = items;
+        }));
+      }
 
       const sectionsToRender = buildSearchDiscoverSections(
         discoverDefinitions,
         resultsByKey,
       );
 
-      if (!cancelled) {
+      if (!signal.aborted && sectionsToRender.length) {
         setDiscoverSections(sectionsToRender);
-        if (sectionsToRender.length > 0) {
-          setIsLoadingDiscover(false);
-        }
+        setIsLoadingDiscover(false);
       }
       return sectionsToRender;
     };
 
     const { primary, secondary } = getSearchDiscoverFetchPlan(discoverDefinitions);
-
     void (async () => {
-      const primarySections = await loadSections(primary);
-      if (cancelled) return;
-
-      if (secondary.length > 0) {
-        const fullSections = await loadSections(secondary);
-        if (cancelled) return;
-        searchDiscoverCache = { key: cacheKey, sections: fullSections };
-      } else {
-        searchDiscoverCache = { key: cacheKey, sections: primarySections };
+      let sections = await loadSections(primary);
+      if (!signal.aborted && secondary.length) sections = await loadSections(secondary);
+      if (signal.aborted) return;
+      if (Object.keys(resultsByKey).length === discoverDefinitions.length) {
+        searchDiscoverCache = { key: cacheKey, sections };
       }
-      if (!cancelled) setIsLoadingDiscover(false);
+      setIsLoadingDiscover(false);
     })();
 
-    return () => {
-      cancelled = true;
-    };
-  }, [showDiscover, getTmdbList, discoverDefinitions]);
+    return () => controller.abort();
+  }, [showDiscover, discoverDefinitions]);
 
   /* ── Handlers ──────────────────────────────────────────────── */
 
@@ -582,7 +481,7 @@ function SearchScreenContent() {
       if (!isAuthenticated) {
         // Web Alert is a silent stub; go straight to sign-in there instead.
         if (Platform.OS === "web") {
-          router.push("/sign-in");
+          guardedPush("/sign-in");
           return;
         }
         Alert.alert(
@@ -590,7 +489,7 @@ function SearchScreenContent() {
           "Create an account to add shows and track what you watch.",
           [
             { text: "Cancel", style: "cancel" },
-            { text: "Sign in", onPress: () => router.push("/sign-in") },
+            { text: "Sign in", onPress: () => guardedPush("/sign-in") },
           ],
         );
         return;
@@ -607,31 +506,13 @@ function SearchScreenContent() {
           backdropUrl: item.backdropUrl,
           genreIds: item.genreIds,
         });
-        // Seed the show query so the detail screen paints its hero
-        // immediately, then mark it stale so full data refetches on mount.
-        const showQueryKey = ["plotlist-rpc", "query", "shows:get", { showId }];
-        if (!queryClient.getQueryData(showQueryKey)) {
-          queryClient.setQueryData(showQueryKey, {
-            _id: showId,
-            id: showId,
-            externalSource: item.externalSource ?? "tmdb",
-            externalId: String(item.externalId ?? ""),
-            title: item.title,
-            year: item.year ?? null,
-            overview: item.overview ?? null,
-            posterUrl: item.posterUrl ?? null,
-            backdropUrl: item.backdropUrl ?? null,
-            genreIds: item.genreIds ?? null,
-            extendedDetails: null,
-          });
-          void queryClient.invalidateQueries({ queryKey: showQueryKey });
-        }
+        seedShowPreview(showId, item);
         guardedPush(`/show/${showId}`);
       } catch (error) {
         notifyError("Could not add show", String(error));
       }
     },
-    [ingestFromCatalog, isAuthenticated, router],
+    [ingestFromCatalog, isAuthenticated],
   );
 
   // Vibe results are always local shows (they came from our vector index),
@@ -642,11 +523,7 @@ function SearchScreenContent() {
     const showId = getVibeShowId(item);
     if (!showId) return;
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    const showQueryKey = ["plotlist-rpc", "query", "shows:get", { showId }];
-    if (show && !queryClient.getQueryData(showQueryKey)) {
-      queryClient.setQueryData(showQueryKey, { ...show, extendedDetails: null });
-      void queryClient.invalidateQueries({ queryKey: showQueryKey });
-    }
+    if (show) seedShowPreview(showId, show);
   }, []);
 
   const handleVibePrompt = useCallback((prompt: string) => {
@@ -658,20 +535,14 @@ function SearchScreenContent() {
   const handleClear = useCallback(() => {
     setQuery("");
     setDebouncedQuery("");
-    setCatalogResults([]);
-    setCatalogResultsQuery("");
-    setCatalogError(null);
-    setVibeResults([]);
-    setVibeResultsQuery("");
-    setVibeError(null);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     inputRef.current?.focus();
   }, []);
 
   const handleRetryCatalogSearch = useCallback(() => {
-    setCatalogRetryKey((value) => value + 1);
+    retryCatalog();
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-  }, []);
+  }, [retryCatalog]);
 
   /* ── List renderers ────────────────────────────────────────── */
 
@@ -686,7 +557,12 @@ function SearchScreenContent() {
           overview={item.overview}
           posterUrl={item.posterUrl}
           actionLabel={item.matchLabel ?? "Add to Plotlist"}
-          onPress={() => handleAddFromCatalog(item)}
+          href={item.showId ? `/show/${item.showId}` : undefined}
+          onPress={() => {
+            if (!item.showId) return void handleAddFromCatalog(item);
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+            seedShowPreview(item.showId, item);
+          }}
         />
       </View>
     ),
@@ -715,12 +591,6 @@ function SearchScreenContent() {
               setMode(nextMode);
               setQuery("");
               setDebouncedQuery("");
-              setCatalogResults([]);
-              setCatalogResultsQuery("");
-              setCatalogError(null);
-              setVibeResults([]);
-              setVibeResultsQuery("");
-              setVibeError(null);
               // Vibe search is input-first, so bring the keyboard up with the
               // scope token. People mode leads with browsable suggestions —
               // leave the keyboard down there.
@@ -756,7 +626,7 @@ function SearchScreenContent() {
                           Haptics.impactAsync(
                             Haptics.ImpactFeedbackStyle.Light,
                           );
-                          router.push(`/provider/${section.key}`);
+                          guardedPush(`/provider/${section.key}`);
                         }
                       : undefined
                   }
@@ -833,7 +703,7 @@ function SearchScreenContent() {
             )}
 
             {catalogViewState.surface === "results" &&
-              catalogError?.query === debouncedQuery && (
+              Boolean(catalogError) && (
                 <View className="mb-3">
                   <SearchErrorCard
                     title="Couldn't refresh results"
@@ -986,9 +856,9 @@ function SearchScreenContent() {
                 {vibeError ? (
                   <SearchErrorCard
                     title="Vibe search stalled"
-                    description={vibeError}
+                    description={vibeError.message}
                     onRetry={() => {
-                      setVibeRetryKey((value) => value + 1);
+                      retryVibe();
                       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                     }}
                   />

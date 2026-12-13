@@ -3,6 +3,17 @@ import { describe, expect, it } from "@jest/globals";
 import { getHomeShowKey, rankHomeShows } from "../lib/homeRanking";
 
 describe("home ranking", () => {
+  it("retains maximum overlap with earlier picks, stable ties and exact top-k prefixes", () => {
+    const shows = [[18], [18], [35], [18, 35], [80]].map((genreIds, index) => ({
+      _id: String(index), title: `Show ${index}`, posterUrl: "p", genreIds,
+    }));
+    const full = rankHomeShows(shows);
+    expect(full.map((show) => show._id)).toEqual(["0", "2", "4", "3", "1"]);
+    for (const limit of [0, 1, 3, 10]) {
+      expect(rankHomeShows(shows, { limit })).toEqual(full.slice(0, limit));
+    }
+  });
+
   it("prefers relevant high-confidence fresh shows over raw popularity alone", () => {
     const ranked = rankHomeShows(
       [

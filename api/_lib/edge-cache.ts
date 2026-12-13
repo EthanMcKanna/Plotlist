@@ -11,7 +11,9 @@ type RpcCacheKind = "query" | "action";
 // v2: extendedDetails projected to the client field set (2026-08-02).
 // v3: home catalog + trending lists deepened and projected to the slim rail
 //     shape (lib/plotlist/homeRailPayload.ts).
-const CACHE_EPOCH = "v3";
+// v4: new Home and semantic ranking, lighter show projections. Do not
+// serve the previous rank order to clients after the release.
+const CACHE_EPOCH = "v4";
 
 const CACHEABLE_RPCS: Record<RpcCacheKind, Record<string, number>> = {
   query: {
@@ -31,6 +33,7 @@ const CACHEABLE_RPCS: Record<RpcCacheKind, Record<string, number>> = {
   },
   action: {
     "shows:getHomeCatalog": 300,
+    "shows:getSearchDiscover": 300,
     "shows:getTmdbList": 300,
     "shows:getExtendedDetails": 600,
     "shows:getSeasonDetails": 600,
@@ -110,6 +113,12 @@ export async function writeRpcEdgeCache(
 ) {
   const cache = getDefaultCache();
   if (!cache) return;
+  // Serve any available rails on a partial upstream failure, but let
+  // the next request try the missing categories again.
+  if (name === "shows:getSearchDiscover") {
+    const sections = (args as { sections?: unknown[] })?.sections;
+    if (!Array.isArray(sections) || Object.keys(result ?? {}).length !== sections.length) return;
+  }
   try {
     await cache.put(
       cacheKeyRequest(kind, name, args),

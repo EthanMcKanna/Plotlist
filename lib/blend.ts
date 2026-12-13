@@ -2,13 +2,13 @@
 // Gemini explain prompt. Data access, privacy gating, quota, and the LLM
 // call live in api/_lib/blend.ts — this module stays unit-testable.
 
+import { normalizeSemanticScores } from "./plotlist/recsRanking";
+
 export type BlendPairCandidate = {
   showId: string;
   // Vectorize match score against the blended (mean) centroid.
   centroidScore: number;
-  // Cosine of each person's taste vector against the show vector; null when
-  // the show vector wasn't fetched (deep candidates beyond the fairness
-  // window).
+  // Exact per-person cosine, or null for a missing show vector.
   simViewer: number | null;
   simPartner: number | null;
 };
@@ -19,58 +19,30 @@ export const MIN_BLEND_PICKS = 4;
 // How much an imbalanced pick (great for one person, meh for the other) is
 // penalized on top of scoring by the weaker side's affinity.
 const BLEND_IMBALANCE_PENALTY = 0.15;
-// Candidates outside the fairness window score by centroid alone, nudged
-// down so a fairness-scored candidate wins ties.
+// Lower confidence for candidates missing their exact per-person scores.
 const CENTROID_ONLY_PENALTY = 0.1;
 
-function minMaxNormalize(values: number[]): (value: number) => number {
-  let min = Infinity;
-  let max = -Infinity;
-  for (const value of values) {
-    if (value < min) min = value;
-    if (value > max) max = value;
-  }
-  const span = max - min;
-  if (!Number.isFinite(span) || span <= 1e-9) return () => 0.5;
-  return (value: number) => (value - min) / span;
-}
-
-// Turns per-person affinities into one semanticScore per candidate: the
-// weaker side's (set-normalized) affinity, minus a penalty for imbalance —
-// "great for both" beats "perfect for one". Raw cosines cluster tightly
-// (the TV cone), so each side is min-max rescaled across the candidate set
-// before comparing; never threshold on the raw values.
+// Each viewer gets an independent percentile distribution so that their
+// raw cosine scales can differ. Keep a smaller contribution from the
+// centroid for stability when the two profiles are nearly identical.
 export function scoreBlendCandidates(
   candidates: BlendPairCandidate[],
 ): Array<{ showId: string; semanticScore: number }> {
-  const viewerSims = candidates
-    .map((candidate) => candidate.simViewer)
-    .filter((sim): sim is number => sim !== null);
-  const partnerSims = candidates
-    .map((candidate) => candidate.simPartner)
-    .filter((sim): sim is number => sim !== null);
-  const centroidScores = candidates.map((candidate) => candidate.centroidScore);
-
-  const normalizeViewer = minMaxNormalize(viewerSims);
-  const normalizePartner = minMaxNormalize(partnerSims);
-  const normalizeCentroid = minMaxNormalize(centroidScores);
-
-  return candidates.map((candidate) => {
-    if (candidate.simViewer !== null && candidate.simPartner !== null) {
-      const viewer = normalizeViewer(candidate.simViewer);
-      const partner = normalizePartner(candidate.simPartner);
-      const fair =
-        Math.min(viewer, partner) -
-        BLEND_IMBALANCE_PENALTY * Math.abs(viewer - partner);
-      return { showId: candidate.showId, semanticScore: fair };
-    }
-    return {
-      showId: candidate.showId,
-      semanticScore: Math.max(
-        0,
-        normalizeCentroid(candidate.centroidScore) - CENTROID_ONLY_PENALTY,
-      ),
-    };
+  const relative = (key: "simViewer" | "simPartner" | "centroidScore") =>
+    new Map(normalizeSemanticScores(candidates.flatMap((item) =>
+      item[key] === null ? [] : [{ showId: item.showId, semanticScore: item[key] }],
+    ), 0, 1).map((item) => [item.showId, item.semanticScore]));
+  const viewer = relative("simViewer");
+  const partner = relative("simPartner");
+  const centroid = relative("centroidScore");
+  return candidates.map(({ showId }) => {
+    const a = viewer.get(showId);
+    const b = partner.get(showId);
+    const center = centroid.get(showId) ?? 0;
+    const semanticScore = a == null || b == null
+      ? Math.max(0, center * 0.6 - CENTROID_ONLY_PENALTY)
+      : 0.7 * Math.min(a, b) + 0.3 * center - BLEND_IMBALANCE_PENALTY * Math.abs(a - b);
+    return { showId, semanticScore };
   });
 }
 

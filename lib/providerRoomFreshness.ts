@@ -8,6 +8,7 @@ import {
 import { getHomeEditorialDemandConfidenceScore } from "./homeEditorialSeeds";
 
 export type ProviderRoomFreshnessItem = {
+  releaseDate?: string | null;
   title?: string | null;
   signal?: string | null;
   homeSignal?: string | null;
@@ -69,7 +70,7 @@ export function sortProviderRoomItemsForFreshness<T extends ProviderRoomFreshnes
       item,
       index,
       signalScore: getProviderRoomSignalScore(item, now),
-      demandScore: getHomeEditorialDemandConfidenceScore(item.title ?? ""),
+      demandScore: getHomeEditorialDemandConfidenceScore(item.title ?? "", now ?? Date.now()),
     }))
     .sort((left, right) => {
       const signalDelta = right.signalScore - left.signalScore;
@@ -109,8 +110,8 @@ function getProviderRoomFreshnessScore(
   );
 
   return (
-    leadSignalScore * 1000 +
-    supportScore * 4 +
+    leadSignalScore * 100 +
+    Math.min(supportScore, 300) +
     explicitCurrentCount * 6 +
     releaseSignalCount * 3 +
     Math.min(homeScoreTotal, 40)

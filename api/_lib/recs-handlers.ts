@@ -10,6 +10,7 @@ import { and, count, desc, eq, inArray, sql } from "drizzle-orm";
 
 import { showFacets, shows, tmdbDetailsCache } from "../../db/schema";
 import { db } from "./db";
+import { discoverShows, loadShowsByIds } from "./discovery";
 import {
   attributeRecommendationToSeed,
   computeTasteMatch,
@@ -18,13 +19,13 @@ import {
   getSimilarShowIdsByVector,
   getTasteProfile,
   queryVectorCandidates,
-  searchShowIdsByVibe,
+  type gatherSignals,
   type TasteProfile,
 } from "./recs";
 import {
   dedupeRailItems,
+  facetAffinity,
   normalizeSemanticScores,
-  qualityPrior,
   rankCandidates,
 } from "../../lib/plotlist/recsRanking";
 import { FACET_DEFS, FACET_GROUPS, facetByKey } from "../../lib/plotlist/facets";
@@ -36,19 +37,6 @@ type ShowRow = typeof shows.$inferSelect;
 // the client keys on.
 function toShowDoc(row: ShowRow | null | undefined) {
   return row ? { ...row, _id: row.id, _creationTime: row.createdAt } : null;
-}
-
-async function loadShowsByIds(ids: string[]) {
-  const byId = new Map<string, ShowRow>();
-  const chunks: string[][] = [];
-  for (let offset = 0; offset < ids.length; offset += 90) {
-    chunks.push(ids.slice(offset, offset + 90));
-  }
-  const batches = await Promise.all(
-    chunks.map((chunk) => db.select().from(shows).where(inArray(shows.id, chunk))),
-  );
-  for (const row of batches.flat()) byId.set(row.id, row);
-  return byId;
 }
 
 // Ids TMDB lists as co-watch neighbors (recommendations + similar) for a
@@ -97,15 +85,15 @@ export async function getSimilarShowsV2(source: ShowRow, limit: number) {
   const [coWatchExternalIds, showsById, facetsById] = await Promise.all([
     loadCoWatchExternalIds(source.externalId),
     loadShowsByIds(matchIds),
-    getFacetsForShows(matchIds),
+    getFacetsForShows([source.id, ...matchIds]),
   ]);
 
+  const sourceFacets = new Map((facetsById.get(source.id) ?? []).map(({ key, score }) => [key, score]));
   const candidates = matches
     .map((match) => {
       const row = showsById.get(match.showId);
       if (!row || !row.posterUrl || !row.title) return null;
-      // Same-franchise near-duplicates (score ≥ 0.97) are usually alternate
-      // entries of the same title; keep them but let diversity spread them.
+      const facets = facetsById.get(row.id) ?? [];
       return {
         showId: row.id,
         semanticScore: match.score,
@@ -114,7 +102,8 @@ export async function getSimilarShowsV2(source: ShowRow, limit: number) {
         popularity: row.tmdbPopularity,
         year: row.year,
         genreIds: row.genreIds,
-        facetKeys: (facetsById.get(row.id) ?? []).map((facet) => facet.key),
+        facetKeys: facets.map((facet) => facet.key),
+        facetAffinity: sourceFacets.size && facets.length ? facetAffinity(facets, sourceFacets) : undefined,
         coWatch: coWatchExternalIds.has(row.externalId),
       };
     })
@@ -123,7 +112,7 @@ export async function getSimilarShowsV2(source: ShowRow, limit: number) {
   const ranked = rankCandidates(normalizeSemanticScores(candidates), {
     limit,
     excludeShowIds: new Set([source.id]),
-    semanticWeight: 0.6,
+    semanticWeight: 0.77,
     diversityStrength: 0.1,
   });
 
@@ -214,7 +203,7 @@ async function buildReasons(
 // in hand: one Vectorize query, then shows and facets in a single wave.
 // Null when the vector pool can't fill a rail (the For You RPC falls back to
 // the heuristic path on null).
-async function rankPersonalizedCandidates(profile: TasteProfile, limit: number) {
+async function rankPersonalizedCandidates(profile: TasteProfile, limit: number, keepPartial = false) {
   const exclude = new Set<string>([...profile.seenShowIds, ...profile.negativeShowIds]);
   const matches = await queryVectorCandidates(profile.vector, {
     topK: Math.min(Math.max(limit * 6, 90), 100),
@@ -227,23 +216,24 @@ async function rankPersonalizedCandidates(profile: TasteProfile, limit: number) 
     loadShowsByIds(matchIds),
     getFacetsForShows(matchIds),
   ]);
-  const candidates = matches
-    .map((match) => {
-      const row = showsById.get(match.showId);
-      if (!row || !row.posterUrl || !row.title) return null;
-      return {
-        showId: row.id,
-        semanticScore: match.score,
-        voteAverage: row.tmdbVoteAverage,
-        voteCount: row.tmdbVoteCount,
-        popularity: row.tmdbPopularity,
-        year: row.year,
-        genreIds: row.genreIds,
-        facetKeys: (facetsById.get(row.id) ?? []).map((facet) => facet.key),
-      };
-    })
-    .filter((candidate): candidate is NonNullable<typeof candidate> => candidate !== null);
-  if (candidates.length < Math.min(limit, 6)) return null;
+  const preferences = new Map(profile.topFacets.map(({ key, score }) => [key, score]));
+  const candidates = matches.flatMap((match) => {
+    const row = showsById.get(match.showId);
+    if (!row?.posterUrl || !row.title) return [];
+    const facets = facetsById.get(row.id) ?? [];
+    return [{
+      showId: row.id,
+      semanticScore: match.score,
+      voteAverage: row.tmdbVoteAverage,
+      voteCount: row.tmdbVoteCount,
+      popularity: row.tmdbPopularity,
+      year: row.year,
+      genreIds: row.genreIds,
+      facetKeys: facets.map((facet) => facet.key),
+      facetAffinity: preferences.size && facets.length ? facetAffinity(facets, preferences) : undefined,
+    }];
+  });
+  if (!candidates.length || (!keepPartial && candidates.length < Math.min(limit, 6))) return null;
 
   const ranked = rankCandidates(normalizeSemanticScores(candidates), {
     limit,
@@ -262,15 +252,24 @@ export async function getPersonalizedRecommendationsV2(
 
   const pool = await rankPersonalizedCandidates(profile, limit);
   if (!pool) return null;
-  const { ranked, showsById, facetsById } = pool;
+  const { ranked, facetsById } = pool;
   const reasons = await buildReasons(
     ranked.map((item) => ({ showId: item.showId, reasons: item.reasons })),
     profile,
     facetsById,
   );
 
-  return ranked.map((item, index) => {
-    const doc = toShowDoc(showsById.get(item.showId))!;
+  return personalizedItems(pool, reasons);
+}
+
+type RankedPool = Awaited<ReturnType<typeof rankPersonalizedCandidates>>;
+
+function personalizedItems(
+  pool: NonNullable<RankedPool>,
+  reasons?: Map<string, string>,
+): PersonalizedItem[] {
+  return pool.ranked.map((item, index) => {
+    const doc = toShowDoc(pool.showsById.get(item.showId))!;
     return {
       _id: item.showId,
       show: {
@@ -281,64 +280,126 @@ export async function getPersonalizedRecommendationsV2(
       rank: index + 1,
       score: Number(item.finalScore.toFixed(4)),
       homeReasons: item.reasons,
-      reason: reasons.get(item.showId) ?? null,
+      reason: reasons?.get(item.showId) ?? null,
     };
   });
 }
 
 // ── Home rails ──────────────────────────────────────────────────────────────
 
-async function facetRailItems(facetKey: string, limit: number, excludeIds: Set<string>) {
+// The home endpoint over-fetches up to 200 candidates per facet for
+// deduplication. Keep descriptions and search text out of those reads.
+// Facet detail and smart-list endpoints still serve complete show docs.
+const homeFacetColumns = {
+  id: shows.id,
+  externalSource: shows.externalSource,
+  externalId: shows.externalId,
+  title: shows.title,
+  year: shows.year,
+  posterUrl: shows.posterUrl,
+  backdropUrl: shows.backdropUrl,
+  genreIds: shows.genreIds,
+  tmdbPopularity: shows.tmdbPopularity,
+  tmdbVoteAverage: shows.tmdbVoteAverage,
+  tmdbVoteCount: shows.tmdbVoteCount,
+  updatedAt: shows.updatedAt,
+  createdAt: shows.createdAt,
+};
+
+async function facetRailItems(
+  facetKey: string,
+  limit: number,
+  excludeIds: Set<string>,
+  homeOnly = false,
+) {
   const rows = await db
-    .select({ show: shows, facetScore: showFacets.score })
+    .select({ show: homeOnly ? homeFacetColumns : shows, facetScore: showFacets.score })
     .from(showFacets)
     .innerJoin(shows, eq(shows.id, showFacets.showId))
     .where(eq(showFacets.facetKey, facetKey))
-    .orderBy(desc(showFacets.score))
+    .orderBy(desc(showFacets.score), showFacets.showId)
     .limit(limit * 5);
 
-  return rows
+  const year = new Date().getUTCFullYear();
+  const pool = rows
     .filter((row) => row.show.posterUrl && row.show.title && !excludeIds.has(row.show.id))
-    .map((row) => ({
-      row,
-      blended:
-        row.facetScore * 0.55 +
-        qualityPrior(row.show.tmdbVoteAverage, row.show.tmdbVoteCount) * 0.45,
-    }))
-    .sort((left, right) => right.blended - left.blended)
-    .slice(0, limit)
-    .map((entry, index) => {
-      const doc = toShowDoc(entry.row.show)!;
-      return {
-        _id: entry.row.show.id,
-        show: { ...doc, homeScore: Number(entry.blended.toFixed(4)), homeReasons: ["taste"] },
-        rank: index + 1,
-        score: Number(entry.blended.toFixed(4)),
-        homeReasons: ["taste"],
-      };
-    });
+    .map(({ show, facetScore }) => ({
+      showId: show.id, semanticScore: facetScore,
+      voteAverage: show.tmdbVoteAverage, voteCount: show.tmdbVoteCount,
+      popularity: show.tmdbPopularity, year: show.year, genreIds: show.genreIds,
+    }));
+  const rowsById = new Map(rows.map((row) => [row.show.id, row]));
+  // Assigned facets are already calibrated. Preserve that absolute evidence
+  // while separating ties among near-saturated scores and varying genres.
+  const candidates = normalizeSemanticScores(pool).map((entry, i) => ({
+    ...entry, semanticScore: 0.65 * pool[i].semanticScore + 0.35 * entry.semanticScore,
+  }));
+  return rankCandidates(candidates, {
+    limit, semanticWeight: 0.62, diversityStrength: 0.13, nowYear: year,
+  }).map((pick, index) => {
+    const { show } = rowsById.get(pick.showId)!;
+    const score = Number(pick.finalScore.toFixed(4));
+    return {
+      _id: show.id,
+      show: { ...show, _id: show.id, _creationTime: show.createdAt, homeScore: score, homeReasons: ["taste"] },
+      rank: index + 1, score, homeReasons: ["taste"],
+    };
+  });
 }
 
-// Facet rails ("Because you're into X") only. The For You rail is served by
-// embeddings:getPersonalizedRecommendations, and every client build that
-// calls this RPC has dropped non-facet rails from it, so it is no longer
-// returned here.
+// Rank once for both sections. Home never renders reason attribution.
+export async function getHomeRecommendationsV2(
+  userId: string | null | undefined,
+  limit: number,
+  limitPerRail?: number,
+  history?: ReturnType<typeof gatherSignals>,
+) {
+  const profile = userId ? await getTasteProfile(userId, history) : null;
+  if (!profile) return null;
+
+  const pool = rankPersonalizedCandidates(profile, limit, Boolean(limitPerRail)).catch((error) => {
+    console.warn("[recs] vector neighbors unavailable", error);
+    return null;
+  });
+  const [ranked, sections] = await Promise.all([
+    pool,
+    limitPerRail
+      ? buildFacetRails(profile, limitPerRail, pool, limit).catch((error) => {
+          console.warn("[recs] facet rails unavailable", error);
+          return null;
+        })
+      : null,
+  ]);
+  const items = ranked ? personalizedItems(ranked) : [];
+  const combined = [...items, ...(sections?.supplement ?? [])];
+  return {
+    forYou: combined.length >= Math.min(6, limit) ? combined : null,
+    rails: sections?.rails ?? null,
+  };
+}
+
+// The standalone endpoint remains available to older clients.
 export async function getHomeRecommendationRailsV2(
   userId: string | null | undefined,
   limitPerRail: number,
 ) {
-  if (!userId) return null;
-  const profile = await getTasteProfile(userId);
+  const profile = userId ? await getTasteProfile(userId) : null;
   if (!profile) return null;
+  const sections = await buildFacetRails(profile, limitPerRail, rankPersonalizedCandidates(profile, limitPerRail));
+  return sections.rails;
+}
 
+async function buildFacetRails(
+  profile: TasteProfile,
+  limitPerRail: number,
+  rankedPool: Promise<RankedPool>,
+  forYouLimit = 0,
+) {
   const rails: Array<{ key: string; title: string; items: unknown[] }> = [];
   const usedShowIds = new Set<string>([...profile.seenShowIds, ...profile.negativeShowIds]);
 
-  // The facet rails still skip the shows For You ranks at this rail size, so
-  // the ranked pool is computed alongside them on the same profile — ranking
-  // only: no reasons, no second profile build. Cross-rail duplicates are
-  // removed afterwards in rail order (each rail over-fetches to absorb the
-  // loss).
+  // Fetch the facet pools alongside the vector search. Each rail
+  // over-fetches to absorb duplicates and keeps its own strongest matches.
   const facetDefs = profile.topFacets
     .slice(0, 3)
     .map((facet) => ({ key: facet.key, def: facetByKey(facet.key) }))
@@ -346,20 +407,44 @@ export async function getHomeRecommendationRailsV2(
       Boolean(entry.def),
     );
   const [forYouPool, ...facetItems] = await Promise.all([
-    rankPersonalizedCandidates(profile, limitPerRail),
-    ...facetDefs.map((entry) => facetRailItems(entry.key, limitPerRail * 2, usedShowIds)),
+    rankedPool,
+    ...facetDefs.map((entry) => facetRailItems(entry.key, limitPerRail * 2, usedShowIds, true)),
   ]);
   forYouPool?.ranked.forEach((item) => usedShowIds.add(item.showId));
 
+  // Heavy viewers may have seen nearly every nearest neighbor. Interleave
+  // their strongest interests from the already loaded facet pools, then
+  // reserve the remaining titles for the individual rails.
+  const rankedCount = forYouPool?.ranked.length ?? 0;
+  const missing = forYouLimit - rankedCount;
+  const supplement: Awaited<ReturnType<typeof facetRailItems>> = [];
+  if (missing > 0) {
+    for (let i = 0; i < limitPerRail * 2 && supplement.length < missing; i++) {
+      for (const items of facetItems) {
+        const item = items[i];
+        if (!item || usedShowIds.has(item._id)) continue;
+        usedShowIds.add(item._id);
+        supplement.push({ ...item, rank: rankedCount + supplement.length + 1 });
+        if (supplement.length === missing) break;
+      }
+    }
+    // A hidden For You shelf must not consume the other rails' picks.
+    if (rankedCount + supplement.length < Math.min(6, forYouLimit)) {
+      forYouPool?.ranked.forEach((item) => usedShowIds.delete(item.showId));
+      for (const item of supplement) usedShowIds.delete(item._id);
+      supplement.length = 0;
+    }
+  }
+
   for (const [index, entry] of facetDefs.entries()) {
     if (rails.length >= 3) break;
-    const items = dedupeRailItems(facetItems[index], usedShowIds, limitPerRail);
-    if (items.length >= 4) {
+    const items = dedupeRailItems(facetItems[index], usedShowIds, limitPerRail, 4);
+    if (items.length) {
       rails.push({ key: `facet:${entry.key}`, title: entry.def.title, items });
     }
   }
 
-  return rails.length > 0 ? rails : null;
+  return { rails: rails.length > 0 ? rails : null, supplement };
 }
 
 // ── Smart lists (facet browse) ──────────────────────────────────────────────
@@ -393,7 +478,7 @@ export async function getSmartListsV2(limitPerList: number) {
   );
   for (const [index, entry] of featured.entries()) {
     if (lists.length >= 6) break;
-    const items = dedupeRailItems(railItems[index], used, limitPerList);
+    const items = dedupeRailItems(railItems[index], used, limitPerList, 4);
     if (items.length >= 4) {
       lists.push({
         key: `facet:${entry.facetKey}`,
@@ -447,10 +532,10 @@ export async function getFacetShows(facetKey: string, limit: number) {
 // Poster artwork for category browse cards. One indexed top-N query per facet
 // (show_facets facet_score_idx), so callers batch the keys for a whole group.
 export async function getFacetPreviews(facetKeys: string[]) {
-  const validKeys = facetKeys.filter((facetKey) => facetByKey(facetKey));
+  const validKeys = [...new Set(facetKeys.filter((facetKey) => facetByKey(facetKey)))];
   return await Promise.all(
     validKeys.map(async (facetKey) => {
-      const items = await facetRailItems(facetKey, 3, new Set());
+      const items = await facetRailItems(facetKey, 3, new Set(), true);
       return {
         key: facetKey,
         posters: items
@@ -466,29 +551,8 @@ export async function getFacetPreviews(facetKeys: string[]) {
 // ── Vibe search ─────────────────────────────────────────────────────────────
 
 export async function vibeSearchShows(query: string, limit: number) {
-  const matches = await searchShowIdsByVibe(query, Math.min(Math.max(limit * 3, 30), 100));
-  if (!matches) return null;
-  const showsById = await loadShowsByIds(matches.map((match) => match.showId));
-  const results = matches
-    .map((match) => {
-      const row = showsById.get(match.showId);
-      if (!row || !row.posterUrl || !row.title) return null;
-      return {
-        showId: row.id,
-        semanticScore: match.score,
-        voteAverage: row.tmdbVoteAverage,
-        voteCount: row.tmdbVoteCount,
-        popularity: row.tmdbPopularity,
-        year: row.year,
-        genreIds: row.genreIds,
-      };
-    })
-    .filter((candidate): candidate is NonNullable<typeof candidate> => candidate !== null);
-  const ranked = rankCandidates(normalizeSemanticScores(results), {
-    limit,
-    // Vibe search should honor the query intent more than priors.
-    semanticWeight: 0.78,
-    diversityStrength: 0.06,
+  const { ranked, showsById } = await discoverShows({
+    constraints: { semanticQuery: query.trim() }, limit,
   });
   return ranked.map((item, index) => ({
     _id: item.showId,
@@ -513,9 +577,11 @@ export async function getProfileTasteExperienceV2(
     .slice(0, 6);
 
   const favoriteSeedIds = targetProfile.positiveSeeds.slice(0, 8).map((seed) => seed.showId);
-  const favoriteShows = favoriteSeedIds.length
-    ? await db.select().from(shows).where(inArray(shows.id, favoriteSeedIds))
-    : [];
+  const [seedRowsById, match] = await Promise.all([
+    loadShowsByIds(favoriteSeedIds),
+    viewerId && viewerId !== targetUserId ? computeTasteMatch(viewerId, targetProfile) : null,
+  ]);
+  const favoriteShows = favoriteSeedIds.flatMap((id) => seedRowsById.get(id) ?? []);
 
   const seedRows = favoriteShows
     .map((row) => toShowDoc(row))
@@ -544,26 +610,23 @@ export async function getProfileTasteExperienceV2(
     sharedFacets: Array<{ key: string; title: string; score: number }>;
     picksForViewer: Array<{ show: unknown; theirWeight: number }>;
   } | null = null;
-  if (viewerId && viewerId !== targetUserId) {
-    const match = await computeTasteMatch(viewerId, targetUserId);
-    if (match) {
-      tasteMatch = {
-        percent: match.percent,
-        sharedFavoriteShows: match.sharedShows
-          .map((row) => toShowDoc(row))
-          .filter((doc): doc is NonNullable<typeof doc> => Boolean(doc)),
-        sharedFacets: match.sharedFacets
-          .map((facet) => {
-            const def = facetByKey(facet.key);
-            return def ? { key: facet.key, title: def.title, score: facet.score } : null;
-          })
-          .filter((facet): facet is NonNullable<typeof facet> => facet !== null),
-        picksForViewer: match.picksForViewer.map((pick) => ({
-          show: toShowDoc(pick.show),
-          theirWeight: pick.theirWeight,
-        })),
-      };
-    }
+  if (match) {
+    tasteMatch = {
+      percent: match.percent,
+      sharedFavoriteShows: match.sharedShows
+        .map((row) => toShowDoc(row))
+        .filter((doc): doc is NonNullable<typeof doc> => Boolean(doc)),
+      sharedFacets: match.sharedFacets
+        .map((facet) => {
+          const def = facetByKey(facet.key);
+          return def ? { key: facet.key, title: def.title, score: facet.score } : null;
+        })
+        .filter((facet): facet is NonNullable<typeof facet> => facet !== null),
+      picksForViewer: match.picksForViewer.map((pick) => ({
+        show: toShowDoc(pick.show),
+        theirWeight: pick.theirWeight,
+      })),
+    };
   }
 
   return {

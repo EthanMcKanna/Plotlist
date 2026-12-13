@@ -95,18 +95,21 @@ import {
   getFacetPreviews,
   getFacetShows,
   getHomeRecommendationRailsV2,
-  getPersonalizedRecommendationsV2,
+  getHomeRecommendationsV2,
   getProfileTasteExperienceV2,
   getShowFacets,
   getSimilarShowsV2,
   getSmartListsV2,
   vibeSearchShows,
 } from "./recs-handlers";
-import { computeTasteMatchPercentsForViewer } from "./recs";
-import { getHomeShowKey, rankHomeShows } from "../../lib/homeRanking";
+import { computeTasteMatchPercentsForViewer, gatherSignals } from "./recs";
+import { accumulateSignals } from "../../lib/plotlist/recsRanking";
+import { DISCOVER_FETCH_LIMIT, SEARCH_DISCOVER_SECTIONS } from "../../lib/searchDiscover";
+import { rankHomeShows, type HomeLane, type HomeRankableShow } from "../../lib/homeRanking";
 import {
   getTmdbListPageNumbers,
   projectHomeRailRankedItems,
+  projectHomeRailShow,
   projectHomeRailShows,
 } from "../../lib/plotlist/homeRailPayload";
 import { normalizeStreamingProviderKeys } from "../../lib/streamingProviders";
@@ -202,6 +205,7 @@ import {
 } from "./privacy";
 import {
   canViewProfileSection,
+  canViewTasteHistory,
   canViewPrivateProfileContent,
   PROFILE_VISIBILITY_VALUES,
   resolveProfileVisibility,
@@ -290,6 +294,24 @@ const unfollowArgs = z.object({
 
 const optionalLimitArgs = z.object({
   limit: z.number().int().positive().optional(),
+});
+
+const askConstraintsSchema = z.object({
+  semanticQuery: z.string().trim().min(1).max(500),
+  similarToShowId: z.string().min(1).max(128).optional(),
+  maxEpisodeMinutes: z.number().nullish(),
+  finishedOnly: z.boolean().optional(),
+  airingOnly: z.boolean().optional(),
+  yearMin: z.number().nullish(),
+  yearMax: z.number().nullish(),
+  excludeTerms: z.array(z.string().max(60)).max(12).optional(),
+  onMyServices: z.boolean().optional(),
+  moods: z.array(z.string().max(40)).max(8).optional(),
+});
+
+const homeRecommendationsArgs = optionalLimitArgs.extend({
+  utcOffsetMinutes: z.number().int().min(-840).max(840).optional(),
+  limitPerRail: z.number().int().positive().optional(),
 });
 
 const getStorageUrlArgs = z.object({
@@ -1836,23 +1858,23 @@ async function buildUserProfile(
   };
 }
 
-function buildReleaseCalendarFromRows(
-  rows: Array<typeof releaseEvents.$inferSelect>,
-  showRows: Array<typeof shows.$inferSelect>,
-  args: {
-    detailRows?: SlimTmdbDetailRow[];
-    limit?: number;
-    cursor?: string | null;
-    today: string;
-    view?: string;
-    selectedProviders?: string[] | null;
-    staleShowIds?: string[];
-  },
-) {
-  const showMap = new Map(showRows.map((show) => [show.id, showToDoc(show)] as const));
-  const detailsByExternalId = new Map(
-    (args.detailRows ?? []).map((row) => [row.externalId, row.payload] as const),
-  );
+// Keep the full tracked set for stale-show reporting, but read cached
+// provider data only for shows that actually have events in the window.
+async function loadCalendarSources(showIds: string[], today: string, limit: number) {
+  const [rows, showRows, staleShowIds] = await Promise.all([
+    readUpcomingReleaseEventsForShows(showIds, getDateOnlyStartTimestamp(today), limit),
+    queryInChunks(showIds, (chunk) =>
+      db.select({
+        id: shows.id,
+        externalSource: shows.externalSource,
+        externalId: shows.externalId,
+        title: shows.title,
+        posterUrl: shows.posterUrl,
+        backdropUrl: shows.backdropUrl,
+      }).from(shows).where(inArray(shows.id, chunk)),
+    ),
+    getStaleReleaseShowIds(showIds),
+  ]);
   const eventsByShowId = new Map<string, Array<typeof releaseEvents.$inferSelect>>();
   for (const row of rows) {
     const events = eventsByShowId.get(row.showId) ?? [];
@@ -1860,48 +1882,25 @@ function buildReleaseCalendarFromRows(
     eventsByShowId.set(row.showId, events);
   }
 
-  const staleShowIds = new Set(args.staleShowIds ?? []);
-  const sources = showRows
-    .map<ReleaseCalendarShowSource | null>((show) => {
-      const doc = showMap.get(show.id);
-      if (!doc) {
-        return null;
-      }
-
-      return {
-        _id: show.id,
-        title: doc.title,
-        posterUrl: doc.posterUrl ?? null,
-        backdropUrl: doc.backdropUrl ?? null,
-        providers:
-          show.externalSource === "tmdb"
-            ? extractTmdbReleaseProviders(detailsByExternalId.get(show.externalId))
-            : [],
-        events: (eventsByShowId.get(show.id) ?? []).map((row) => ({
-          showId: row.showId,
-          airDate: row.airDate,
-          airDateTs: row.airDateTs,
-          seasonNumber: row.seasonNumber,
-          episodeNumber: row.episodeNumber,
-          episodeTitle: row.episodeTitle,
-          isPremiere: row.isPremiere,
-          isReturningSeason: row.isReturningSeason,
-          isSeasonFinale: row.isSeasonFinale,
-          isSeriesFinale: row.isSeriesFinale,
-        })),
-        isStale: staleShowIds.has(show.id),
-      };
-    })
-    .filter((source): source is ReleaseCalendarShowSource => Boolean(source));
-
-  return buildReleaseCalendarData({
-    shows: sources,
-    today: args.today,
-    view: args.view ?? "upcoming",
-    selectedProviders: args.selectedProviders,
-    limit: args.limit,
-    cursor: args.cursor,
-  });
+  const providerRows = await getTmdbProviderRows(
+    showRows
+      .filter((show) => show.externalSource === "tmdb" && eventsByShowId.has(show.id))
+      .map((show) => show.externalId),
+  );
+  const providers = new Map(
+    providerRows.map((row) => [row.externalId, extractTmdbReleaseProviders(row.payload)]),
+  );
+  const stale = new Set(staleShowIds);
+  const sources: ReleaseCalendarShowSource[] = showRows.map((show) => ({
+    _id: show.id,
+    title: show.title,
+    posterUrl: show.posterUrl,
+    backdropUrl: show.backdropUrl,
+    providers: show.externalSource === "tmdb" ? providers.get(show.externalId) ?? [] : [],
+    events: (eventsByShowId.get(show.id) ?? []).map(({ id: _id, ...event }) => event),
+    isStale: stale.has(show.id),
+  }));
+  return { sources, staleShowIds };
 }
 
 function mergeUniqueShowIds(...groups: Array<string[] | null | undefined>) {
@@ -1915,63 +1914,41 @@ function mergeUniqueShowIds(...groups: Array<string[] | null | undefined>) {
   );
 }
 
-type SlimTmdbDetailRow = { externalId: string; payload: unknown };
-
-// Continue/up-next and the release calendar look at up to 250 shows per
-// request but only read seasons/status/last-aired/US-providers from each
-// cached payload. Extracting those fields in SQL keeps the transfer to a few
-// KB instead of ~100KB per show, and chunking stays under D1's 100-parameter
-// statement cap (the old unchunked IN list was a live failure risk).
-async function getSlimTmdbDetailRowsByExternalIds(
-  tmdbExternalIds: string[],
-): Promise<SlimTmdbDetailRow[]> {
-  const uniqueIds = Array.from(new Set(tmdbExternalIds));
-  if (uniqueIds.length === 0) {
-    return [];
-  }
-  const rows = (
-    await Promise.all(
-      chunkForSqlParams(uniqueIds, 1).map((chunk) =>
-        db
-          .select({
-            externalId: tmdbDetailsCache.externalId,
-            status: sql<string | null>`json_extract(${tmdbDetailsCache.payload}, '$.status')`,
-            seasonsJson: sql<string | null>`json_extract(${tmdbDetailsCache.payload}, '$.seasons')`,
-            lastEpisodeJson: sql<string | null>`coalesce(json_extract(${tmdbDetailsCache.payload}, '$.last_episode_to_air'), json_extract(${tmdbDetailsCache.payload}, '$.lastEpisodeToAir'))`,
-            networksJson: sql<string | null>`json_extract(${tmdbDetailsCache.payload}, '$.networks')`,
-            // The provider resolver needs the networks (originals live on
-            // their network) and needs to tell "no US providers" apart from
-            // "payload fetched without watch/providers" (cold ingest).
-            providerResultsJson: sql<string | null>`coalesce(json_extract(${tmdbDetailsCache.payload}, '$."watch/providers".results'), json_extract(${tmdbDetailsCache.payload}, '$.watchProviders.results'), json_extract(${tmdbDetailsCache.payload}, '$.watch_providers.results'))`,
-            usProvidersJson: sql<string | null>`coalesce(json_extract(${tmdbDetailsCache.payload}, '$."watch/providers".results.US'), json_extract(${tmdbDetailsCache.payload}, '$.watchProviders.results.US'), json_extract(${tmdbDetailsCache.payload}, '$.watch_providers.results.US'))`,
-          })
-          .from(tmdbDetailsCache)
-          .where(
-            and(
-              eq(tmdbDetailsCache.externalSource, "tmdb"),
-              inArray(tmdbDetailsCache.externalId, chunk),
-            ),
-          ),
+// Only US availability and original networks feed the resolver. Keep
+// the presence bit separate: an empty results object rules a service out,
+// whereas a cold ingest without any provider data must keep the show.
+async function getTmdbProviderRows(tmdbExternalIds: string[]) {
+  const rows = await queryInChunks(tmdbExternalIds, (chunk) =>
+    db
+      .select({
+        externalId: tmdbDetailsCache.externalId,
+        networksJson: sql<string | null>`json_extract(${tmdbDetailsCache.payload}, '$.networks')`,
+        hasResults: sql<number>`coalesce(
+          json_type(${tmdbDetailsCache.payload}, '$."watch/providers".results'),
+          json_type(${tmdbDetailsCache.payload}, '$.watchProviders.results'),
+          json_type(${tmdbDetailsCache.payload}, '$.watch_providers.results')
+        ) = 'object'`,
+        usProvidersJson: sql<string | null>`coalesce(
+          json_extract(${tmdbDetailsCache.payload}, '$."watch/providers".results.US'),
+          json_extract(${tmdbDetailsCache.payload}, '$.watchProviders.results.US'),
+          json_extract(${tmdbDetailsCache.payload}, '$.watch_providers.results.US')
+        )`,
+      })
+      .from(tmdbDetailsCache)
+      .where(
+        and(
+          eq(tmdbDetailsCache.externalSource, "tmdb"),
+          inArray(tmdbDetailsCache.externalId, chunk),
+        ),
       ),
-    )
-  ).flat();
-  const parseJson = (raw: string | null) => {
-    if (!raw) return undefined;
-    try {
-      return JSON.parse(raw);
-    } catch {
-      return undefined;
-    }
-  };
+    1,
+  );
   return rows.map((row) => ({
     externalId: row.externalId,
     payload: {
-      status: row.status ?? undefined,
-      seasons: parseJson(row.seasonsJson),
-      last_episode_to_air: parseJson(row.lastEpisodeJson),
-      networks: parseJson(row.networksJson),
-      watchProviders: row.providerResultsJson
-        ? { results: { US: parseJson(row.usProvidersJson) } }
+      networks: parseJsonField(row.networksJson),
+      watchProviders: row.hasResults
+        ? { results: { US: parseJsonField(row.usProvidersJson) } }
         : undefined,
     },
   }));
@@ -1990,9 +1967,9 @@ async function filterCatalogItemsToResolvedProvider<
     .filter((item) => (item.externalSource ?? "tmdb") === "tmdb" && item.externalId)
     .map((item) => String(item.externalId));
   if (tmdbIds.length === 0) return items;
-  let detailRows: SlimTmdbDetailRow[];
+  let detailRows: Awaited<ReturnType<typeof getTmdbProviderRows>>;
   try {
-    detailRows = await getSlimTmdbDetailRowsByExternalIds(tmdbIds);
+    detailRows = await getTmdbProviderRows(tmdbIds);
   } catch (error) {
     console.warn("[home-catalog] Provider membership check skipped.", {
       providerKey,
@@ -2002,8 +1979,7 @@ async function filterCatalogItemsToResolvedProvider<
   }
   const keysByExternalId = new Map<string, string[] | null>();
   for (const row of detailRows) {
-    const payload = row.payload as { watchProviders?: unknown } | null;
-    const hasProviderData = Boolean(payload?.watchProviders);
+    const hasProviderData = Boolean(row.payload.watchProviders);
     keysByExternalId.set(
       row.externalId,
       hasProviderData ? getWatchProviderKeys(row.payload) : null,
@@ -2014,14 +1990,6 @@ async function filterCatalogItemsToResolvedProvider<
     const keys = keysByExternalId.get(String(item.externalId));
     return !keys || keys.includes(providerKey);
   });
-}
-
-async function getTmdbDetailRowsForShows(showRows: Array<typeof shows.$inferSelect>) {
-  return await getSlimTmdbDetailRowsByExternalIds(
-    showRows
-      .filter((show) => show.externalSource === "tmdb")
-      .map((show) => show.externalId),
-  );
 }
 
 // Every lists column listToDoc keeps. The smart-list internals it strips —
@@ -2456,7 +2424,10 @@ async function attachCachedArtworkToShowRows(rows: (typeof shows.$inferSelect | 
   const tmdbIds = Array.from(
     new Set(
       docs
-        .filter(({ row, doc }) => doc && row?.externalSource === "tmdb")
+        .filter(({ row }) =>
+          row?.externalSource === "tmdb" &&
+          (row.posterUrl == null || row.backdropUrl == null || row.backdropUrl.includes("/original/")),
+        )
         .map(({ row }) => row!.externalId),
     ),
   );
@@ -2512,23 +2483,34 @@ async function attachCachedArtworkToShowRows(rows: (typeof shows.$inferSelect | 
   });
 }
 
-async function showDocWithCachedArtwork(show: typeof shows.$inferSelect | null | undefined) {
-  const doc = showToDoc(show);
-  if (!doc || show?.externalSource !== "tmdb") {
-    return doc;
-  }
-
-  const cached = await db
-    .select()
-    .from(tmdbDetailsCache)
-    .where(
-      and(
-        eq(tmdbDetailsCache.externalSource, show.externalSource),
-        eq(tmdbDetailsCache.externalId, show.externalId),
-      ),
-    )
+// The show and cached details are always read together. The source
+// predicate also keeps a person with the same external id out of this join.
+async function readShowWithDetails(showId: string) {
+  const [row] = await db
+    .select({
+      show: shows,
+      cached: {
+        id: tmdbDetailsCache.id,
+        expiresAt: tmdbDetailsCache.expiresAt,
+        payload: tmdbDetailsCache.payload,
+      },
+    })
+    .from(shows)
+    .leftJoin(tmdbDetailsCache, and(
+      eq(shows.externalSource, "tmdb"),
+      eq(tmdbDetailsCache.externalSource, shows.externalSource),
+      eq(tmdbDetailsCache.externalId, shows.externalId),
+    ))
+    .where(eq(shows.id, showId))
     .limit(1);
-  const details = normalizeTmdbShowDetails(cached[0]?.payload);
+  return row;
+}
+
+async function showDocWithCachedArtwork(showId: string) {
+  const row = await readShowWithDetails(showId);
+  const doc = showToDoc(row?.show);
+  if (!doc || row.show.externalSource !== "tmdb") return doc;
+  const details = normalizeTmdbShowDetails(row.cached?.payload);
   const hasUsableStoredBackdrop =
     typeof doc?.backdropUrl === "string" && !doc.backdropUrl.includes("/original/");
   const cachedBackdropUrl = details?.backdropPath ?? null;
@@ -2849,6 +2831,7 @@ const editorialSeedGroupsByTmdbCategory: Record<string, HomeEditorialSeedGroup |
 
 function catalogItemFromShowRow(show: typeof shows.$inferSelect) {
   return {
+    showId: show.id,
     externalSource: show.externalSource,
     externalId: show.externalId,
     title: show.title,
@@ -2884,26 +2867,21 @@ async function searchShowsLocal(text: string, limit: number) {
   if (!match) {
     return [];
   }
-  const ranked = (await db.all(sql`
-    SELECT s.rowid AS row_id
-    FROM shows_fts f
-    JOIN shows s ON s.rowid = f.rowid
-    WHERE shows_fts MATCH ${match}
-    ORDER BY bm25(shows_fts, 8.0, 4.0, 2.0) - 1.6 * ln(1.0 + coalesce(s.tmdb_popularity, 0.0)) ASC
-    LIMIT ${limit}
-  `)) as Array<{ row_id: number }>;
-  if (ranked.length === 0) {
-    return [];
-  }
-  const rowIds = ranked.map((row) => row.row_id);
-  const rows = await db
-    .select({ rowId: sql<number>`"shows".rowid`, show: shows })
+  // Sort only rowids and scores. Hydrate the winners in the same SQL
+  // statement so the catalog never makes a second trip or reorders ties.
+  return db
+    .select(getTableColumns(shows))
     .from(shows)
-    .where(sql`"shows".rowid IN (${sql.join(rowIds.map((id) => sql`${id}`), sql`, `)})`);
-  const byRowId = new Map(rows.map((row) => [row.rowId, row.show]));
-  return rowIds
-    .map((rowId) => byRowId.get(rowId))
-    .filter((row): row is typeof shows.$inferSelect => row !== undefined);
+    .innerJoin(sql`(
+      SELECT f.rowid AS row_id,
+        bm25(shows_fts, 8.0, 4.0, 2.0) - 1.6 * ln(1.0 + coalesce(s.tmdb_popularity, 0.0)) AS score
+      FROM shows_fts f
+      JOIN shows s ON s.rowid = f.rowid
+      WHERE shows_fts MATCH ${match}
+      ORDER BY score, f.rowid
+      LIMIT ${limit}
+    ) AS ranked`, sql`"shows".rowid = ranked.row_id`)
+    .orderBy(sql`ranked.score, ranked.row_id`);
 }
 
 async function searchCatalog(text: string, limit: number) {
@@ -2969,7 +2947,13 @@ type TmdbListRequest = {
 type TmdbListOptions = {
   /** Cron path: always refetch (no stale-while-revalidate short-circuit). */
   forceRefresh?: boolean;
+  // null is a known miss, undefined means the caller hasn't looked yet.
+  cachedRow?: typeof tmdbListCache.$inferSelect | null;
 };
+
+function tmdbListKey(category: string, limit: number, page = 1) {
+  return `v6:${category}:${page}:${limit}`;
+}
 
 // Cached TMDB list for a home category. A fresh row is served as-is; an
 // expired row inside the stale grace is served immediately while the
@@ -2983,9 +2967,10 @@ async function getTmdbList(
   onStaleFallback?: HomeCatalogStaleFallbackHandler,
   options: TmdbListOptions = {},
 ) {
-  const cacheKey = `v6:${category}:${page}:${limit}`;
-  const cached = await db.select().from(tmdbListCache).where(eq(tmdbListCache.category, cacheKey)).limit(1);
-  const cachedRow = cached[0];
+  const cacheKey = tmdbListKey(category, limit, page);
+  const cachedRow = options.cachedRow === undefined
+    ? (await db.select().from(tmdbListCache).where(eq(tmdbListCache.category, cacheKey)).limit(1))[0]
+    : options.cachedRow ?? undefined;
   if (cachedRow && !options.forceRefresh) {
     if (isHomeCatalogCacheFresh(cachedRow.expiresAt)) {
       return cachedRow.results as any[];
@@ -3155,44 +3140,59 @@ async function refreshTmdbListCache(
   const providerEditorialSeeds = providerIds[category]
     ? getHomeEditorialProviderSeedItems(category as HomeEditorialProviderKey)
     : [];
-  const rankedResults = rankHomeShows(
-    [
-      ...editorialSeeds,
-      ...providerEditorialSeeds,
-      ...tmdbResults.map(catalogFromTmdb),
-    ]
-      .filter((item) => item.title && item.posterUrl)
-      .slice(0, Math.max(limit * 2, limit)),
-    {
-      diversityStrength: category === "hidden_gems" ? 0.24 : 0.16,
-      preferFresh:
-        category === "quick_picks" ||
-        category === "rising_now" ||
-        category === "breakout_premieres" ||
-        Boolean(providerIds[category]),
-    },
-  );
-  const results = (
-    providerIds[category]
-      ? await filterCatalogItemsToResolvedProvider(category, rankedResults)
-      : rankedResults
-  ).slice(0, limit);
-  // Catalog rows for the listed shows are a side effect of the refresh —
-  // the list itself is already ranked — so request paths hand the upsert
-  // to the background scope.
-  const catalogUpsert = upsertShowsFromCatalogBatch(results).catch((error) => {
-    console.warn("[home-catalog] Failed to upsert catalog shows.", {
-      category,
-      error: error instanceof Error ? error.message : String(error),
-    });
+  const candidates: (HomeRankableShow & { title: string; externalId: string })[] = [
+    ...editorialSeeds,
+    ...providerEditorialSeeds,
+    ...tmdbResults.map((result: any, index: number) => ({
+      ...catalogFromTmdb(result),
+      ...(result.first_air_date ? { releaseDate: result.first_air_date } : {}),
+      ...(category.startsWith("trending_") ? { trendRank: index + 1 } : {}),
+    })),
+  ].filter((item) => item.title && item.posterUrl).slice(0, limit * 2);
+  // Reuse the upsert lookup to hydrate runtime and season-premiere dates
+  // before truncation. A refresh needs no extra provider or per-show calls.
+  const [filtered, existing] = await Promise.all([
+    providerIds[category] ? filterCatalogItemsToResolvedProvider(category, candidates) : candidates,
+    findCatalogRows(candidates).catch((error) => {
+      console.warn("[home-catalog] Catalog lookup failed", category, error);
+      return null;
+    }),
+  ]);
+  const enriched = filtered.map((item) => {
+    const row = existing?.get(catalogRowKey(item));
+    if (!row) return item;
+    const { runtimeMinutes, premiereDate } = row;
+    return {
+      ...item,
+      showId: row.id,
+      ...(runtimeMinutes && runtimeMinutes > 0 ? { runtimeMinutes } : {}),
+      ...(premiereDate && (!item.releaseDate || premiereDate > item.releaseDate)
+        ? { releaseDate: premiereDate } : {}),
+    };
   });
-  if (options.deferSideWrites) {
-    deferBackgroundWork(catalogUpsert, `home catalog show upsert ${cacheKey}`);
-  } else {
-    await catalogUpsert;
+  const lane: HomeLane = providerIds[category] ? "provider"
+    : category === "critics_choice" || category === "top_rated" ? "critics"
+    : category === "quick_picks" ? "quick"
+    : category.startsWith("trending_") || category === "rising_now" ? "heat"
+    : ["fresh_premieres", "breakout_premieres", "airing_today"].includes(category) ? "fresh"
+    : "discovery";
+  const results = rankHomeShows(
+    enriched.filter((item) => lane !== "quick" || !item.runtimeMinutes || item.runtimeMinutes <= 42),
+    { lane, limit, diversityStrength: category === "hidden_gems" ? 0.2 : 0.1 },
+  );
+  if (existing) {
+    const catalogUpsert = writeCatalogRows(results, existing).catch((error) => {
+      console.warn("[home-catalog] Failed to upsert catalog shows", category, error);
+    });
+    if (options.deferSideWrites) {
+      deferBackgroundWork(catalogUpsert, `home catalog show upsert ${cacheKey}`);
+    } else {
+      await catalogUpsert;
+    }
   }
   const now = Date.now();
-  const expiresAt = now + 6 * 60 * 60 * 1000;
+  const live = category === "airing_today" || category === "trending_day" || category === "rising_now";
+  const expiresAt = now + (live ? 1 : 6) * 60 * 60 * 1000;
   if (cachedRow) {
     await db.update(tmdbListCache).set({ results, fetchedAt: now, expiresAt }).where(eq(tmdbListCache.id, cachedRow.id));
   } else {
@@ -3248,13 +3248,14 @@ async function loadHomeCatalogList(
   category: string,
   limit: number,
   options: TmdbListOptions = {},
+  page = 1,
 ): Promise<HomeCatalogListResult> {
   let stale = false;
   try {
     const items = await getTmdbList(
       category,
       limit,
-      1,
+      page,
       () => {
         stale = true;
       },
@@ -3281,10 +3282,52 @@ async function loadHomeCatalogList(
   }
 }
 
-async function getHomeCatalog() {
-  const results = await Promise.all(
-    homeCatalogCategoryPlan.map((entry) => loadHomeCatalogList(entry.category, entry.limit)),
+async function loadCatalogLists(plan: Array<{ category: string; limit: number; page?: number }>) {
+  // One indexed read for the whole plan on an edge cache miss. Preserve
+  // per-category recovery if a single malformed row breaks batch decoding.
+  const keys = plan.map(({ category, limit, page }) => tmdbListKey(category, limit, page));
+  const rows = await db.select().from(tmdbListCache)
+    .where(inArray(tmdbListCache.category, keys))
+    .catch(() => null);
+  const cached = rows && new Map(rows.map((row) => [row.category, row]));
+  return Promise.all(
+    plan.map(({ category, limit, page }, index) =>
+      loadHomeCatalogList(category, limit, {
+        cachedRow: cached ? cached.get(keys[index]) ?? null : undefined,
+      }, page),
+    ),
   );
+}
+
+// The two search waves use the same lists and rotating pages as individual
+// TMDB reads. Bound the fan-out and accept only real discovery sections.
+const discoverArgs = z.object({
+  sections: z.array(z.object({
+    category: z.string(),
+    page: z.number().int().positive(),
+  }).refine(({ category, page }) => SEARCH_DISCOVER_SECTIONS.some(
+    (section) => section.category === category && page <= (section.rotatePages ?? 1),
+  ))).min(1).max(10).refine((sections) =>
+    new Set(sections.map(({ category }) => category)).size === sections.length,
+  ),
+});
+
+async function getSearchDiscover(args: unknown) {
+  const { sections } = discoverArgs.parse(args);
+  const lists = await loadCatalogLists(
+    sections.map((section) => ({ ...section, limit: DISCOVER_FETCH_LIMIT })),
+  );
+  return Object.fromEntries(
+    lists.filter((list) => !list.failed).map((list) => [
+      list.category,
+      // Keep full ingest metadata only for unmatched shows.
+      list.items.map((item) => item.showId ? projectHomeRailShow(item) : item),
+    ]),
+  );
+}
+
+async function getHomeCatalog() {
+  const results = await loadCatalogLists(homeCatalogCategoryPlan);
   const byCategory = new Map(results.map((result) => [result.category, result] as const));
   const items = (category: string) =>
     projectHomeRailShows(byCategory.get(category)?.items ?? []);
@@ -3318,7 +3361,7 @@ const HOME_CATALOG_REFRESH_CONCURRENCY = 4;
 // maxCategories per invocation.
 export async function refreshStaleHomeCatalogCategories(maxCategories = 4) {
   const keyFor = (item: { category: string; limit: number }) =>
-    `v6:${item.category}:1:${item.limit}`;
+    tmdbListKey(item.category, item.limit);
   const cacheKeys = homeCatalogCategoryPlan.map(keyFor);
   const rows = await db
     .select({ category: tmdbListCache.category, expiresAt: tmdbListCache.expiresAt })
@@ -3358,74 +3401,81 @@ async function getShowsWithCachedArtworkById(showIds: string[]) {
   return new Map(rows.map((show, index) => [show.id, docs[index]] as const));
 }
 
-function isCurrentHomeCandidate(show: { year?: number | null; updatedAt?: number | null } | null | undefined) {
-  if (!show) return false;
-  const currentYear = new Date().getUTCFullYear();
-  if (typeof show.year === "number") {
-    return show.year >= currentYear - 7;
-  }
-  if (typeof show.updatedAt === "number") {
-    return Date.now() - show.updatedAt <= 180 * 24 * 60 * 60 * 1000;
-  }
-  return false;
-}
-
-async function buildHomeTasteProfile(userId: string | null | undefined) {
-  if (!userId) {
-    return { genreWeights: {}, seenKeys: new Set<string>(), seedKeys: new Set<string>() };
-  }
-
-  const since = Date.now() - 180 * 24 * 60 * 60 * 1000;
-  const [states, logs, reviewRows, prefs] = await Promise.all([
-    db.select().from(watchStates).where(eq(watchStates.userId, userId)),
-    db.select().from(watchLogs).where(and(eq(watchLogs.userId, userId), gte(watchLogs.watchedAt, since))),
-    db.select().from(reviews).where(eq(reviews.authorId, userId)),
-    db.select().from(userTastePreferences).where(eq(userTastePreferences.userId, userId)).limit(1),
-  ]);
-
-  const signalIds = Array.from(
-    new Set([
-      ...states.map((row) => row.showId),
-      ...logs.map((row) => row.showId),
-      ...reviewRows.map((row) => row.showId),
-      ...(prefs[0]?.favoriteShowIds ?? []),
-    ]),
-  );
-  const signalShows = await getShowRowsByIdsChunked(signalIds);
-  const showById = new Map(signalShows.map((show) => [show.id, show]));
+async function buildHomeTasteProfile(history: ReturnType<typeof gatherSignals> | undefined) {
   const genreWeights: Record<string, number> = {};
   const seenKeys = new Set<string>();
-  const seedKeys = new Set<string>();
+  if (!history) return { genreWeights, seenKeys };
+  const { seenShowIds, signals, now } = await history;
+  const weights = accumulateSignals(signals, now);
+  const signalShows = await queryInChunks([...seenShowIds], (chunk) =>
+    db.select({
+      id: shows.id, genreIds: shows.genreIds,
+      source: shows.externalSource, externalId: shows.externalId,
+    }).from(shows).where(inArray(shows.id, chunk)),
+  );
+  for (const show of signalShows) {
+    seenKeys.add(show.id);
+    seenKeys.add(`${show.source}:${show.externalId}`);
+    const genres = show.genreIds ?? [];
+    const weight = (weights.get(show.id) ?? 0) / Math.sqrt(Math.max(1, genres.length));
+    for (const genre of genres) genreWeights[genre] = (genreWeights[genre] ?? 0) + weight;
+  }
+  // Saturate broad genres without letting one tentative save dominate.
+  for (const genre in genreWeights) genreWeights[genre] = Math.tanh(genreWeights[genre] / 3);
+  return { genreWeights, seenKeys };
+}
 
-  const addGenres = (showId: string, weight: number, markSeed = false) => {
-    const show = showById.get(showId);
-    if (!show) return;
-    const key = getHomeShowKey(showToDoc(show));
-    if (key) seenKeys.add(key);
-    if (markSeed && key) seedKeys.add(key);
-    (show.genreIds ?? []).forEach((genreId) => {
-      const genreKey = String(genreId);
-      genreWeights[genreKey] = (genreWeights[genreKey] ?? 0) + weight;
-    });
-  };
-
-  states.forEach((row) => {
-    // Unmigrated rows can still hold legacy "completed", hence the loose type.
-    const watchedThrough = ["completed", "finished", "caught_up"].includes(
-      row.status as string,
-    );
-    addGenres(row.showId, watchedThrough ? 0.9 : 0.55, row.status === "watchlist");
-  });
-  logs.forEach((row) => addGenres(row.showId, 0.7));
-  reviewRows.forEach((row) => addGenres(row.showId, Math.max(0.25, row.rating / 5)));
-  (prefs[0]?.favoriteShowIds ?? []).forEach((showId) => addGenres(showId, 1.4, true));
-
-  const maxWeight = Math.max(1, ...Object.values(genreWeights));
-  Object.keys(genreWeights).forEach((genreId) => {
-    genreWeights[genreId] = Number((genreWeights[genreId] / maxWeight).toFixed(4));
-  });
-
-  return { genreWeights, seenKeys, seedKeys };
+async function fallbackHomeRecommendations(
+  history: ReturnType<typeof gatherSignals> | undefined,
+  limit: number,
+  utcOffsetMinutes?: number,
+) {
+  const { today } = getUserLocalDayContext(Date.now(), utcOffsetMinutes);
+  const year = Number(today.slice(0, 4));
+  const [profile, popularRows, lists] = await Promise.all([
+    buildHomeTasteProfile(history),
+    db.select({
+      _id: shows.id, externalSource: shows.externalSource, externalId: shows.externalId,
+      title: shows.title, year: shows.year, posterUrl: shows.posterUrl, backdropUrl: shows.backdropUrl,
+      genreIds: shows.genreIds, tmdbPopularity: shows.tmdbPopularity,
+      tmdbVoteAverage: shows.tmdbVoteAverage, tmdbVoteCount: shows.tmdbVoteCount,
+    }).from(shows)
+      .orderBy(desc(shows.tmdbPopularity), desc(shows.tmdbVoteCount), desc(shows.updatedAt))
+      .limit(Math.max(limit * 8, 80)),
+    // Use the exact lists already refreshed by the home cron, including
+    // returning series, instead of treating recent maintenance as a premiere.
+    loadCatalogLists(homeCatalogCategoryPlan.filter(({ category }) =>
+      ["rising_now", "breakout_premieres", "critics_choice", "trending_day"].includes(category),
+    )),
+  ]);
+  // Keep dates from the live lists even when a sparse catalog row for
+  // the same show would otherwise reintroduce an unreleased title.
+  const catalog = lists.flatMap((list) => list.items);
+  const listed = new Set(catalog.map((item) => item.externalId));
+  const ranked = rankHomeShows(
+    [
+      ...catalog,
+      ...popularRows.filter((row) => !listed.has(row.externalId)),
+    ].filter((show) => show && show.year <= year &&
+      (show.year >= year - 7 || show.releaseDate?.slice(0, 4) === String(year)) &&
+      (!show.releaseDate || show.releaseDate <= today)),
+    {
+      lane: "personal",
+      now: Date.parse(today),
+      genreWeights: profile.genreWeights,
+      seenKeys: profile.seenKeys,
+      diversityStrength: 0.12,
+      limit,
+    },
+  );
+  return projectHomeRailRankedItems(
+    ranked.map((show, index) => ({
+      _id: show._id,
+      show,
+      rank: index + 1,
+      score: show.homeScore,
+    })),
+  );
 }
 
 function buildShowUpsertPayload(item: any, existing: typeof shows.$inferSelect | undefined, now: number) {
@@ -3453,11 +3503,15 @@ function buildShowUpsertPayload(item: any, existing: typeof shows.$inferSelect |
 // multi-row upserts instead of ~3 queries per show. Keeps catalog refreshes
 // inside D1/Workers subrequest budgets.
 async function upsertShowsFromCatalogBatch(items: any[]) {
-  const candidates = items.filter((item) => item?.externalId !== undefined && item?.externalId !== null);
-  if (candidates.length === 0) {
-    return;
-  }
+  await writeCatalogRows(items, await findCatalogRows(items));
+}
 
+function catalogRowKey(item: { externalSource?: string | null; externalId?: string | number | null }) {
+  return `${item.externalSource ?? "tmdb"}|${item.externalId}`;
+}
+
+async function findCatalogRows(items: any[]) {
+  const candidates = items.filter((item) => item?.externalId != null);
   const sources = Array.from(new Set(candidates.map((item) => item.externalSource ?? "tmdb")));
   const existingRows = (
     await Promise.all(
@@ -3471,23 +3525,44 @@ async function upsertShowsFromCatalogBatch(items: any[]) {
         );
         return chunkForSqlParams(ids, 1).map((chunk) =>
           db
-            .select()
+            .select({
+              ...getTableColumns(shows),
+              runtimeMinutes: sql<number | null>`coalesce(
+                json_extract(${tmdbDetailsCache.payload}, '$.episode_run_time[0]'),
+                json_extract(${tmdbDetailsCache.payload}, '$.episodeRunTime'),
+                json_extract(${tmdbDetailsCache.payload}, '$.last_episode_to_air.runtime')
+              )`,
+              // The latest season start remains valid past episode one.
+              // TMDB's seasons array is in season order with specials first.
+              premiereDate: sql<string | null>`case
+                when json_extract(${tmdbDetailsCache.payload}, '$.seasons[#-1].season_number') > 0
+                then json_extract(${tmdbDetailsCache.payload}, '$.seasons[#-1].air_date')
+              end`,
+            })
             .from(shows)
+            .leftJoin(tmdbDetailsCache, and(
+              eq(shows.externalSource, "tmdb"),
+              eq(tmdbDetailsCache.externalSource, shows.externalSource),
+              eq(tmdbDetailsCache.externalId, shows.externalId),
+            ))
             .where(and(eq(shows.externalSource, source), inArray(shows.externalId, chunk))),
         );
       }),
     )
   ).flat();
-  const existingByKey = new Map<string, typeof shows.$inferSelect>(
-    existingRows.map((row) => [`${row.externalSource}|${row.externalId}`, row]),
-  );
+  return new Map(existingRows.map((row) => [catalogRowKey(row), row]));
+}
 
+async function writeCatalogRows(
+  items: any[],
+  existingByKey: Awaited<ReturnType<typeof findCatalogRows>>,
+) {
   const now = Date.now();
   const seen = new Set<string>();
   const rows: Array<typeof shows.$inferInsert> = [];
-  for (const item of candidates) {
-    const source = item.externalSource ?? "tmdb";
-    const key = `${source}|${String(item.externalId)}`;
+  for (const item of items) {
+    if (item?.externalId == null) continue;
+    const key = catalogRowKey(item);
     if (seen.has(key)) {
       continue;
     }
@@ -3538,13 +3613,11 @@ async function upsertShowFromCatalog(item: any) {
   const payload = buildShowUpsertPayload(item, existing[0], now);
   if (existing[0]) {
     await db.update(shows).set(payload).where(eq(shows.id, existing[0].id));
-    const rows = await db.select().from(shows).where(eq(shows.id, existing[0].id)).limit(1);
-    return showToDoc(rows[0]);
+    return existing[0].id;
   }
   const id = createId("show");
   await db.insert(shows).values({ id, ...payload, createdAt: now });
-  const rows = await db.select().from(shows).where(eq(shows.id, id)).limit(1);
-  return showToDoc(rows[0]);
+  return id;
 }
 
 async function ensureUniqueUsername(username: string, currentUserId: string) {
@@ -4039,7 +4112,8 @@ async function getSimilarTasteUserPreviews(userId: string, limit: number) {
   const sharedWatchedShowIdsByUser = new Map<string, string[]>();
   const candidateRows: Array<typeof users.$inferSelect> = [];
   for (const { user: candidate, sharedWatchedShowIds } of candidatePool) {
-    if (excludedIds.has(candidate.id) || !candidate.username) continue;
+    if (excludedIds.has(candidate.id) || !candidate.username || candidate.isPrivate) continue;
+    if (!canViewTasteHistory(candidate.profileVisibility, { isOwnProfile: false, viewerFollowsProfile: false })) continue;
     candidateRows.push(candidate);
     sharedWatchedShowIdsByUser.set(candidate.id, sharedWatchedShowIds);
   }
@@ -5438,8 +5512,7 @@ export const queryHandlers: Record<string, RpcHandler> = {
   },
   "shows:get": async ({ args }) => {
     const showId = z.object({ showId: z.string() }).parse(args ?? {}).showId;
-    const rows = await db.select().from(shows).where(eq(shows.id, showId)).limit(1);
-    return await showDocWithCachedArtwork(rows[0]);
+    return await showDocWithCachedArtwork(showId);
   },
   "shows:search": async ({ args }) => {
     const parsed = z.object({ text: z.string(), limit: z.number().optional() }).parse(args ?? {});
@@ -6015,22 +6088,44 @@ export const queryHandlers: Record<string, RpcHandler> = {
       })
       .parse(args ?? {});
     const limit = Math.min(parsed.limit ?? 10, 50);
-    const since = Date.now() - Math.min(parsed.windowHours ?? 96, 24 * 14) * 60 * 60 * 1000;
+    const now = Date.now();
+    const windowMs = Math.max(1, Math.min(parsed.windowHours ?? 96, 24 * 14)) * 3_600_000;
+    const since = now - windowMs;
+    const recent = now - windowMs / 4;
     const [recentReviews, recentLogs, recentStates] = await Promise.all([
       db
-        .select({ showId: reviews.showId, total: count() })
+        .select({
+          showId: reviews.showId, total: count(),
+          viewers: sql<number>`count(distinct ${reviews.authorId})`,
+          recent: sql<number>`count(distinct case when ${reviews.createdAt} >= ${recent} then ${reviews.authorId} end)`,
+        })
         .from(reviews)
-        .where(gte(reviews.createdAt, since))
+        .where(and(
+          gte(reviews.createdAt, since), sql`${reviews.createdAt} <= ${now}`,
+        ))
         .groupBy(reviews.showId),
       db
-        .select({ showId: watchLogs.showId, total: count() })
+        .select({
+          showId: watchLogs.showId, total: count(),
+          viewers: sql<number>`count(distinct ${watchLogs.userId})`,
+          recent: sql<number>`count(distinct case when ${watchLogs.watchedAt} >= ${recent} then ${watchLogs.userId} end)`,
+        })
         .from(watchLogs)
-        .where(gte(watchLogs.watchedAt, since))
+        .where(and(
+          gte(watchLogs.watchedAt, since), sql`${watchLogs.watchedAt} <= ${now}`,
+        ))
         .groupBy(watchLogs.showId),
       db
-        .select({ showId: watchStates.showId, total: count() })
+        .select({
+          showId: watchStates.showId, total: count(),
+          viewers: sql<number>`count(distinct ${watchStates.userId})`,
+          recent: sql<number>`count(distinct case when ${watchStates.updatedAt} >= ${recent} then ${watchStates.userId} end)`,
+        })
         .from(watchStates)
-        .where(gte(watchStates.updatedAt, since))
+        .where(and(
+          gte(watchStates.updatedAt, since), sql`${watchStates.updatedAt} <= ${now}`,
+          sql`${watchStates.status} not in ('dropped', 'paused')`,
+        ))
         .groupBy(watchStates.showId),
     ]);
 
@@ -6040,28 +6135,30 @@ export const queryHandlers: Record<string, RpcHandler> = {
     >();
     const addScore = (
       showId: string,
-      total: unknown,
+      row: { total: number; viewers: number; recent: number },
       weight: number,
       field: "reviewCount" | "logCount" | "statusCount",
     ) => {
-      const countValue = Number(total ?? 0);
+      // Each viewer gets one vote per channel. Weight the newest quarter
+      // of the window more heavily, with diminishing returns as reach grows.
+      const reach = Math.log1p(row.viewers) + 1.6 * Math.log1p(row.recent);
       const current = scores.get(showId) ?? {
         score: 0,
         reviewCount: 0,
         logCount: 0,
         statusCount: 0,
       };
-      current.score += countValue * weight;
-      current[field] += countValue;
+      current.score += reach * weight;
+      current[field] += row.total;
       scores.set(showId, current);
     };
 
-    recentReviews.forEach((row) => addScore(row.showId, row.total, 3.5, "reviewCount"));
-    recentLogs.forEach((row) => addScore(row.showId, row.total, 2, "logCount"));
-    recentStates.forEach((row) => addScore(row.showId, row.total, 1.25, "statusCount"));
+    recentReviews.forEach((row) => addScore(row.showId, row, 3.5, "reviewCount"));
+    recentLogs.forEach((row) => addScore(row.showId, row, 2, "logCount"));
+    recentStates.forEach((row) => addScore(row.showId, row, 1.25, "statusCount"));
 
     const rankedIds = Array.from(scores.entries())
-      .sort(([, left], [, right]) => right.score - left.score)
+      .sort(([a, left], [b, right]) => right.score - left.score || a.localeCompare(b))
       .map(([showId]) => showId);
     const showMap = await getShowsWithCachedArtworkById(rankedIds.slice(0, limit * 2));
     const ranked = rankedIds
@@ -6081,8 +6178,8 @@ export const queryHandlers: Record<string, RpcHandler> = {
           .filter((show) => !existing.has(show.id))
           .map(showToDoc)
           .filter(Boolean),
-        { diversityStrength: 0.18 },
-      ).slice(0, limit - ranked.length);
+        { diversityStrength: 0.18, limit: limit - ranked.length },
+      );
       const fallbackRowsById = new Map(fallbackRows.map((show) => [show.id, show]));
       const fallbackArtworkDocs = await attachCachedArtworkToShowRows(
         fallbackRanked.map((show) => fallbackRowsById.get(show._id)),
@@ -6169,20 +6266,23 @@ export const queryHandlers: Record<string, RpcHandler> = {
     const user = await requireAuthUser(req);
     const parsed = z.object({ today: z.string().optional() }).parse(args ?? {});
     const [states, tasteRows] = await Promise.all([
-      db.select().from(watchStates).where(eq(watchStates.userId, user.id)),
+      db.select({ showId: watchStates.showId, status: watchStates.status }).from(watchStates).where(eq(watchStates.userId, user.id)),
       db
-        .select()
+        .select({ favoriteShowIds: userTastePreferences.favoriteShowIds })
         .from(userTastePreferences)
         .where(eq(userTastePreferences.userId, user.id))
         .limit(1),
     ]);
-    const showIds = getReleaseCalendarShowIds({
-      states,
-      favoriteShowIds: mergeUniqueShowIds(
-        user.favoriteShowIds,
-        tasteRows[0]?.favoriteShowIds,
-      ),
-    }).slice(0, RELEASE_CALENDAR_MAX_ITEMS);
+    const favoriteShowIds = mergeUniqueShowIds(user.favoriteShowIds, tasteRows[0]?.favoriteShowIds);
+    const favorites = new Set(favoriteShowIds);
+    const homePriority = new Map<string, number>(favoriteShowIds.map((id) => [id, 2]));
+    for (const { showId, status } of states) {
+      const active = status === "caught_up" ? 4 : status === "watching" ? 3 : 0;
+      homePriority.set(showId, active + (favorites.has(showId) ? 2 : 0));
+    }
+    const showIds = getReleaseCalendarShowIds({ states, favoriteShowIds })
+      .sort((a, b) => (homePriority.get(b) ?? 0) - (homePriority.get(a) ?? 0))
+      .slice(0, RELEASE_CALENDAR_MAX_ITEMS);
     if (!showIds.length) {
       return {
         tonightGroups: [],
@@ -6197,30 +6297,19 @@ export const queryHandlers: Record<string, RpcHandler> = {
     const today = parsed.today && isDateOnlyString(parsed.today)
       ? parsed.today
       : getLocalDateString();
-    const todayStartTs = getDateOnlyStartTimestamp(today);
-    const [rows, showRows, staleShowIds] = await Promise.all([
-      readUpcomingReleaseEventsForShows(showIds, todayStartTs, RELEASE_CALENDAR_MAX_ITEMS),
-      getShowRowsByIdsChunked(showIds),
-      getStaleReleaseShowIds(showIds),
-    ]);
-    const detailRows = await getTmdbDetailRowsForShows(showRows);
-    const tonightData = buildReleaseCalendarFromRows(rows, showRows, {
-      detailRows,
-      today,
-      view: "tonight",
-      limit: 8,
-      staleShowIds,
+    const { sources, staleShowIds } = await loadCalendarSources(showIds, today, RELEASE_CALENDAR_MAX_ITEMS);
+    const tonightData = buildReleaseCalendarData({
+      shows: sources, today, view: "tonight", limit: 8, homePriority,
     });
-    const upcomingData = buildReleaseCalendarFromRows(rows, showRows, {
-      detailRows,
-      today,
-      view: "upcoming",
-      limit: 16,
-      staleShowIds,
+    // Reserve space for future dates even when a box set drops tonight.
+    const upcomingData = buildReleaseCalendarData({
+      shows: sources, today, view: "upcoming", limit: tonightData.totalItems + 8, homePriority,
     });
     return {
       tonightGroups: tonightData.groups,
-      upcomingGroups: upcomingData.groups,
+      upcomingGroups: upcomingData.groups.map((group) =>
+        group.airDate === today ? { ...group, items: group.items.slice(0, 8) } : group,
+      ),
       totalTonight: tonightData.totalItems,
       totalUpcoming: upcomingData.totalItems,
       staleShowIds,
@@ -6240,9 +6329,9 @@ export const queryHandlers: Record<string, RpcHandler> = {
       })
       .parse(args ?? {});
     const [states, tasteRows] = await Promise.all([
-      db.select().from(watchStates).where(eq(watchStates.userId, user.id)),
+      db.select({ showId: watchStates.showId, status: watchStates.status }).from(watchStates).where(eq(watchStates.userId, user.id)),
       db
-        .select()
+        .select({ favoriteShowIds: userTastePreferences.favoriteShowIds })
         .from(userTastePreferences)
         .where(eq(userTastePreferences.userId, user.id))
         .limit(1),
@@ -6267,21 +6356,14 @@ export const queryHandlers: Record<string, RpcHandler> = {
     const today = parsed.today && isDateOnlyString(parsed.today)
       ? parsed.today
       : getLocalDateString();
-    const todayStartTs = getDateOnlyStartTimestamp(today);
-    const [rows, showRows, staleShowIds] = await Promise.all([
-      readUpcomingReleaseEventsForShows(showIds, todayStartTs, RELEASE_CALENDAR_MAX_ITEMS * 4),
-      getShowRowsByIdsChunked(showIds),
-      getStaleReleaseShowIds(showIds),
-    ]);
-    const detailRows = await getTmdbDetailRowsForShows(showRows);
-    const data = buildReleaseCalendarFromRows(rows, showRows, {
-      detailRows,
+    const { sources } = await loadCalendarSources(showIds, today, RELEASE_CALENDAR_MAX_ITEMS * 4);
+    const data = buildReleaseCalendarData({
+      shows: sources,
       today,
       view: parsed.view ?? "upcoming",
       limit: parsed.limit ?? RELEASE_CALENDAR_MAX_ITEMS,
       cursor: parsed.cursor,
       selectedProviders: parsed.selectedProviders,
-      staleShowIds,
     });
     return {
       ...empty,
@@ -7445,17 +7527,7 @@ export const mutationHandlers: Record<string, RpcHandler> = {
     const parsed = z
       .object({
         query: z.string().min(2).max(300),
-        constraints: z.object({
-          semanticQuery: z.string().min(2).max(500),
-          maxEpisodeMinutes: z.number().nullish(),
-          finishedOnly: z.boolean().optional(),
-          airingOnly: z.boolean().optional(),
-          yearMin: z.number().nullish(),
-          yearMax: z.number().nullish(),
-          excludeTerms: z.array(z.string().max(60)).max(12).optional(),
-          onMyServices: z.boolean().optional(),
-          moods: z.array(z.string().max(40)).max(8).optional(),
-        }),
+        constraints: askConstraintsSchema,
         title: z.string().max(100).optional(),
       })
       .parse(args ?? {});
@@ -8212,20 +8284,18 @@ export const actionHandlers: Record<string, RpcHandler> = {
     const parsed = z.object({ category: z.string(), limit: z.number().optional(), page: z.number().optional() }).parse(args ?? {});
     return await getTmdbList(parsed.category, Math.min(parsed.limit ?? 20, 50), parsed.page ?? 1);
   },
+  "shows:getSearchDiscover": async ({ args }) => getSearchDiscover(args),
   "shows:getHomeCatalog": async () => {
     return await getHomeCatalog();
   },
   "shows:ingestFromCatalog": async ({ args }) => {
-    const show = await upsertShowFromCatalog(args ?? {});
-    return show.id;
+    return upsertShowFromCatalog(args ?? {});
   },
   "shows:getExtendedDetails": async ({ args }) => {
     const showId = z.object({ showId: z.string() }).parse(args ?? {}).showId;
-    const showRows = await db.select().from(shows).where(eq(shows.id, showId)).limit(1);
-    const show = showRows[0];
-    if (!show) return null;
-    const cached = await db.select().from(tmdbDetailsCache).where(and(eq(tmdbDetailsCache.externalSource, show.externalSource), eq(tmdbDetailsCache.externalId, show.externalId))).limit(1);
-    const cachedRow = cached[0];
+    const row = await readShowWithDetails(showId);
+    if (!row) return null;
+    const { show, cached: cachedRow } = row;
     if (cachedRow) {
       // Stale-while-revalidate: an expired payload is still the show page;
       // the TMDB refetch (and its cache/backfill writes) ride the
@@ -8325,60 +8395,28 @@ export const actionHandlers: Record<string, RpcHandler> = {
     return id;
   },
   "embeddings:getPersonalizedRecommendations": async ({ args, req }) => {
-    const parsed = optionalLimitArgs.parse(args ?? {});
+    const parsed = homeRecommendationsArgs.parse(args ?? {});
     const limit = Math.min(parsed.limit ?? 10, 50);
+    const limitPerRail = parsed.limitPerRail && Math.min(parsed.limitPerRail, 20);
     const user = await getOptionalAuthUser(req);
-    // Vector path first (recs v2); falls back to the trending heuristics for
-    // anonymous users, signal-less accounts, or missing vector infra.
-    try {
-      const vectorItems = await getPersonalizedRecommendationsV2(user?.id, limit);
-      if (vectorItems && vectorItems.length >= Math.min(limit, 6)) {
-        return projectHomeRailRankedItems(vectorItems);
-      }
-    } catch (error) {
-      console.warn("[recs] personalized vector path failed; using fallback", error);
-    }
-    const profile = await buildHomeTasteProfile(user?.id);
-    const candidateLimit = Math.max(limit * 8, 80);
-    const [popularRows, freshRows, risingNow, breakoutPremieres, criticsChoice] = await Promise.all([
-      db
-        .select()
-        .from(shows)
-        .orderBy(desc(shows.tmdbPopularity), desc(shows.tmdbVoteCount), desc(shows.updatedAt))
-        .limit(candidateLimit),
-      db
-        .select()
-        .from(shows)
-        .orderBy(desc(shows.updatedAt), desc(shows.tmdbVoteAverage), desc(shows.tmdbVoteCount))
-        .limit(Math.min(candidateLimit, 120)),
-      getTmdbList("rising_now", 24, 1).catch(() => []),
-      getTmdbList("breakout_premieres", 24, 1).catch(() => []),
-      getTmdbList("critics_choice", 24, 1).catch(() => []),
-    ]);
-    const ranked = rankHomeShows(
-      [
-        ...risingNow,
-        ...breakoutPremieres,
-        ...criticsChoice,
-        ...freshRows.map(showToDoc).filter(Boolean),
-        ...popularRows.map(showToDoc).filter(Boolean),
-      ].filter(isCurrentHomeCandidate),
-      {
-        genreWeights: profile.genreWeights,
-        seenKeys: profile.seenKeys,
-        seedKeys: profile.seedKeys,
-        diversityStrength: 0.23,
-        preferFresh: true,
-      },
-    ).slice(0, limit);
-    return projectHomeRailRankedItems(
-      ranked.map((show, index) => ({
-        _id: show._id,
-        show,
-        rank: index + 1,
-        score: show.homeScore,
-      })),
-    );
+    // Share the same request-local history with the fallback. An empty
+    // vector neighborhood must not trigger a second scan of the diary.
+    const history = user ? gatherSignals(user.id) : undefined;
+    const recommendations = await getHomeRecommendationsV2(user?.id, limit, limitPerRail, history)
+      .catch((error) => {
+        console.warn("[recs] personalized vector path failed; using fallback", error);
+        return null;
+      });
+    const forYou = recommendations?.forYou
+      ? projectHomeRailRankedItems(recommendations.forYou)
+      : await fallbackHomeRecommendations(history, limit, parsed.utcOffsetMinutes);
+    // Only opted-in clients expect an envelope. Older builds expect an array.
+    if (!limitPerRail) return forYou;
+    const rails = (recommendations?.rails ?? []).slice(0, 2).map((rail) => ({
+      ...rail,
+      items: projectHomeRailRankedItems(rail.items),
+    }));
+    return { forYou, rails };
   },
   "embeddings:getHomeRecommendationRails": async ({ args, req }) => {
     const parsed = z.object({ limitPerRail: z.number().optional() }).parse(args ?? {});
@@ -8402,27 +8440,22 @@ export const actionHandlers: Record<string, RpcHandler> = {
   "embeddings:getSimilarTasteUsers": async ({ args, req }) => {
     const user = await requireAuthUser(req);
     const parsed = optionalLimitArgs.parse(args ?? {});
-    const previews = await getSimilarTasteUserPreviews(user.id, Math.min(parsed.limit ?? 10, 30));
-    // Attach a calibrated taste-match percent per person (recs v2). Capped so
-    // a long list can't trigger a pile of profile builds in one request;
-    // the viewer's own profile is built once for all of them. Failures
-    // leave the heuristic previews intact.
+    const limit = Math.min(parsed.limit ?? 10, 30);
+    const previews = await getSimilarTasteUserPreviews(user.id, Math.min(30, limit * 2));
     try {
-      const targets = previews.slice(0, 8) as any[];
-      const percents = await computeTasteMatchPercentsForViewer(
-        user.id,
-        targets
-          .map((preview) => preview?.user?._id ?? preview?.user?.id)
-          .filter((targetId): targetId is string => typeof targetId === "string"),
-      );
-      for (const preview of targets) {
-        const percent = percents.get(preview?.user?._id ?? preview?.user?.id);
-        if (percent !== undefined) preview.tasteMatchPercent = percent;
-      }
+      // Rank the shortlist before trimming. Compare all warm profiles in
+      // one read and bound cold builds independently of the requested size.
+      const percents = await computeTasteMatchPercentsForViewer(user.id, previews.map((p) => p.user._id));
+      return previews.map((preview) => {
+        const percent = percents.get(preview.user._id);
+        const score = Math.log1p(preview.sharedShowCount) * 0.65 +
+          Math.min(4, preview.sharedGenreCount) * 0.14 + ((percent ?? 50) - 50) / 50;
+        return { preview: { ...preview, tasteMatchPercent: percent }, score };
+      }).sort((a, b) => b.score - a.score).slice(0, limit).map((item) => item.preview);
     } catch (error) {
       console.warn("[recs] similar-taste percent enrichment failed", error);
+      return previews.slice(0, limit);
     }
-    return previews;
   },
   "embeddings:getListsFromSimilarTasteUsers": async ({ args, req }) => {
     const viewer = await getOptionalAuthUser(req);
@@ -8437,16 +8470,37 @@ export const actionHandlers: Record<string, RpcHandler> = {
       .where(eq(lists.isPublic, true))
       .orderBy(desc(lists.updatedAt))
       .limit(limit + 20);
-    const rows = (
-      await filterRowsByBlockedAuthors(viewer?.id ?? null, candidateRows, (row) => row.ownerId)
-    ).slice(0, limit);
+    const rows = await filterRowsByBlockedAuthors(viewer?.id ?? null, candidateRows, (row) => row.ownerId);
     const ownerIds = Array.from(new Set(rows.map((list) => list.ownerId)));
     const ownerRows = ownerIds.length
       ? await db.select().from(users).where(inArray(users.id, ownerIds))
       : [];
     const ownersById = new Map(ownerRows.map((owner) => [owner.id, toClientUser(owner)]));
+    // Blocked authors have already been removed. Resolve approval for all
+    // private accounts together, without a profile query per list.
+    const approved = viewer && ownerIds.length
+      ? await db.select({ id: follows.followeeId }).from(follows)
+          .where(and(eq(follows.followerId, viewer.id), inArray(follows.followeeId, ownerIds)))
+      : [];
+    const following = new Set(approved.map((row) => row.id));
+    const context = (id: string) => ({
+      isOwnProfile: viewer?.id === id,
+      viewerFollowsProfile: following.has(id),
+    });
+    const visibleOwners = new Set(ownerRows
+      .filter((owner) => canViewPrivateProfileContent(owner.isPrivate, context(owner.id)))
+      .map((owner) => owner.id));
+    const comparable = ownerRows.filter((owner) => visibleOwners.has(owner.id) &&
+      canViewTasteHistory(owner.profileVisibility, context(owner.id)));
+    const percents = viewer
+      ? await computeTasteMatchPercentsForViewer(viewer.id, comparable.map((owner) => owner.id), 0)
+          .catch(() => new Map<string, number>())
+      : new Map<string, number>();
+    const ranked = rows.filter((list) => visibleOwners.has(list.ownerId)).map((list, index) => ({
+      list, score: 1 / (1 + index / 10) + ((percents.get(list.ownerId) ?? 50) - 50) / 100,
+    })).sort((a, b) => b.score - a.score).slice(0, limit);
 
-    return rows.map((list) => {
+    return ranked.map(({ list }) => {
       const owner = ownersById.get(list.ownerId) ?? null;
       return {
         ...listToDoc(list),
@@ -8477,7 +8531,8 @@ export const actionHandlers: Record<string, RpcHandler> = {
         title: "Relevant right now",
         items: rankHomeShows(rows.map(showToDoc).filter(Boolean), {
           diversityStrength: 0.2,
-        }).slice(0, limit),
+          limit,
+        }),
       },
     ];
   },
@@ -8492,14 +8547,11 @@ export const actionHandlers: Record<string, RpcHandler> = {
 
     // Vector path first (recs v2): ANN neighbors blended with TMDB co-watch.
     // Falls through to the TMDB-recommendations path for un-embedded shows.
-    try {
-      const vectorSimilar = await getSimilarShowsV2(source, limit);
-      if (vectorSimilar && vectorSimilar.length >= Math.min(limit, 6)) {
-        return vectorSimilar;
-      }
-    } catch (error) {
+    const vectorSimilar = await getSimilarShowsV2(source, limit).catch((error) => {
       console.warn("[recs] similar-shows vector path failed; using fallback", error);
-    }
+      return null;
+    }) ?? [];
+    if (vectorSimilar.length >= limit) return vectorSimilar;
 
     const cachedRows = await db
       .select()
@@ -8519,7 +8571,8 @@ export const actionHandlers: Record<string, RpcHandler> = {
     let candidates: any[] = Array.isArray(cachedPayload?.recommendations?.results)
       ? cachedPayload.recommendations.results
       : [];
-    if (candidates.length === 0) {
+    if (Array.isArray(cachedPayload?.similar?.results)) candidates = [...candidates, ...cachedPayload.similar.results];
+    if (candidates.length === 0 && vectorSimilar.length < Math.min(6, limit)) {
       try {
         const fetched = await tmdb(`/tv/${source.externalId}/recommendations`);
         candidates = Array.isArray(fetched?.results) ? fetched.results : [];
@@ -8527,11 +8580,7 @@ export const actionHandlers: Record<string, RpcHandler> = {
         candidates = [];
       }
     }
-    if (candidates.length === 0 && Array.isArray(cachedPayload?.similar?.results)) {
-      candidates = cachedPayload.similar.results;
-    }
-
-    const seenExternalIds = new Set<string>([source.externalId]);
+    const seenExternalIds = new Set<string>([source.externalId, ...vectorSimilar.map((item) => item.externalId)]);
     const picks: any[] = [];
     for (const candidate of candidates) {
       const externalId = candidate?.id != null ? String(candidate.id) : "";
@@ -8540,13 +8589,9 @@ export const actionHandlers: Record<string, RpcHandler> = {
       }
       seenExternalIds.add(externalId);
       picks.push(candidate);
-      if (picks.length >= limit) {
-        break;
-      }
+      if (vectorSimilar.length + picks.length >= limit) break;
     }
-    if (picks.length === 0) {
-      return [];
-    }
+    if (picks.length === 0) return vectorSimilar;
 
     const localRows = await db
       .select()
@@ -8585,7 +8630,7 @@ export const actionHandlers: Record<string, RpcHandler> = {
       }
     }
 
-    return picks.map((candidate) => {
+    const supplements = picks.map((candidate) => {
       const local = localByExternalId.get(String(candidate.id));
       const genreIds: number[] = Array.isArray(candidate.genre_ids) ? candidate.genre_ids : [];
       const sharedGenres = sourceGenres
@@ -8607,6 +8652,7 @@ export const actionHandlers: Record<string, RpcHandler> = {
         show: showToDoc(local) ?? undefined,
       };
     });
+    return [...vectorSimilar, ...supplements];
   },
   "embeddings:getShowTasteSocialProof": async () => {
     return { matchingFriends: [], favoriteMatches: [], themeMatches: [] };
@@ -8615,7 +8661,11 @@ export const actionHandlers: Record<string, RpcHandler> = {
     const parsed = z.object({ userId: z.string().optional() }).parse(args ?? {});
     const viewer = await getOptionalAuthUser(req);
     const targetUserId = parsed.userId ?? viewer?.id;
-    if (!targetUserId) {
+    const visible = targetUserId ? await getVisibleProfileAudience(viewer?.id ?? null, targetUserId) : null;
+    if (!targetUserId || !visible || !canViewTasteHistory(visible.profileUser.profileVisibility, {
+      isOwnProfile: visible.audience.isSelf,
+      viewerFollowsProfile: visible.audience.viewerFollowsProfile,
+    })) {
       return { topGenres: [], favoriteShows: [], tasteSummary: null, tasteMatch: null };
     }
     try {
@@ -8646,6 +8696,7 @@ export const actionHandlers: Record<string, RpcHandler> = {
           })
           .optional(),
         refinement: z.string().max(40).optional(),
+        priorConstraints: askConstraintsSchema.optional(),
         sessionId: z.string().max(500).optional(),
         excludeShowIds: z.array(z.string()).max(24).optional(),
       })
@@ -8697,7 +8748,7 @@ export const actionHandlers: Record<string, RpcHandler> = {
   // Recs v2 surfaces: free-text semantic search and facet/category browsing.
   "embeddings:searchByVibe": async ({ args }) => {
     const parsed = z
-      .object({ query: z.string().min(2).max(300), limit: z.number().optional() })
+      .object({ query: z.string().trim().min(2).max(300), limit: z.number().int().positive().optional() })
       .parse(args ?? {});
     const limit = Math.min(parsed.limit ?? 20, 40);
     const results = await vibeSearchShows(parsed.query, limit);

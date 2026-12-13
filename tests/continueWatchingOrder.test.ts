@@ -65,6 +65,16 @@ describe("getContinueWatchingOrderTier", () => {
 });
 
 describe("rankContinueWatchingItems", () => {
+  it("breaks ties between simultaneous drops with actual watch recency", () => {
+    const drop = { nextReleaseDate: NOW - 1000, nextEpisodeReleasedToday: true };
+    const items = [
+      { ...drop, id: "older", lastWatchedAt: NOW - 30 * DAY_MS },
+      { ...drop, id: "recent", lastWatchedAt: NOW - DAY_MS },
+    ];
+    expect(rankContinueWatchingItems(items, NOW).map((item) => item.id)).toEqual(["recent", "older"]);
+    expect(getContinueWatchingRecencyScore({ lastWatchedAt: NOW + DAY_MS }, NOW)).toBe(NOW);
+  });
+
   it("never shows not-yet-aired episodes ahead of watchable ones", () => {
     const ranked = rankContinueWatchingItems([
       {

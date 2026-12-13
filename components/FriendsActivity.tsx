@@ -84,21 +84,26 @@ export function getFriendsActivityPeople(
   viewerId?: Id<"users"> | null,
   limit = 6,
 ): PersonPreview[] {
-  const seen = new Set<string>();
-  const out: PersonPreview[] = [];
-  for (const group of groups) {
-    for (const candidate of group.people) {
-      if (!candidate?.user?._id) continue;
-      if (viewerId && candidate.user._id === viewerId) continue;
-      if (seen.has(candidate.user._id)) continue;
-      if (candidate.isFollowing) continue;
-      if (!hasPersonalSignal(candidate, group.source)) continue;
-      seen.add(candidate.user._id);
-      out.push(candidate);
-      if (out.length >= limit) return out;
+  const people = new Map<string, { person: PersonPreview; score: number }>();
+  for (const { source, people: candidates } of groups) {
+    for (const person of candidates) {
+      const id = person?.user?._id;
+      if (!id || id === viewerId || person.isFollowing || !hasPersonalSignal(person, source)) continue;
+      // Use only the privacy-filtered signals already present in each preview.
+      // A contact always outranks an inferred match. Prefer people with
+      // several forms of evidence over a long list of genre-only matches.
+      const score = (source === "contacts" || person.inContacts ? 100 : 0) +
+        (person.followsYou ? 24 : 0) + Math.min(person.mutualCount ?? 0, 4) * 5 +
+        Math.min(person.sharedShowCount ?? 0, 6) * 3 +
+        Math.max(0, (person.tasteMatchPercent ?? 50) - 50) * 0.3 +
+        Math.min(person.sharedGenreCount ?? 0, 4);
+      if (score > (people.get(id)?.score ?? -1)) people.set(id, { person, score });
     }
   }
-  return out;
+  return Array.from(people.values())
+    .sort((a, b) => b.score - a.score)
+    .slice(0, limit)
+    .map(({ person }) => person);
 }
 
 function ActivityStars({ rating }: { rating: number }) {

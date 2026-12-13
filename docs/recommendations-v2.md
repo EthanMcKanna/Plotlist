@@ -21,17 +21,18 @@ TMDB ingest (existing minute cron)
       ▼
 show_embedding_state (D1)         ← doc hash decides staleness
       │  stale rows drained by EMBEDDING_REFRESH_CRON (worker)
-      │  bulk backfill by scripts/embed-catalog.mjs (local, resumable)
+      │  bulk backfill by scripts/embed-catalog.ts (local, resumable)
       ▼
 embedding doc (lib/plotlist/embeddingDoc.ts)
-      │  gemini-embedding-2, taskType RETRIEVAL_DOCUMENT,
+      │  gemini-embedding-2, versioned document text,
       │  outputDimensionality 1536, L2-normalized client-side
       ▼
 Vectorize index `plotlist-shows-v2` (1536 dims, cosine)   ← the ONLY vector store
       +
 show_facets (D1)                  ← top facets per show, from facet_defs taxonomy
       ▼
-api/_lib/recs.ts                  ← profiles, ranking, rails, similar, vibe search
+api/_lib/recs.ts                  ← profiles and candidate retrieval
+api/_lib/discovery.ts             ← shared retrieval for Ask, vibes and saved lists
 ```
 
 ### Why this shape
@@ -41,15 +42,16 @@ api/_lib/recs.ts                  ← profiles, ranking, rails, similar, vibe se
   also eat gigabytes of the 10 GB cap. Vectorize is on the paid plan already,
   does real ANN, and `getByIds` returns raw values when we need to do local
   math (centroids, attribution).
-- **One vector per show**: document embeddings compared doc↔doc for
-  similarity and query↔doc (RETRIEVAL_QUERY) for search/profile text. The old
-  two-column design (similarity + retrieval) doubled cost for no measurable
-  gain.
+- **One vector per show** serves similarity and search. Live queries use
+  `task: search result | query: {text}`, following
+  [Google's Embedding 2 guidance](https://ai.google.dev/gemini-api/docs/embeddings).
+  Document and facet inputs retain their versioned text. Changing those
+  inputs requires a version bump, re-embedding and facet recalibration.
 - **1536 dims**: Vectorize's max; MRL truncation from 3072→1536 loses ~1% on
   retrieval benchmarks. Vectors are re-normalized after truncation (Gemini
   only pre-normalizes the full 3072).
 - **Facets as first-class data**: a curated 119-entry taxonomy across 8 groups
-  (`lib/plotlist/facets.ts`) is embedded once (RETRIEVAL_QUERY side) and every
+  (`lib/plotlist/facets.ts`) is embedded once and every
   show gets its top facets stored in D1. This gives deterministic, indexable
   category browsing and human-readable reasons ("Cozy Crime") without
   running vector math at request time. Per-facet z-score calibration stats
@@ -108,57 +110,93 @@ Rules:
 
 ## Personalization
 
-`api/_lib/recs.ts` builds a **taste profile** per user:
+### Viewer history
 
-- Signals (weight): favorites from onboarding (+1.6), rating ≥ 8 (+1.5),
-  completed (+1.0), watching (+1.2), diary-logged (+0.6 each, capped),
-  planned (+0.35), rating ≤ 4 (−1.2), dropped (−0.8).
-- Recency decay: half-life 180 days on the signal timestamp.
-- Profile = L2-normalized weighted centroid of show vectors (Vectorize
-  `getByIds`) minus 0.35 × negative centroid.
-- Cached in `user_taste_profiles` keyed by signal fingerprint (fnv1a of the
-  sorted signal set + version) — recompute only when signals change.
+`lib/plotlist/tasteSignals.ts` groups evidence by show. Profile and onboarding
+favorites count once. A drop or an explicit series rating below 2.5 out of 5
+overrides passive viewing. Episode ratings form one confidence-weighted
+average when the series has no rating. Diary activity saturates at 0.45 per
+title. Dated evidence decays with a 180-day half-life and a 25% floor.
 
-**Candidate generation** = union of: Vectorize ANN top-100 on the profile
-vector, trending pool (existing home catalog lists), and facet rails from the
-user's top facets. **Ranking** blends: semantic score, Bayesian quality prior
-(vote_average shrunk toward 7.0 by vote_count), freshness, streaming-provider
-match (`users.streaming_providers`), popularity-tier mixing, seen/negative/
-blocked filtering, and greedy genre+facet diversity (MMR-style without
-needing candidate vectors).
+`api/_lib/recs.ts` combines up to 48 positive and 24 negative seeds. The
+negative centroid gains influence with repeated evidence, up to 0.35.
+Disliked themes also reduce facet affinity. The 24-hour D1 profile cache
+uses a fingerprint of the model, embedding version, favorites, statuses,
+ratings and recent diary aggregates. The existing vector index is unchanged.
 
-**Reasons** stay honest: per-seed attribution (cosine of rec vs the user's
-top positive seeds via one `getByIds` call) → "Because you watched X";
-facet matches → "Dark crime thriller".
+### Retrieval and ordering
+
+Home runs one nearest-neighbor query and fetches facet candidates in
+parallel. The ranker blends relative distance with percentile rank within
+the returned neighborhood. Ties share a percentile. It then weighs the
+viewer's strongest matching themes, vote averages shrunk toward 7.0, debut
+year and popularity. Each new pick penalizes similar genres and facets,
+especially those of the previous pick. Facet shelves exclude the entire
+personalized pool and claim titles only when they can render.
+
+When vectors are unavailable or the neighborhood is too small, the same
+history supplies positive and negative genre weights for live catalog and
+popular candidates. Both paths exclude seen shows. The Home client gives
+selected streaming services a small bonus and rotates nearby peers while
+keeping the leading matches stable.
+
+Trending combines recent distinct viewers per activity type with daily,
+weekly and rising lists. New uses premiere dates including returning
+seasons. Acclaimed prioritizes ratings with enough votes. Quick favors
+verified short runtimes and rejects known runtimes over 42 minutes.
+A catalog edit cannot reset a show's release date. A historical editorial
+chart can supply a "today" label only on its snapshot date.
+
+The focused regression suites cover taste separation, sparse histories,
+freshness and query counts. Real-world quality still needs evaluation
+against held-out viewing or engagement data.
+
+```sh
+npm test -- 'tests/(homeRecommendationQuality|recsHomeRails|recsRanking|rpcPerformance|embeddingDiscovery|embeddingRefresh|geminiEmbeddings)'
+```
 
 ## Request-time surfaces
 
-- `embeddings:getSimilarShows` — hybrid: ANN neighbors of the show's vector
-  (Vectorize `queryById`) blended with TMDB's co-watch recommendations;
-  agreement between the two ranks first. Falls back to TMDB-only when the
-  show isn't embedded yet. Non-local picks are still batch-ingested so cards
-  navigate instantly.
-- `embeddings:getPersonalizedRecommendations` / `getHomeRecommendationRails`
-  — profile-driven as above; anonymous users get the quality/trending path.
-- `embeddings:getSmartLists` — facet-driven browse rows from `show_facets`.
-- `shows:searchByVibe` — embeds free text (RETRIEVAL_QUERY) and returns ANN
-  matches; powers "shows about grief but funny".
-- `embeddings:getProfileTasteExperience` — real top genres/facets/summary
-  from the profile.
+- **Home** ranks the vector neighborhood once and retrieves the viewer's
+  strongest categories in parallel. If the viewer has exhausted the
+  neighborhood, the combined response interleaves unseen category picks
+  before deduplicating the remaining rails.
+- **Similar Shows** combines relative vector scores, shared categories
+  and cached TMDB co-watch signals. A partial result keeps its vector
+  matches and fills empty slots with distinct recommendations.
+- **Vibe search, Ask and saved vibes** share a candidate pool of up to 80
+  vector neighbors, 12 indexed text hits and 20 explicit category matches.
+  Apply constraints before calibrating scores. Exact titles and category
+  matches can surface even without a vector. Only personal Ask uses recent
+  profile facets as a tiebreaker and excludes watched shows. An active
+  refinement can reuse the previous constraints and mix in the selected
+  show's vector. Saved lists reuse their stored query vector, exclude
+  removals before ranking and skip retrieval at capacity.
+- **Memory** loads up to 500 shows from the viewer's own history, giving
+  priority to the requested dates. Date-only searches stay in D1. Descriptive
+  searches compare exact vectors and recover missing embeddings through
+  the title, original title, overview and genres.
+- **Blend** compares every eligible match against each partner's own
+  similarity distribution. The weaker match has the most influence.
+  Ask and Blend validate model explanations against the eligible IDs,
+  cap their effect on rank and fill missing picks deterministically.
+- **Profile and social discovery** enforce visibility before comparing
+  profiles. Discovery reads recent cached vectors in one batch and limits
+  cold builds. Opening a profile validates its full signal fingerprint.
 
 ## Freshness
 
-- `markShowsEmbeddingStale` runs inside the ingest upsert path: recompute the
-  doc hash from the fresh row; if changed (or row missing) upsert a stale
-  `show_embedding_state` row.
-- `EMBEDDING_REFRESH_CRON` (worker, every 5 min) drains up to 40 stale rows:
-  enrich → doc → embed (one `batchEmbedContents` call) → Vectorize upsert →
-  facet assign (cosine vs `facet_defs` vectors in-process) → state update.
-- TMDB 404s / repeated failures park rows in `status='failed'` with backoff.
+The ingest loop calls `markStaleEmbeddingsFromIngest` to nominate new and
+changed shows. Every five minutes the refresh job enriches stale rows,
+checks the document hashes, embeds changed documents and upserts the
+vectors. D1 commits each show's category replacements and completion
+marker together. A TMDB 404 parks the row. Transient enrichment failures
+leave it queued and preserve the last successful document. Missing or
+incompatible facet calibration stops the batch before paid embedding.
 
 ## Operational notes
 
-- Backfill: `node scripts/embed-catalog.mjs --wave 1` (resumable; checkpoints
+- Backfill: `npx tsx scripts/embed-catalog.ts --wave 1` (resumable; checkpoints
   in `scratch/embed-catalog.sqlite`; `--dry-run` prints token/cost estimates;
   hard `--max-spend-usd` guard).
 - Worker secret: `GEMINI_API_KEY` (wrangler secret). Local dev: `.dev.vars`.

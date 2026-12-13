@@ -22,7 +22,7 @@ import { useAction, useAuth, useQuery } from "../../../lib/plotlist/react";
 import { guardedPush } from "../../../lib/navigation";
 import { api } from "../../../lib/plotlist/api";
 import { tasteMatchTier } from "../../../lib/plotlist/recsRanking";
-import { queryClient } from "../../../lib/queryClient";
+import { seedShowPreview } from "../../../lib/showPreview";
 import { SHOW_BACK_BUTTON, usePosterGridLayout,
   useWebPageStyle,
   WEB_PAGE_MAX_WIDTH } from "../../../lib/webLayout";
@@ -33,11 +33,7 @@ function pressShow(show: any) {
   const showId = show?._id ?? show?.id;
   if (!showId) return;
   Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-  const showQueryKey = ["plotlist-rpc", "query", "shows:get", { showId }];
-  if (!queryClient.getQueryData(showQueryKey)) {
-    queryClient.setQueryData(showQueryKey, { ...show, extendedDetails: null });
-    void queryClient.invalidateQueries({ queryKey: showQueryKey });
-  }
+  seedShowPreview(showId, show);
   guardedPush(`/show/${showId}`);
 }
 

@@ -19,6 +19,9 @@ export const queryClient = new QueryClient({
       },
     },
     mutations: {
+      // Completed mutation results are never read after their observer
+      // detaches. Release large action payloads and arguments promptly.
+      gcTime: 500,
       retry: 0,
     },
   },

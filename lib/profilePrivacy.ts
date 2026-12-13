@@ -56,6 +56,16 @@ export function canViewProfileSection(setting: unknown, context: ProfileViewCont
   return value === "followers" && context.viewerFollowsProfile;
 }
 
+// Taste seeds mix favorites, active shows and saves. The derived shelf
+// can identify any of those titles, so it needs access to all three.
+export function canViewTasteHistory(
+  settings: Record<string, unknown> | null | undefined,
+  context: ProfileViewContext,
+) {
+  const visibility = resolveProfileVisibility(settings);
+  return PROFILE_SECTION_KEYS.every((key) => canViewProfileSection(visibility[key], context));
+}
+
 // Private accounts gate every profile surface (reviews, lists, watch data,
 // followers) behind an approved follow, on top of per-section settings.
 export function canViewPrivateProfileContent(

@@ -1,4 +1,7 @@
 export type HomeCurrentSignalItem = {
+  releaseDate?: string | null;
+  personalRank?: number;
+  homeScore?: number | null;
   year?: number | null;
   signal?: string | null;
   homeSignal?: string | null;
@@ -55,17 +58,17 @@ const CHART_SIGNAL_PATTERN = /\b(?:chart|top\s*10)\b/i;
 const GENERIC_SIGNAL_PATTERN =
   /^(?:trending|\d+(?:\.\d+)?\s*tmdb|[\d,.]+k?\+?\s+(?:reviews?|watches?|saves?))$/i;
 
-function getCurrentSignalYear(now: HomeCurrentSignalOptions["now"]) {
-  if (now instanceof Date) return now.getUTCFullYear();
-  const timestamp =
-    typeof now === "number" ? now : now ? Date.parse(now) : Date.now();
-  return new Date(Number.isFinite(timestamp) ? timestamp : Date.now()).getUTCFullYear();
+// Keep explicit calendar dates intact. For an instant, use the viewer's
+// local date and compare calendar days in UTC so DST never shifts a result.
+function homeCalendarDay(now: HomeCurrentSignalOptions["now"]) {
+  if (typeof now === "string" && /^\d{4}-\d{2}-\d{2}$/.test(now)) return Date.parse(now);
+  const date = now instanceof Date ? now : new Date(now ?? Date.now());
+  return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
 }
 
-function getCurrentSignalTimestamp(now: HomeCurrentSignalOptions["now"]) {
-  if (now instanceof Date) return now.getTime();
-  if (typeof now === "number") return now;
-  return now ? Date.parse(now) : Date.now();
+export function getHomeReferenceYear(now?: HomeCurrentSignalOptions["now"]) {
+  const day = homeCalendarDay(now);
+  return Number.isFinite(day) ? new Date(day).getUTCFullYear() : new Date().getFullYear();
 }
 
 export function isGenericHomeSignal(signal: string | null | undefined) {
@@ -78,11 +81,9 @@ export function hasExplicitCurrentHomeSignal(
   options: HomeCurrentSignalOptions = {},
 ) {
   const signal = (item.signal ?? item.homeSignal)?.trim();
-  if (!signal || isGenericHomeSignal(signal) || !CURRENT_SIGNAL_PATTERN.test(signal)) {
-    return false;
-  }
-
   const distance = getHomeSignalReleaseDistanceDays(item, options.now);
+  if (!(item.releaseDate && distance !== null) &&
+    (!signal || isGenericHomeSignal(signal) || !CURRENT_SIGNAL_PATTERN.test(signal))) return false;
   if (distance === null) return true;
   const maxPastDays =
     options.maxDatedSignalPastDays ?? DEFAULT_MAX_DATED_SIGNAL_PAST_DAYS;
@@ -95,6 +96,7 @@ export function hasExplicitCurrentHomeSignal(
 }
 
 export function hasReleaseWindowHomeSignal(item: HomeCurrentSignalItem) {
+  if (item.releaseDate && validDay(item.releaseDate) !== null) return true;
   const signal = (item.signal ?? item.homeSignal)?.trim();
   return Boolean(
     signal &&
@@ -103,10 +105,25 @@ export function hasReleaseWindowHomeSignal(item: HomeCurrentSignalItem) {
   );
 }
 
+function validDay(value: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const day = Date.parse(value);
+  return Number.isFinite(day) && new Date(day).toISOString().slice(0, 10) === value ? day : null;
+}
+
 export function getHomeSignalReleaseDistanceDays(
   item: HomeCurrentSignalItem | null | undefined,
   now: HomeCurrentSignalOptions["now"] = new Date(),
 ) {
+  // Production catalog metadata carries a year. Compare calendar days
+  // in the viewer's time zone, including across DST and New Year's Day.
+  if (item?.releaseDate) {
+    const release = validDay(item.releaseDate);
+    const today = homeCalendarDay(now);
+    if (release !== null && Number.isFinite(today)) {
+      return (release - today) / DAY_MS;
+    }
+  }
   const signal = (item?.signal ?? item?.homeSignal)?.trim();
   if (!signal) return null;
   const match = signal.match(
@@ -116,17 +133,12 @@ export function getHomeSignalReleaseDistanceDays(
 
   const month = SIGNAL_MONTHS[match[1].toLowerCase()];
   const day = Number(match[2]);
-  const timestamp = getCurrentSignalTimestamp(now);
-  if (!Number.isFinite(timestamp) || month === undefined || !Number.isFinite(day)) {
+  const today = homeCalendarDay(now);
+  if (!Number.isFinite(today) || month === undefined || !Number.isFinite(day)) {
     return null;
   }
 
-  const current = new Date(timestamp);
-  const today = Date.UTC(
-    current.getUTCFullYear(),
-    current.getUTCMonth(),
-    current.getUTCDate(),
-  );
+  const current = new Date(today);
   let release = Date.UTC(current.getUTCFullYear(), month, day);
   let distance = Math.round((release - today) / DAY_MS);
   if (distance < -180) {
@@ -170,9 +182,10 @@ export function hasCurrentHomeSignal(
     return true;
   }
 
-  const currentYear = getCurrentSignalYear(options.now);
+  const currentYear = getHomeReferenceYear(options.now);
   const minRecentYear =
     options.minRecentYear ??
     currentYear - (options.recentYearWindow ?? DEFAULT_RECENT_YEAR_WINDOW);
-  return typeof item.year === "number" && item.year >= minRecentYear;
+  if (item.releaseDate && getHomeSignalReleaseDistanceDays(item, options.now) !== null) return false;
+  return typeof item.year === "number" && item.year >= minRecentYear && item.year <= currentYear;
 }

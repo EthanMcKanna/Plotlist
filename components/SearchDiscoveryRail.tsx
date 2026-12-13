@@ -1,5 +1,6 @@
 import { memo, useCallback, useMemo } from "react";
 
+import { seedShowPreview } from "../lib/showPreview";
 import { SignatureRail, type SignatureRailItem } from "./SignatureRail";
 import type {
   SearchDiscoverItem,
@@ -41,9 +42,13 @@ function SearchDiscoveryRailInner<Item extends SearchDiscoverItem>({
     const items: SignatureRailItem[] = section.items.map((item, itemIndex) => {
       const key = getSearchDiscoveryItemKey(item, itemIndex);
       byKey.set(key, item);
+      const title = item.title?.trim() || "Unknown";
+      const { showId } = item;
       return {
         key,
-        title: item.title?.trim() || "Unknown",
+        title,
+        href: showId ? `/show/${showId}` : undefined,
+        onLinkPress: showId ? () => seedShowPreview(showId, { ...item, title }) : undefined,
         posterUrl: item.posterUrl ?? null,
         year: item.year ?? null,
       };

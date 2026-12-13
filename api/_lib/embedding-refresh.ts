@@ -31,9 +31,10 @@ import {
   extractEnrichmentFromTmdbDetails,
   isShowWorthEmbedding,
   EMBEDDING_VERSION,
+  EMBEDDING_DIMENSIONS,
   type EmbeddingShowInput,
 } from "../../lib/plotlist/embeddingDoc";
-import { FACETS_PER_SHOW_MAX } from "../../lib/plotlist/facets";
+import { FACETS_PER_SHOW_MAX, FACET_MIN_SCORE } from "../../lib/plotlist/facets";
 import { chunkForSqlParams } from "./sql-dialect";
 
 const DAILY_TOKEN_BUDGET = 2_000_000; // ≈ $0.40/day worst case at $0.20/1M
@@ -180,8 +181,7 @@ async function loadFacetCalibration(): Promise<FacetCalibration | null> {
 
 function dotUnit(a: number[], b: number[]) {
   let sum = 0;
-  const length = Math.min(a.length, b.length);
-  for (let index = 0; index < length; index += 1) sum += a[index] * b[index];
+  for (let index = 0; index < a.length; index += 1) sum += a[index] * b[index];
   return sum;
 }
 
@@ -191,36 +191,45 @@ function calibratedFacetScore(raw: number, stats: { mean: number; std: number })
   return 1 / (1 + Math.exp(-(1.1 * z - 1.3)));
 }
 
-async function assignFacetsForShow(
+// Never compare a compressed or differently sized vector with a calibrated
+// threshold. A partial calibration must not wipe a show's existing facets.
+function hasCalibration(
+  rows: Array<typeof facetDefs.$inferSelect>,
+  calibration: FacetCalibration | null,
+): calibration is FacetCalibration {
+  if (!rows.length || !calibration?.facets || Object.keys(calibration.facets).length !== rows.length) return false;
+  return rows.every((facet) => {
+    const stats = calibration.facets[facet.key];
+    const values = facet.queryVector;
+    return facet.embeddingVersion === EMBEDDING_VERSION && Array.isArray(values) &&
+      values.length === EMBEDDING_DIMENSIONS && values.every(Number.isFinite) &&
+      values.some((value) => value !== 0) && stats && Number.isFinite(stats.mean) &&
+      Number.isFinite(stats.std) && stats.std > 0;
+  });
+}
+
+function scoreShowFacets(
   showId: string,
   vector: number[],
   facetRows: Array<typeof facetDefs.$inferSelect>,
-  calibration: FacetCalibration | null,
+  calibration: FacetCalibration,
+  now: number,
 ) {
   const scored: Array<{ key: string; score: number }> = [];
   for (const facet of facetRows) {
     const raw = dotUnit(vector, facet.queryVector);
-    const stats = calibration?.facets[facet.key];
-    const score = stats ? calibratedFacetScore(raw, stats) : raw;
-    if (score >= 0.5) scored.push({ key: facet.key, score: Number(score.toFixed(4)) });
+    const score = calibratedFacetScore(raw, calibration.facets[facet.key]);
+    if (score >= FACET_MIN_SCORE) scored.push({ key: facet.key, score: Number(score.toFixed(4)) });
   }
-  scored.sort((left, right) => right.score - left.score);
-  const top = scored.slice(0, FACETS_PER_SHOW_MAX);
-
-  const now = Date.now();
-  await db.delete(showFacets).where(eq(showFacets.showId, showId));
-  if (top.length > 0) {
-    await db.insert(showFacets).values(
-      top.map((facet, rank) => ({
-        id: `shfct_${showId}_${facet.key}`,
-        showId,
-        facetKey: facet.key,
-        score: facet.score,
-        rank: rank + 1,
-        updatedAt: now,
-      })),
-    );
-  }
+  scored.sort((left, right) => right.score - left.score || left.key.localeCompare(right.key));
+  return scored.slice(0, FACETS_PER_SHOW_MAX).map((facet, rank) => ({
+    id: `shfct_${showId}_${facet.key}`,
+    showId,
+    facetKey: facet.key,
+    score: facet.score,
+    rank: rank + 1,
+    updatedAt: now,
+  }));
 }
 
 async function fetchTmdbEnrichment(tmdbId: number) {
@@ -256,7 +265,7 @@ export async function runEmbeddingRefreshTick(maxShows = 40) {
     .from(showEmbeddingState)
     .where(eq(showEmbeddingState.status, "stale"))
     .orderBy(asc(showEmbeddingState.updatedAt))
-    .limit(maxShows);
+    .limit(Math.max(0, Math.min(90, Math.floor(maxShows))));
   if (staleRows.length === 0) return { processed: 0 };
 
   const showRows = await db
@@ -271,7 +280,13 @@ export async function runEmbeddingRefreshTick(maxShows = 40) {
     .map((state) => ({ state, show: showById.get(state.showId) }))
     .filter((job): job is { state: (typeof staleRows)[number]; show: ShowRow } => Boolean(job.show));
   const docs = new Array<string | null>(jobs.length).fill(null);
+  const stillCurrent = (state: typeof staleRows[number]) => and(
+    eq(showEmbeddingState.id, state.id),
+    eq(showEmbeddingState.status, "stale"),
+    eq(showEmbeddingState.updatedAt, state.updatedAt),
+  );
   let cursor = 0;
+  let deferred = 0;
   await Promise.all(
     Array.from({ length: Math.min(ENRICH_CONCURRENCY, jobs.length) }, async () => {
       while (cursor < jobs.length) {
@@ -292,10 +307,14 @@ export async function runEmbeddingRefreshTick(maxShows = 40) {
                 lastError: "tmdb 404",
                 updatedAt: now,
               })
-              .where(eq(showEmbeddingState.id, job.state.id));
+              .where(stillCurrent(job.state));
           } else {
-            // Base row still embeds fine without enrichment.
-            docs[jobIndex] = buildShowEmbeddingDocV2(showToEmbeddingInput(job.show));
+            // A transient outage must not downgrade a rich vector or mark
+            // an incomplete document as current. Retry behind other jobs.
+            deferred += 1;
+            await db.update(showEmbeddingState)
+              .set({ lastError: "TMDB enrichment unavailable", updatedAt: now })
+              .where(stillCurrent(job.state));
           }
         }
       }
@@ -313,8 +332,8 @@ export async function runEmbeddingRefreshTick(maxShows = 40) {
       unchanged += 1;
       await db
         .update(showEmbeddingState)
-        .set({ status: "embedded", updatedAt: now })
-        .where(eq(showEmbeddingState.id, job.state.id));
+        .set({ status: "embedded", lastError: null, failCount: 0, updatedAt: now })
+        .where(stillCurrent(job.state));
       continue;
     }
     toEmbed.push({ job, doc, hash });
@@ -326,16 +345,18 @@ export async function runEmbeddingRefreshTick(maxShows = 40) {
     if (usedTokens + tokens > DAILY_TOKEN_BUDGET) {
       return { skipped: "daily token budget would be exceeded", usedTokens, pending: toEmbed.length };
     }
+    const [facetRows, calibration] = await Promise.all([
+      db.select().from(facetDefs).where(eq(facetDefs.embeddingVersion, EMBEDDING_VERSION)),
+      loadFacetCalibration(),
+    ]);
+    if (!hasCalibration(facetRows, calibration)) {
+      return { skipped: "missing or incompatible facet calibration", pending: toEmbed.length };
+    }
     const vectors = await embedTexts(
       toEmbed.map((entry) => entry.doc),
       { taskType: "RETRIEVAL_DOCUMENT" },
     );
     await addDailyTokens(dayKey, tokens);
-
-    const [facetRows, calibration] = await Promise.all([
-      db.select().from(facetDefs),
-      loadFacetCalibration(),
-    ]);
 
     await index.upsert(
       toEmbed.map((entry, entryIndex) => ({
@@ -353,9 +374,10 @@ export async function runEmbeddingRefreshTick(maxShows = 40) {
 
     for (let entryIndex = 0; entryIndex < toEmbed.length; entryIndex += 1) {
       const entry = toEmbed[entryIndex];
-      await assignFacetsForShow(entry.job.show.id, vectors[entryIndex], facetRows, calibration);
-      await db
-        .update(showEmbeddingState)
+      const showId = entry.job.show.id;
+      const top = scoreShowFacets(showId, vectors[entryIndex], facetRows, calibration, now);
+      const remove = db.delete(showFacets).where(eq(showFacets.showId, showId));
+      const markEmbedded = db.update(showEmbeddingState)
         .set({
           status: "embedded",
           inputHash: entry.hash,
@@ -365,10 +387,13 @@ export async function runEmbeddingRefreshTick(maxShows = 40) {
           embeddedAt: now,
           updatedAt: now,
         })
-        .where(eq(showEmbeddingState.id, entry.job.state.id));
+        .where(stillCurrent(entry.job.state));
+      // The facet replacement and completion marker commit together in D1.
+      if (top.length) await db.batch([remove, db.insert(showFacets).values(top), markEmbedded]);
+      else await db.batch([remove, markEmbedded]);
       embedded += 1;
     }
   }
 
-  return { processed: jobs.length, embedded, unchanged };
+  return { processed: jobs.length, embedded, unchanged, deferred };
 }

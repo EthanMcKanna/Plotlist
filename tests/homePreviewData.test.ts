@@ -285,29 +285,13 @@ describe("home preview data", () => {
       now: data.generatedAt,
     });
 
-    expect(openingSurfaceItems.map((item) => item.title)).toEqual(
-      expect.arrayContaining([
-        "The Four Seasons",
-        "Rafa",
-        "Rick and Morty",
-        "Star City",
-      ]),
-    );
-    expect(freshItems.map((item) => item.title)).not.toEqual(
-      expect.arrayContaining([
-        "The Four Seasons",
-        "Rafa",
-        "Rick and Morty",
-        "Star City",
-      ]),
-    );
-    expect(freshItems.map((item) => item.title)).toEqual(
-      expect.arrayContaining([
-        "For All Mankind",
-        "A Good Girl's Guide to Murder",
-        "Not Suitable for Work",
-      ]),
-    );
+    const openingTitles = new Set(openingSurfaceItems.map((item) => item.title));
+    expect(openingTitles.size).toBeGreaterThanOrEqual(6);
+    expect(freshItems.length).toBeGreaterThanOrEqual(3);
+    for (const item of freshItems) {
+      expect(openingTitles.has(item.title)).toBe(false);
+      expect(item.signal).toBeTruthy();
+    }
   });
 
   it("keeps visible fresh rail cards distinct from every rotating hero slide", () => {
@@ -341,15 +325,9 @@ describe("home preview data", () => {
       expect.arrayContaining(["The Boys", "Euphoria"]),
     );
     expect(freshItems).toHaveLength(4);
-    expect(freshItems.map((item) => item.title)).not.toEqual(
-      expect.arrayContaining([
-        ...data.heroSlides.map((item) => item.title),
-        ...precedingDiscoveryItems.map((item) => item.title),
-      ]),
-    );
-    expect(freshItems.map((item) => item.title)).toEqual(
-      expect.arrayContaining(["For All Mankind", "Not Suitable for Work"]),
-    );
+    const earlier = new Set([...data.heroSlides, ...precedingDiscoveryItems].map((item) => item.title));
+    for (const item of freshItems) expect(earlier.has(item.title)).toBe(false);
+    expect(new Set(freshItems.map((item) => item.title)).size).toBe(4);
   });
 
   it("keeps quality rail candidates from recycling text-visible curated titles", () => {
@@ -396,19 +374,11 @@ describe("home preview data", () => {
       );
 
     expect(openingCriticTitles.length).toBeGreaterThan(0);
-    expect(candidates.map((item) => item.title)).not.toEqual(
-      expect.arrayContaining(openingCriticTitles),
-    );
-    expect(data.critics.map((item) => item.title)).toContain("Lord of the Flies");
-    expect(criticsItems.map((item) => item.title)).not.toEqual(
-      expect.arrayContaining(openingCriticTitles),
-    );
-    expect(criticsItems.map((item) => item.title)).toEqual([
-      "Avatar: The Last Airbender",
-      "Lord of the Flies",
-      "The Pitt",
-      "Adolescence",
-    ]);
+    expect(criticsItems).toHaveLength(4);
+    for (const item of [...candidates, ...criticsItems]) {
+      expect(openingCriticTitles).not.toContain(item.title);
+      expect(data.getCatalogForKey(item.key)?.tmdbVoteAverage).toBeGreaterThanOrEqual(7.6);
+    }
   });
 
   it("keeps quick hits from recycling visible curated edit cards", () => {

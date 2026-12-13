@@ -56,7 +56,7 @@ export function promoteContextualHomeShelfLead<
   items: T[],
   options: { now?: Date | number | string } = {},
 ) {
-  if (items.length < 2 || isContextualHomeShelfLead(items[0], options.now)) {
+  if (items.length < 2 || items[0].personalRank || isContextualHomeShelfLead(items[0], options.now)) {
     return items;
   }
 
@@ -118,10 +118,15 @@ export function buildColdStartHomeShelfItems<
 }: HomeStarterShelfInput<T>) {
   const out: T[] = [];
   const seen = new Set<string>();
-  prioritizeHomeShelfCurrentItems(
-    [...fresh, ...heat, ...critics, ...quick, ...forYou],
-    { now },
-  ).forEach((item) => {
+  // Interleave each source's best candidates before grouping by recency.
+  // One deep premiere list should not fill a new viewer's entire shelf.
+  const sources = [fresh, heat, critics, quick, forYou];
+  const mixed: T[] = [];
+  const depth = Math.max(...sources.map((list) => list.length));
+  for (let i = 0; i < depth; i++) {
+    for (const source of sources) if (source[i]) mixed.push(source[i]);
+  }
+  prioritizeHomeShelfCurrentItems(mixed, { now }).forEach((item) => {
     pushDistinct(item, out, seen, limit);
   });
   return out;
@@ -139,6 +144,15 @@ export function buildPersonalHomeShelfItems<
   maxDiscoveryItems = 2,
   now,
 }: HomeStarterShelfInput<T>) {
+  // The server has already personalized and diversified these. Preserve
+  // that ordering across release years, including exceptional older picks.
+  const matched = forYou.filter((item) => item.personalRank);
+  const out: T[] = [];
+  const seen = new Set<string>();
+  if (matched.length) {
+    matched.forEach((item) => pushDistinct(item, out, seen, limit));
+    return out;
+  }
   const sortedForYou = prioritizeHomeShelfCurrentItems(forYou, { now });
   const personalCurrent = sortedForYou.filter((item) =>
     isUsefulCurrentShelfItem(item, now),
@@ -153,8 +167,6 @@ export function buildPersonalHomeShelfItems<
     .filter((item) => isUsefulCurrentShelfItem(item, now))
     .slice(0, maxDiscoveryItems);
 
-  const out: T[] = [];
-  const seen = new Set<string>();
   [...personalCurrent, ...discoveryCurrent, ...personalFallback].forEach((item) => {
     pushDistinct(item, out, seen, limit);
   });
