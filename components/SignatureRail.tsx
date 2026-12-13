@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   type ComponentProps,
+  type ReactNode,
 } from "react";
 import {
   Platform,
@@ -86,6 +87,9 @@ type SignatureRailProps = {
   onPressItem: (item: SignatureRailItem) => void;
   /** Optional action label rendered top-right. */
   actionLabel?: string;
+  actionHref?: Href;
+  controls?: ReactNode;
+  railKey?: string;
   /** Tap handler for the action affordance. */
   onAction?: () => void;
   /** Max items to render (defaults per layout, see SIGNATURE_RAIL_*_LIMIT). */
@@ -126,6 +130,9 @@ export const SignatureRail = memo(function SignatureRail({
   featureCardWidth,
   onPressItem,
   actionLabel,
+  actionHref,
+  controls,
+  railKey,
   onAction,
   limit,
   initialWindow = RAIL_INITIAL_WINDOW,
@@ -172,9 +179,12 @@ export const SignatureRail = memo(function SignatureRail({
         accent={accent}
         icon={icon}
         actionLabel={actionLabel}
+        actionHref={actionHref}
         onAction={onAction}
       />
+      {controls}
       <HorizontalRail
+        key={railKey}
         accessibilityLabel={`${title} rail`}
         decelerationRate="fast"
         contentContainerStyle={

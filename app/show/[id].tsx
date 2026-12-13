@@ -78,7 +78,8 @@ import { ReportModal } from "../../components/ReportModal";
 import { StarRating } from "../../components/StarRating";
 import { CastMember } from "../../components/CastMember";
 import { VideoPlayer } from "../../components/VideoPlayer";
-import { SimilarShowCard } from "../../components/SimilarShowCard";
+import { RelatedShows } from "../../components/RelatedShows";
+import { relatedShows } from "../../lib/relatedShows";
 import { Avatar } from "../../components/Avatar";
 import { LinkPressable } from "../../components/LinkPressable";
 import { SpoilerShield } from "../../components/SpoilerShield";
@@ -113,9 +114,8 @@ import {
 } from "../../components/ShowDetailSkeleton";
 import { mapGenreIdsToNames } from "../../lib/plotlist/embeddingUtils";
 import { facetByKey, type FacetDef } from "../../lib/plotlist/facets";
-import { getGenreExplorerGroup } from "../../lib/genreExplorer";
-import { FanPreviewCard } from "../../components/FanPreviewCard";
-import { useFacetPosters, useLoadFacetPreviews } from "../../lib/useFacetPosters";
+import { CategoryCard, CATEGORY_WIDTH } from "../../components/CategoryCard";
+import { useLoadFacetPreviews } from "../../lib/useFacetPosters";
 import { guardedPush } from "../../lib/navigation";
 import { getUserFacingApiErrorMessage } from "../../lib/api/client";
 import {
@@ -550,28 +550,8 @@ const PREVIEW_IMDB_RATINGS: ImdbRatingsData = {
 // FlashList renderItems capture no component state, so they live at module
 // scope — stable references keep recycled rows from re-rendering on every
 // screen render.
-type FacetCardItem = { def: FacetDef; accent: string };
-
-function renderFacetCardItem({ item }: { item: FacetCardItem }) {
-  return <ShowFacetCard item={item} />;
-}
-
-function ShowFacetCard({ item }: { item: FacetCardItem }) {
-  const posters = useFacetPosters(item.def.key);
-  return (
-    <FanPreviewCard
-      title={item.def.title}
-      accent={item.accent}
-      posters={posters}
-      action="Browse"
-      accessibilityLabel={`Browse ${item.def.title} shows`}
-      style={{ marginRight: 12 }}
-      href={`/facet/${item.def.key}`}
-      onPress={() => {
-        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-      }}
-    />
-  );
+function renderFacetCardItem({ item }: { item: FacetDef }) {
+  return <View style={{ marginRight: 12 }}><CategoryCard facet={item} /></View>;
 }
 
 function renderCastItem({ item }: { item: any }) {
@@ -607,50 +587,6 @@ function renderVideoItem({ item }: { item: any }) {
     <View style={{ width: 256, marginRight: 16 }}>
       <VideoPlayer videoKey={item.key} title={item.name} type={item.type} />
     </View>
-  );
-}
-
-function renderSimilarShowItem({ item }: { item: any }) {
-  const itemShow = item.show ?? item;
-  const candidateShowId = item.showId ?? itemShow._id ?? itemShow.id ?? item._id;
-  const itemShowId =
-    typeof candidateShowId === "string" && candidateShowId.startsWith("show_")
-      ? candidateShowId
-      : undefined;
-  const itemExternalId =
-    item.externalId ?? itemShow.externalId ?? itemShow.id ?? candidateShowId;
-  const itemTitle =
-    itemShow.title ?? itemShow.name ?? itemShow.original_name ?? "Untitled";
-  const itemPosterUrl =
-    itemShow.posterUrl ??
-    item.posterUrl ??
-    tmdbImageUrl(itemShow.poster_path ?? item.poster_path, "w500");
-  const itemPosterPath =
-    itemShow.posterPath ??
-    item.posterPath ??
-    tmdbImageUrl(itemShow.poster_path ?? item.poster_path, "w500");
-  const itemRating =
-    typeof item.score === "number"
-      ? undefined
-      : itemShow.tmdbVoteAverage ??
-        itemShow.voteAverage ??
-        itemShow.vote_average ??
-        item.voteAverage;
-
-  return (
-    <SimilarShowCard
-      showId={itemShowId}
-      externalId={itemShowId ? undefined : String(itemExternalId)}
-      title={itemTitle}
-      posterUrl={itemPosterUrl}
-      posterPath={itemPosterPath}
-      rating={itemRating}
-      subtitle={
-        item.sharedGenres?.length
-          ? item.sharedGenres.join(" • ")
-          : itemShow.overview ?? item.overview
-      }
-    />
   );
 }
 
@@ -790,11 +726,11 @@ export default function ShowScreen() {
   );
   const facetCards = useMemo(() => {
     if (!queriedShowFacets?.length) return [];
-    const cards: Array<{ def: FacetDef; accent: string }> = [];
+    const cards: FacetDef[] = [];
     for (const entry of queriedShowFacets) {
       const def = facetByKey(entry.key);
       if (!def) continue;
-      cards.push({ def, accent: getGenreExplorerGroup(def.group).accent });
+      cards.push(def);
     }
     return cards;
   }, [queriedShowFacets]);
@@ -1154,7 +1090,7 @@ export default function ShowScreen() {
   );
   const similarShowsQuery = useActionQuery(
     api.embeddings.getSimilarShows,
-    !isShowPreview && showId ? { showId, limit: 10 } : "skip",
+    !isShowPreview && showId ? { showId, limit: 16 } : "skip",
   );
   const similarShows = useMemo<any[]>(
     () =>
@@ -1554,18 +1490,11 @@ export default function ShowScreen() {
   );
 
   const similarShowItems = useMemo(() => {
-    if (similarShows.length > 0) {
-      return similarShows;
-    }
-    const tmdbSimilar = activeDetails?.similar;
-    if (Array.isArray(tmdbSimilar)) {
-      return tmdbSimilar;
-    }
-    if (Array.isArray(tmdbSimilar?.results)) {
-      return tmdbSimilar.results;
-    }
-    return [];
-  }, [activeDetails?.similar, similarShows]);
+    const fallback = activeDetails?.similar?.results ?? activeDetails?.similar;
+    const source = similarShows.length || loadingSimilarShows || !Array.isArray(fallback)
+      ? similarShows : fallback;
+    return relatedShows(source, showId, show?.externalId);
+  }, [activeDetails?.similar, similarShows, loadingSimilarShows, showId, show?.externalId]);
 
   const seasonOptions = useMemo(
     () =>
@@ -3103,6 +3032,13 @@ export default function ShowScreen() {
             </View>
           )}
 
+        <RelatedShows
+          key={showId}
+          items={similarShowItems}
+          loading={loadingSimilarShows}
+          retry={similarShowsQuery.isError ? similarShowsQuery.refetch : undefined}
+        />
+
         {/* ─── Categories ─── */}
         {facetCards.length > 0 && (
             <View className="mt-8">
@@ -3116,8 +3052,8 @@ export default function ShowScreen() {
                 <FlashList
                   data={facetCards}
                   renderItem={renderFacetCardItem}
-                  keyExtractor={(item: FacetCardItem) => item.def.key}
-                  estimatedItemSize={160}
+                  keyExtractor={(item: FacetDef) => item.key}
+                  estimatedItemSize={CATEGORY_WIDTH + 12}
                   horizontal
                   showsHorizontalScrollIndicator={false}
                   contentContainerStyle={{ paddingHorizontal: 24, paddingBottom: 4 }}
@@ -3293,41 +3229,6 @@ export default function ShowScreen() {
             />
           )}
         </View>
-
-        {/* ─── Similar Shows ─── */}
-        {!loadingSimilarShows &&
-          similarShowItems.length > 0 && (
-            <View className="mt-10">
-              <Text
-                accessibilityRole="header"
-                className="mb-4 px-6 text-xl font-bold tracking-tight text-text-primary"
-              >
-                More Like This
-              </Text>
-              <RailArrowsBox>
-              <FlashList
-                  data={similarShowItems}
-                  renderItem={renderSimilarShowItem}
-                keyExtractor={(item: any) => {
-                  const itemShow = item.show ?? item;
-                  return String(
-                    item.showId ??
-                      itemShow._id ??
-                      itemShow.id ??
-                      item._id ??
-                      itemShow.externalId ??
-                      itemShow.title ??
-                      itemShow.name,
-                  );
-                }}
-                estimatedItemSize={160}
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={{ paddingHorizontal: 24, paddingRight: 16 }}
-              />
-              </RailArrowsBox>
-            </View>
-          )}
 
         {/* Bottom spacing */}
         <View style={{ height: insets.bottom + 32 }} />
