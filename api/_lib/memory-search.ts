@@ -5,7 +5,7 @@
 // query embedding. Time phrases parse to a fuzzy window that boosts in-window
 // watches; pure parsing/ranking lives in lib/memorySearch.ts.
 
-import { sql } from "drizzle-orm";
+import { and, asc, desc, eq, ne, sql } from "drizzle-orm";
 
 import { episodeProgress, shows, users, watchLogs, watchStates } from "../../db/schema";
 import {
@@ -15,6 +15,7 @@ import {
   parseMemoryQuery,
   rankMemoryCandidates,
   type MemoryCandidate,
+  type MemoryTimeWindow,
 } from "../../lib/memorySearch";
 import { cosineSimilarity } from "../../lib/plotlist/embeddingUtils";
 import { describeQuery, textEvidence } from "../../lib/plotlist/discoveryRanking";
@@ -83,6 +84,41 @@ export async function loadMemoryHistory(
   ) history`, sql`history.show_id = "shows"."id"`);
 }
 
+// With no description to rank, this is a calendar lookup. Use both
+// (user_id, watched_at) indexes, collapse rewatches inside that period and
+// join only the latest ten titles. The fuzzy grace period belongs to clues
+// like "that mystery last winter", not "what did I watch in 2023?".
+async function periodMatches(
+  userId: string,
+  window: MemoryTimeWindow,
+  clock: { now: number; utcOffsetMinutes?: number },
+): Promise<MemoryMatch[]> {
+  const watched = sql<number>`history.latest`;
+  const rows = await db
+    .select({
+      showId: shows.id, title: shows.title, year: shows.year, posterUrl: shows.posterUrl,
+      status: watchStates.status, watched,
+    })
+    .from(shows)
+    .innerJoin(sql`(
+      select show_id, max(watched_at) as latest from (
+        select show_id, watched_at from ${episodeProgress}
+          where user_id = ${userId} and watched_at >= ${window.startMs} and watched_at < ${window.endMs}
+        union all
+        select show_id, watched_at from ${watchLogs}
+          where user_id = ${userId} and watched_at >= ${window.startMs} and watched_at < ${window.endMs}
+      )
+      group by show_id order by latest desc, show_id limit ${MEMORY_RESULT_LIMIT}
+    ) history`, sql`history.show_id = ${shows.id}`)
+    .leftJoin(watchStates, and(
+      eq(watchStates.userId, userId), eq(watchStates.showId, shows.id), ne(watchStates.status, "watchlist"),
+    ))
+    .orderBy(desc(watched), asc(shows.id));
+  return rows.map(({ watched, status, ...show }) => ({
+    ...show, watchedLabel: formatWatchedLabel(watched, clock), status,
+  }));
+}
+
 export async function searchMemory(
   user: UserRow,
   input: { text: string; utcOffsetMinutes?: number },
@@ -93,12 +129,19 @@ export async function searchMemory(
     now: startedAt,
     utcOffsetMinutes: input.utcOffsetMinutes,
   });
+  const clock = { now: startedAt, utcOffsetMinutes: input.utcOffsetMinutes };
+  if (parsed.timeOnly && parsed.window) {
+    return {
+      matches: await periodMatches(user.id, parsed.window, clock),
+      windowLabel: parsed.window.label,
+    };
+  }
   const entries = await loadMemoryHistory(user.id, parsed.window);
   if (!entries.length) return { matches: [], windowLabel: parsed.window?.label ?? null };
 
   const query = describeQuery(parsed.semanticQuery);
   const showsById = new Map(entries.map((row) => [row.showId, row]));
-  const useVectors = !parsed.timeOnly && vectorsAvailable() && Boolean(process.env.GEMINI_API_KEY);
+  const useVectors = vectorsAvailable() && Boolean(process.env.GEMINI_API_KEY);
   const [queryVector, vectors] = useVectors
     ? await Promise.all([
         embedSearchQuery(parsed.semanticQuery).catch(() => null),
@@ -108,12 +151,6 @@ export async function searchMemory(
 
   const candidates: MemoryCandidate[] = [];
   for (const entry of entries) {
-    if (parsed.timeOnly) {
-      if (entry.inWindowWatchedAt != null) candidates.push({
-        showId: entry.showId, lastWatchedAt: entry.lastWatchedAt, inWindowWatchedAt: entry.inWindowWatchedAt,
-      });
-      continue;
-    }
     const evidence = textEvidence(query, entry);
     const vector = vectors?.get(entry.showId);
     const semanticScore = queryVector && vector && vector.length === queryVector.length
@@ -140,10 +177,7 @@ export async function searchMemory(
       title: row.title,
       year: row.year ?? null,
       posterUrl: row.posterUrl ?? null,
-      watchedLabel: formatWatchedLabel(labelSource, {
-        now: startedAt,
-        utcOffsetMinutes: input.utcOffsetMinutes,
-      }),
+      watchedLabel: formatWatchedLabel(labelSource, clock),
       status: row.status,
     });
   }

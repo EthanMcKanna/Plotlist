@@ -41,6 +41,7 @@ import { api } from "../lib/plotlist/api";
 import { useAuth, useAction, useActionQuery, useMutation, useQuery } from "../lib/plotlist/react";
 import { notify, notifyError } from "../lib/dialogs";
 import { withAlpha } from "../lib/genreExplorer";
+import { MEMORY_TIME_TOKENS, toggleMemoryTime } from "../lib/memoryTime";
 import { guardedPush } from "../lib/navigation";
 import { presentProPaywall } from "../lib/purchases";
 import { STREAMING_PROVIDER_OPTIONS } from "../lib/streamingProviders";
@@ -64,10 +65,6 @@ const MEMORY_EXAMPLE_PROMPTS = [
   "the cooking competition we binged last year",
   "that dark mystery about a missing girl",
 ];
-
-// Phrases the memory parser understands — tappable tokens that append to the
-// query so the time-window feature is discoverable, not a hidden easter egg.
-const MEMORY_TIME_TOKENS = ["last winter", "last month", "last year", "recently"] as const;
 
 // Memory mode wears a fixed warm amber (independent of the user's accent
 // theme) so the two modes read as two distinct places.
@@ -839,15 +836,6 @@ export default function AskPlotlistScreen() {
     }
   }, [saving, savedList, result, createFromVibe, description]);
 
-  const appendTimeToken = useCallback((token: string) => {
-    lightHaptic();
-    setMemoryText((current) => {
-      const trimmed = current.trim();
-      if (trimmed.toLowerCase().includes(token)) return current;
-      return trimmed.length > 0 ? `${trimmed.slice(0, 299 - token.length)} ${token}` : token;
-    });
-  }, []);
-
   const fillPrompt = (prompt: string, andRun: boolean) => {
     lightHaptic();
     setText(prompt);
@@ -1101,17 +1089,23 @@ export default function AskPlotlistScreen() {
           <View className="mt-5">
             <GroupLabel>Add a time</GroupLabel>
             <View className="flex-row flex-wrap" style={styles.chipRow}>
-              {MEMORY_TIME_TOKENS.map((token) => (
-                <Chip
-                  key={token}
-                  label={token}
-                  icon="add"
-                  tint={MEMORY_AMBER}
-                  selected={text.toLowerCase().includes(token)}
-                  accessibilityLabel={`Add "${token}" to your search`}
-                  onPress={() => appendTimeToken(token)}
-                />
-              ))}
+              {MEMORY_TIME_TOKENS.map((token) => {
+                const selected = text.toLowerCase().includes(token);
+                return (
+                  <Chip
+                    key={token}
+                    label={token}
+                    icon={selected ? "checkmark" : "add"}
+                    tint={MEMORY_AMBER}
+                    selected={selected}
+                    accessibilityLabel={selected ? `Remove "${token}" from your search` : `Use "${token}" in your search`}
+                    onPress={() => {
+                      lightHaptic();
+                      setMemoryText((current) => toggleMemoryTime(current, token));
+                    }}
+                  />
+                );
+              })}
             </View>
           </View>
         )}
