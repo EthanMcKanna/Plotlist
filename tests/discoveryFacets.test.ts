@@ -39,6 +39,16 @@ describe("discovery from assigned categories", () => {
     expect(discoveryChoices([{}, {}], 2, 4)).toEqual([]);
   });
 
+  it("never sends optimistic records or unresolved local IDs to catalog ingest", () => {
+    const tv = { title: "Series", poster_path: "/art.jpg" };
+    expect(relatedShows([
+      { ...tv, _id: "optimistic:1", externalId: "42" },
+      { ...tv, show: { ...tv, _id: "optimistic:2" }, showId: "local" },
+      { ...tv, showId: "optimistic:3" },
+      { ...tv, _id: "temporary" }, { ...tv, id: 0 }, { ...tv, _id: "tmdb:bad" },
+    ], "source")).toEqual([]);
+  });
+
   it("uses real routes for resolved matches and rejects the source and duplicate external IDs", () => {
     const tv = { title: "Series", poster_path: "/art.jpg", first_air_date: "2023-05-02" };
     const result = relatedShows([

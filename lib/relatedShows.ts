@@ -44,11 +44,13 @@ export function relatedShows(rows: Result[], sourceId: string, sourceExternalId?
   for (const row of rows) {
     if (!row) continue;
     const show = row.show ?? row;
+    if (row._id?.startsWith("optimistic:") || show._id?.startsWith("optimistic:")) continue;
     const id = show._id ?? row._id ?? show.id;
     const showId = row.showId || (typeof id === "string" && id.startsWith("show_") ? id : undefined);
     if (showId?.startsWith("optimistic:")) continue;
     const raw = row.externalId ?? show.externalId ?? (!showId ? id : undefined);
     const externalId = raw != null ? String(raw).replace(/^tmdb:/, "") : undefined;
+    if (!showId && (!externalId || !/^[1-9]\d*$/.test(externalId))) continue;
     const alias = externalId ? "tmdb:" + externalId : undefined;
     const key = showId ?? alias;
     const title = (show.title || row.title || show.name || show.original_name)?.trim();
