@@ -95,6 +95,12 @@ assert(similar.length && similar.every((row) => row.showId && row.showId !== sho
 assert.equal(new Set(similar.map((row) => row.showId)).size, similar.length);
 const previews = await action("embeddings:getFacetPreviews", { facetKeys: ["cozy-crime", "dark-comedy", "cozy-crime"] });
 assert(previews.length === 2 && previews.every((row) => row.posters?.length));
+// The production D1 compound-query limit is lower than local SQLite's.
+const { FACET_DEFS } = loadTypeScript("../lib/plotlist/facets.ts", import.meta.url);
+const facetKeys = FACET_DEFS.slice(0, 40).map(({ key }) => key);
+const batch = await action("embeddings:getFacetPreviews", { facetKeys });
+assert.deepEqual(batch.map(({ key }) => key), facetKeys);
+assert(batch.every((row) => row.posters?.length));
 const vibe = await action("embeddings:searchByVibe", {
   query: "quiet eerie workplace thriller with a surreal double life and secrets", limit: 8,
 });

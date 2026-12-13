@@ -36,12 +36,14 @@ function addShow(id: number) {
   ).run(`s${id}`, String(id), `Test Show ${id}`, `test show ${id}`, id);
 }
 
-function cacheList(category: string, limit: number, page = 1) {
+function cacheList(category: string, limit: number, page = 1,
+  items: { title: string; overview: string; releaseDate?: string }[] = [{ title: category, overview: "description" }],
+) {
   const isProvider = ["netflix", "apple_tv", "max", "disney_plus", "hulu", "peacock", "prime_video", "paramount_plus", "mgm_plus"].includes(category);
   const key = `${isProvider && page === 1 ? "v7" : "v6"}:${category}:${page}:${limit}`;
   sqlite.prepare(
     "insert into tmdb_list_cache (id,category,results,fetched_at,expires_at) values (?,?,?,0,?)",
-  ).run(key, key, JSON.stringify([{ title: category, overview: "description" }]), Date.now() + 60000);
+  ).run(key, key, JSON.stringify(items), Date.now() + 60000);
 }
 
 describeSqlite("RPC read budgets", () => {
@@ -342,14 +344,19 @@ describeSqlite("RPC read budgets", () => {
     for (const name of ["rising_now", "breakout_premieres", "critics_choice", "quick_picks", "trending_day", "trending_week"]) {
       cacheList(name, 30);
     }
-    cacheList("airing_today", 20);
+    const airing = Array.from({ length: 30 }, (_, i) => ({
+      title: `Airing ${i}`, releaseDate: "2026-12-09", overview: "omit this",
+    }));
+    cacheList("airing_today", 30, 1, airing);
     for (const name of ["netflix", "apple_tv", "max", "disney_plus", "hulu", "peacock", "prime_video", "paramount_plus", "mgm_plus"]) {
       cacheList(name, 18);
     }
     const result: any = await actionHandlers["shows:getHomeCatalog"]({ req, args: {} });
     expect(stats.statements).toBe(1);
     expect(result.diagnostics).toBeUndefined();
-    expect(result.airingToday).toEqual([{ title: "airing_today" }]);
+    expect(result.airingToday).toEqual(
+      airing.slice(0, 20).map(({ title, releaseDate }) => ({ title, releaseDate })),
+    );
     expect(result.providers.netflix).toEqual([{ title: "netflix" }]);
   });
 

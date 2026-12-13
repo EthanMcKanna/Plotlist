@@ -7,6 +7,7 @@ export type HomeRailHealthItem = {
   externalId?: string | number;
   title?: string | null;
   year?: number | null;
+  releaseDate?: string | null;
   posterUrl?: string | null;
   backdropUrl?: string | null;
   homeSignal?: string | null;
