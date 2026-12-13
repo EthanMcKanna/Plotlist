@@ -8,6 +8,7 @@ export type SearchDiscoverDefinition = {
 };
 
 export type SearchDiscoverItem = {
+  showId?: string;
   externalSource?: string;
   externalId?: string | number;
   title?: string | null;
@@ -22,6 +23,7 @@ export type SearchDiscoverSection<Item extends SearchDiscoverItem = SearchDiscov
   };
 
 const TMDB_LOGO_BASE_URL = "https://image.tmdb.org/t/p/w92";
+export const DISCOVER_FETCH_LIMIT = 18;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const PRIMARY_DISCOVER_KEYS = new Set([
   "trending_day",

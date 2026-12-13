@@ -27,7 +27,7 @@ import {
   getGenreExplorerGroup,
   withAlpha,
 } from "../../lib/genreExplorer";
-import { queryClient } from "../../lib/queryClient";
+import { seedShowPreview } from "../../lib/showPreview";
 import { SHOW_BACK_BUTTON, usePosterGridLayout,
   useWebPageStyle,
   WEB_PAGE_MAX_WIDTH } from "../../lib/webLayout";
@@ -144,11 +144,7 @@ export default function FacetScreen() {
     const showId = show?._id;
     if (!showId) return;
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    const showQueryKey = ["plotlist-rpc", "query", "shows:get", { showId }];
-    if (!queryClient.getQueryData(showQueryKey)) {
-      queryClient.setQueryData(showQueryKey, { ...show, extendedDetails: null });
-      void queryClient.invalidateQueries({ queryKey: showQueryKey });
-    }
+    seedShowPreview(showId, show);
   }, []);
 
   const renderItem = useCallback(

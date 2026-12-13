@@ -21,7 +21,7 @@ import { guardedPush } from "../../../lib/navigation";
 import { api } from "../../../lib/plotlist/api";
 import { useAction, useAuth, useQuery } from "../../../lib/plotlist/react";
 import { presentProPaywall } from "../../../lib/purchases";
-import { queryClient } from "../../../lib/queryClient";
+import { seedShowPreview } from "../../../lib/showPreview";
 import { STREAMING_PROVIDER_OPTIONS } from "../../../lib/streamingProviders";
 import {
   SHOW_BACK_BUTTON,
@@ -62,18 +62,7 @@ const providerLabelByKey = new Map(
 
 function pressShow(pick: BlendPick) {
   Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-  const showQueryKey = ["plotlist-rpc", "query", "shows:get", { showId: pick.showId }];
-  if (!queryClient.getQueryData(showQueryKey)) {
-    queryClient.setQueryData(showQueryKey, {
-      _id: pick.showId,
-      id: pick.showId,
-      title: pick.title,
-      year: pick.year,
-      posterUrl: pick.posterUrl,
-      extendedDetails: null,
-    });
-    void queryClient.invalidateQueries({ queryKey: showQueryKey });
-  }
+  seedShowPreview(pick.showId, { title: pick.title, year: pick.year, posterUrl: pick.posterUrl });
   guardedPush(`/show/${pick.showId}`);
 }
 

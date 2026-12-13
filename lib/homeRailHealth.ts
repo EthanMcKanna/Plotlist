@@ -140,6 +140,7 @@ export function shouldLoadEditorialSeedRail(args: {
 }
 
 export function auditHomeRailHealth(args: {
+  now?: number;
   items: HomeRailHealthItem[];
   genericSources?: HomeRailHealthItem[][];
   minItems?: number;
@@ -155,6 +156,7 @@ export function auditHomeRailHealth(args: {
     const show = getShow(item);
     return !show?.posterUrl;
   }).length;
+  const now = args.now ?? Date.now();
   const recentItemCount =
     typeof args.minRecentYear === "number"
       ? args.items.filter((item) => {
@@ -164,7 +166,7 @@ export function auditHomeRailHealth(args: {
               year: show?.year,
               homeSignal: show?.homeSignal,
             },
-            { minRecentYear: args.minRecentYear },
+            { minRecentYear: args.minRecentYear, now },
           );
         }).length
       : null;

@@ -4,9 +4,11 @@ import { initDb } from "../api/_lib/db";
 import {
   getFacetShows,
   getHomeRecommendationRailsV2,
+  getHomeRecommendationsV2,
   getPersonalizedRecommendationsV2,
 } from "../api/_lib/recs-handlers";
 import { getTasteProfile } from "../api/_lib/recs";
+import { projectHomeRailRankedItems } from "../lib/plotlist/homeRailPayload";
 import { FACET_DEFS } from "../lib/plotlist/facets";
 import { initVectorizeIndex } from "../worker/vectorize";
 import { createD1Binding, createMigratedSqlite, sqliteAvailable, type SqliteDatabase } from "./fixtures/sqliteD1";
@@ -82,6 +84,18 @@ beforeEach(() => {
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describeSqlite("getHomeRecommendationRailsV2", () => {
+  it("shares one ranking across both home sections with no reason-only vector lookups", async () => {
+    const picks = await getPersonalizedRecommendationsV2("viewer", 30);
+    const rails = await getHomeRecommendationRailsV2("viewer", 20);
+    await flush();
+    calls = { query: 0, getByIds: 0 };
+    const combined = await getHomeRecommendationsV2("viewer", 30, 20);
+    expect(calls).toEqual({ query: 1, getByIds: 0 });
+    expect(combined?.forYou).toHaveLength(30);
+    expect(projectHomeRailRankedItems(combined?.forYou)).toEqual(projectHomeRailRankedItems(picks));
+    expect(combined?.rails).toEqual(rails);
+  });
+
   it("returns only facet rails, still deduped against the For You picks", async () => {
     const limit = 8;
     const rails = await getHomeRecommendationRailsV2("viewer", limit);

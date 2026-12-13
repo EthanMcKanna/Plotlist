@@ -397,8 +397,8 @@ export function useAction<Action extends PlotlistFunctionReference<"action">>(
 export function useActionQuery<Action extends PlotlistFunctionReference<"action">>(
   action: Action,
   args?: Record<string, any> | "skip",
-  options?: { staleTime?: number; gcTime?: number },
-): { data: any; isLoading: boolean; isError: boolean; refetch: () => void } {
+  options?: { staleTime?: number; gcTime?: number; retry?: false },
+): { data: any; isLoading: boolean; isError: boolean; error: Error | null; refetch: () => void } {
   const name = getFunctionName(action as any);
   const queryArgs = args === "skip" ? undefined : args ?? {};
   const result = useTanstackQuery(
@@ -408,6 +408,7 @@ export function useActionQuery<Action extends PlotlistFunctionReference<"action"
       enabled: args !== "skip",
       staleTime: options?.staleTime ?? 10 * 60_000,
       ...(options?.gcTime !== undefined ? { gcTime: options.gcTime } : {}),
+      ...(options?.retry === false ? { retry: false } : {}),
     },
     queryClient,
   );
@@ -416,6 +417,7 @@ export function useActionQuery<Action extends PlotlistFunctionReference<"action"
     data: args === "skip" ? undefined : result.data,
     isLoading: args !== "skip" && result.isLoading,
     isError: args !== "skip" && result.isError,
+    error: args === "skip" ? null : result.error,
     refetch: result.refetch,
   };
 }

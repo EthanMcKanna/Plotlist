@@ -3,8 +3,8 @@ import { AppState } from "react-native";
 
 import { api } from "./plotlist/api";
 import { getApiBaseUrl } from "./api/env";
-import { useAction, useAuth, usePaginatedQuery, useQuery } from "./plotlist/react";
-import { callQuery } from "./plotlist/rpc";
+import { useAuth, usePaginatedQuery, useQuery } from "./plotlist/react";
+import { callAction, callQuery } from "./plotlist/rpc";
 import { queryClient } from "./queryClient";
 import { isHomeSurfaceQueryKey } from "./homeRefreshScope";
 import {
@@ -109,6 +109,9 @@ const EDITORIAL_SEED_REFRESH_INTERVAL_MS = 60 * 60 * 1000;
 // settled content exactly once. The cap bounds how long one slow loader can
 // hold everyone else's results back; past it, stragglers apply on arrival.
 const HOME_INITIAL_COMMIT_CAP_MS = 4000;
+// A cold launch has no settled rails to preserve. Show ready content
+// promptly even when a slow recommendation request is still running.
+const HOME_COLD_COMMIT_CAP_MS = 500;
 const LIVE_HEAT_SIGNAL_PATTERN =
   /\b(airing|breakouts?|drops?|finale|launch|new|premiere|returns?|season|s\d+|today|tonight)\b/i;
 
@@ -373,13 +376,15 @@ async function loadHomeCatalogFallback(
 async function loadHomeCatalog(
   getHomeCatalog: HomeCatalogAction,
   getTmdbList: HomeCatalogAction,
+  signal: AbortSignal,
 ): Promise<HomeCatalogPayload> {
   if (!shouldUseBatchedHomeCatalog()) {
     return await loadHomeCatalogFallback(getTmdbList);
   }
   try {
     return normalizeHomeCatalogPayload(await getHomeCatalog({}));
-  } catch {
+  } catch (error) {
+    if (signal.aborted) throw error;
     return await loadHomeCatalogFallback(getTmdbList);
   }
 }
@@ -1718,6 +1723,41 @@ export type HomeData = {
   getCatalogForKey: (key: string) => CatalogItem | null;
 };
 
+// The first paint and the launch of background tab queries are separate:
+// a cold-start flush mustn't launch more work while home is still loading.
+export function coordinateHomeLoads(jobs: Promise<() => void>[], coldLaunch: boolean) {
+  let cancelled = false;
+  let holding = true;
+  let remaining = jobs.length;
+  const held: Array<() => void> = [];
+  const flush = () => {
+    holding = false;
+    held.splice(0).forEach((apply) => apply());
+  };
+  const early = coldLaunch ? setTimeout(flush, HOME_COLD_COMMIT_CAP_MS) : undefined;
+  const settle = () => {
+    clearTimeout(early);
+    clearTimeout(cap);
+    flush();
+    markHomeSettled();
+  };
+  const cap = setTimeout(settle, HOME_INITIAL_COMMIT_CAP_MS);
+  jobs.forEach((job) => {
+    void job.then((apply) => {
+      if (cancelled) return;
+      if (holding) held.push(apply);
+      else apply();
+      remaining -= 1;
+      if (!remaining) settle();
+    });
+  });
+  return () => {
+    cancelled = true;
+    clearTimeout(early);
+    clearTimeout(cap);
+  };
+}
+
 export function useHomeData(): HomeData {
   const { isAuthenticated } = useAuth();
   const me = useQuery(api.users.me, isAuthenticated ? EMPTY_QUERY_ARGS : "skip");
@@ -1756,12 +1796,6 @@ export function useHomeData(): HomeData {
       hasProfile ? PEOPLE_PREVIEW_QUERY_ARGS : "skip",
     ) ?? EMPTY_ITEMS;
 
-  const getHomeCatalog = useAction(api.shows.getHomeCatalog);
-  const getTmdbList = useAction(api.shows.getTmdbList);
-  const getPersonalized = useAction(api.embeddings.getPersonalizedRecommendations);
-  const getRecommendationRails = useAction(api.embeddings.getHomeRecommendationRails);
-  const getSimilarTasteUsers = useAction(api.embeddings.getSimilarTasteUsers);
-
   // Warm start: last session's catalog renders the discovery rails on the
   // first frame; the network load below replaces it as soon as it lands.
   const [warmCatalog] = useState<HomeCatalogPayload | null>(() => {
@@ -1784,10 +1818,6 @@ export function useHomeData(): HomeData {
   const [quickRaw, setQuickRaw] = useState<CatalogItem[]>(
     () => warmCatalog?.quickPicks ?? [],
   );
-  const [currentDemandSeedRaw, setCurrentDemandSeedRaw] = useState<CatalogItem[]>([]);
-  const [newOrBackSeedRaw, setNewOrBackSeedRaw] = useState<CatalogItem[]>([]);
-  const [qualitySeedRaw, setQualitySeedRaw] = useState<CatalogItem[]>([]);
-  const [quickSeedRaw, setQuickSeedRaw] = useState<CatalogItem[]>([]);
   const [airingRaw, setAiringRaw] = useState<CatalogItem[]>(
     () => warmCatalog?.airingToday ?? [],
   );
@@ -1864,7 +1894,10 @@ export function useHomeData(): HomeData {
       return;
     }
 
-    let cancelled = false;
+    // These reads already have coordinated loading state. Calling the RPCs
+    // directly avoids mutation observers repainting home on each response.
+    const controller = new AbortController();
+    const { signal } = controller;
     setForYouLoading(true);
     setCatalogLoading(true);
     setTrendingLoading(true);
@@ -1894,36 +1927,40 @@ export function useHomeData(): HomeData {
 
     const jobs: Array<Promise<() => void>> = [
       load(
-        () => getPersonalized({ limit: HOME_RAIL_POOL_LIMIT }),
-        (value) => {
-          setForYouRaw(value);
-          if (Array.isArray(value)) {
-            recordHomeWarmForYou(value);
-          }
+        async () => {
+          const response = await callAction<any>(api.embeddings.getPersonalizedRecommendations, {
+            limit: HOME_RAIL_POOL_LIMIT,
+            limitPerRail: TASTE_RAIL_LIMIT_PER_RAIL,
+          }, { signal });
+          if (!Array.isArray(response)) return response;
+          // Older workers ignore limitPerRail and return just the picks.
+          const rails = await callAction(api.embeddings.getHomeRecommendationRails, {
+            limitPerRail: TASTE_RAIL_LIMIT_PER_RAIL,
+          }, { signal }).catch(() => []);
+          return { forYou: response, rails };
         },
-        () => setForYouLoading(false),
-      ),
-      load(
-        () => getRecommendationRails({ limitPerRail: TASTE_RAIL_LIMIT_PER_RAIL }),
-        (value) => {
-          // The "for_you" rail duplicates the For You section above; only the
-          // facet rails ("Because you're into X") are new information here.
-          const rails = Array.isArray(value) ? value : [];
+        ({ forYou, rails }) => {
+          if (Array.isArray(forYou)) {
+            setForYouRaw(forYou);
+            recordHomeWarmForYou(forYou);
+          }
           setTasteRailsRaw(
-            rails
-              .filter(
-                (rail: any) =>
-                  typeof rail?.key === "string" &&
-                  rail.key.startsWith("facet:") &&
-                  Array.isArray(rail.items),
-              )
+            (Array.isArray(rails) ? rails : [])
+              .filter((rail) => rail?.key?.startsWith("facet:") && Array.isArray(rail.items))
               .slice(0, 2),
           );
         },
-        () => setTasteRailsLoading(false),
+        () => {
+          setForYouLoading(false);
+          setTasteRailsLoading(false);
+        },
       ),
       load(
-        () => loadHomeCatalog(getHomeCatalog, getTmdbList),
+        () => loadHomeCatalog(
+          (args) => callAction(api.shows.getHomeCatalog, args, { signal }),
+          (args) => callAction(api.shows.getTmdbList, args, { signal }),
+          signal,
+        ),
         (payload) => {
           setRisingRaw(payload.risingNow ?? []);
           setPremieresRaw(payload.breakoutPremieres ?? []);
@@ -1943,6 +1980,7 @@ export function useHomeData(): HomeData {
           callQuery<AnyShowItem[]>(
             api.trending.shows,
             TRENDING_SHOWS_QUERY_ARGS,
+            { signal },
           ),
         (value) => {
           const items = Array.isArray(value) ? value : [];
@@ -1953,61 +1991,22 @@ export function useHomeData(): HomeData {
       ),
     ];
 
-    let holding = true;
-    const held: Array<() => void> = [];
-    let remaining = jobs.length;
-    const flush = () => {
-      holding = false;
-      if (cancelled) return;
-      held.splice(0).forEach((applyResult) => applyResult());
-      markHomeSettled();
-    };
-    const cap = setTimeout(flush, HOME_INITIAL_COMMIT_CAP_MS);
-    jobs.forEach((job) => {
-      void job.then((applyResult) => {
-        if (cancelled) return;
-        if (!holding) {
-          // Missed the batch (cap elapsed): apply individually on arrival.
-          applyResult();
-          return;
-        }
-        held.push(applyResult);
-        remaining -= 1;
-        if (remaining === 0) {
-          clearTimeout(cap);
-          flush();
-        }
-      });
-    });
-
+    const coldLaunch = !warmCatalog && refreshKey === 0;
+    const cancelCommit = coordinateHomeLoads(jobs, coldLaunch);
     return () => {
-      cancelled = true;
-      clearTimeout(cap);
+      cancelCommit();
+      controller.abort();
     };
-  }, [
-    getHomeCatalog,
-    getPersonalized,
-    getRecommendationRails,
-    getTmdbList,
-    isAuthenticated,
-    refreshKey,
-  ]);
+  }, [isAuthenticated, refreshKey, warmCatalog]);
 
-  useEffect(() => {
-    if (!isAuthenticated) {
-      setCurrentDemandSeedRaw([]);
-      setNewOrBackSeedRaw([]);
-      setQualitySeedRaw([]);
-      setQuickSeedRaw([]);
-      return;
-    }
-
-    const payload = getRuntimeHomeEditorialSeedPayload(editorialSeedNow);
-    setCurrentDemandSeedRaw(payload.currentDemandSeeds);
-    setNewOrBackSeedRaw(payload.newOrBackSeeds);
-    setQualitySeedRaw(payload.qualitySeeds);
-    setQuickSeedRaw(payload.quickSeeds);
-  }, [editorialSeedNow, isAuthenticated]);
+  const editorial = useMemo(
+    () => isAuthenticated ? getRuntimeHomeEditorialSeedPayload(editorialSeedNow) : null,
+    [editorialSeedNow, isAuthenticated],
+  );
+  const currentDemandSeedRaw = editorial?.currentDemandSeeds ?? EMPTY_ITEMS;
+  const newOrBackSeedRaw = editorial?.newOrBackSeeds ?? EMPTY_ITEMS;
+  const qualitySeedRaw = editorial?.qualitySeeds ?? EMPTY_ITEMS;
+  const quickSeedRaw = editorial?.quickSeeds ?? EMPTY_ITEMS;
 
   const streamingProviderKeys = useMemo(
     () => normalizeStreamingProviderKeys(me?.streamingProviders),
@@ -2038,17 +2037,16 @@ export function useHomeData(): HomeData {
       return;
     }
 
-    let cancelled = false;
-    void getSimilarTasteUsers({ limit: 6 })
+    const controller = new AbortController();
+    const { signal } = controller;
+    void callAction<any[]>(api.embeddings.getSimilarTasteUsers, { limit: 6 }, { signal })
       .then((value) => {
-        if (!cancelled) setSimilarTaste(value);
+        if (!signal.aborted) setSimilarTaste(value);
       })
       .catch(() => {});
 
-    return () => {
-      cancelled = true;
-    };
-  }, [getSimilarTasteUsers, hasProfile, refreshKey]);
+    return () => controller.abort();
+  }, [hasProfile, refreshKey]);
 
   // Build hero slides from a curated blend: an 8-candidate pool with a
   // rotating 5-slide window, so the carousel line-up (including the lead)

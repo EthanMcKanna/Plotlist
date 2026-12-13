@@ -46,6 +46,7 @@ export type SignatureRailItem = {
   // Known show destination; when set the card renders as a real link on web.
   // Items that still need ingest omit it and keep the onPressItem fallback.
   href?: Href;
+  onLinkPress?: () => void;
 };
 
 type LayoutKind = "feature" | "poster";
@@ -308,11 +309,13 @@ const FeatureCard = memo(function FeatureCard({
       style={{ width }}
     >
       {item.href ? (
-        // A known href owns navigation (real link on web); the press handler
-        // then only fires the haptic instead of the ingest-and-push fallback.
+        // The link owns navigation. A card may prime its detail view here.
         <LinkPressable
           href={item.href}
-          onPress={() => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)}
+          onPress={() => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+            item.onLinkPress?.();
+          }}
           {...cardProps}
         >
           {cardBody}
@@ -500,11 +503,13 @@ const PosterCard = memo(function PosterCard({
       style={{ width: POSTER_WIDTH }}
     >
       {item.href ? (
-        // A known href owns navigation (real link on web); the press handler
-        // then only fires the haptic instead of the ingest-and-push fallback.
+        // The link owns navigation. A card may prime its detail view here.
         <LinkPressable
           href={item.href}
-          onPress={() => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)}
+          onPress={() => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+            item.onLinkPress?.();
+          }}
           {...cardProps}
         >
           {cardBody}

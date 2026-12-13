@@ -26,6 +26,8 @@ export type HomeRankedShow<T extends HomeRankableShow> = T & {
 };
 
 export type HomeRankingOptions = {
+  /** Stop after this many picks, scoring against the entire pool. */
+  limit?: number;
   now?: number;
   genreWeights?: Record<string, number>;
   seenKeys?: Iterable<string>;
@@ -164,8 +166,9 @@ export function rankHomeShows<T extends HomeRankableShow>(
     unique.set(key, show);
   });
 
+  const scoringOptions = { ...options, now, maxPopularity };
   const scored = Array.from(unique.values()).map((show, order) => {
-    const { score, reasons } = scoreShow(show, { ...options, now, maxPopularity });
+    const { score, reasons } = scoreShow(show, scoringOptions);
     const key = getHomeShowKey(show);
     const seedBoost = key && seedKeys.has(key) ? 0.08 : 0;
     return {
@@ -173,6 +176,7 @@ export function rankHomeShows<T extends HomeRankableShow>(
       score: score + seedBoost,
       reasons,
       order,
+      maxOverlap: 0,
       genreSet: new Set(show.genreIds ?? []),
       genreList: show.genreIds ?? [],
     };
@@ -180,21 +184,26 @@ export function rankHomeShows<T extends HomeRankableShow>(
 
   type ScoredEntry = (typeof scored)[number];
   const selected: ScoredEntry[] = [];
-  const remaining = [...scored];
+  const remaining = scored;
   const diversityStrength = options.diversityStrength ?? 0.16;
 
-  while (remaining.length > 0) {
+  const limit = options.limit ?? remaining.length;
+  while (remaining.length > 0 && selected.length < limit) {
+    const lastPick = selected[selected.length - 1];
     let bestIndex = 0;
     let bestScore = Number.NEGATIVE_INFINITY;
     let bestOrder = Number.POSITIVE_INFINITY;
     for (let index = 0; index < remaining.length; index += 1) {
       const candidate = remaining[index];
-      let overlapPenalty = 0;
-      for (const picked of selected) {
-        const overlap = genreOverlap(candidate.genreSet, picked.genreList);
-        if (overlap > overlapPenalty) overlapPenalty = overlap;
+      // Only the latest pick can increase this candidate's maximum.
+      // Comparing with the entire prefix again made a full ranking cubic.
+      if (lastPick && diversityStrength !== 0) {
+        candidate.maxOverlap = Math.max(
+          candidate.maxOverlap,
+          genreOverlap(candidate.genreSet, lastPick.genreList),
+        );
       }
-      const diversifiedScore = candidate.score - overlapPenalty * diversityStrength;
+      const diversifiedScore = candidate.score - candidate.maxOverlap * diversityStrength;
       // Exact ties fall back to original score order so removal order below
       // can never change the output.
       if (

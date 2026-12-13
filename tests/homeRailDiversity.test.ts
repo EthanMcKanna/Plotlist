@@ -493,6 +493,7 @@ describe("home rail diversity", () => {
 
   it("keeps looking for explicit current heat when earlier current picks are previewed", () => {
     const picked = buildHeatRailCandidates({
+      now: "2026-05-30T12:00:00.000Z",
       trending: [
         catalogItem("live-1", { title: "Live One", tmdbPopularity: 180 }),
         catalogItem("live-2", { title: "Live Two", tmdbPopularity: 160 }),

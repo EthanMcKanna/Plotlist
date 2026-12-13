@@ -10,7 +10,6 @@ import {
 import {
   AppState,
   Platform,
-  Pressable,
   RefreshControl,
   StyleSheet,
   Text,
@@ -29,6 +28,7 @@ import { useAccent } from "../../lib/appearanceStore";
 import { notifyError } from "../../lib/dialogs";
 import { guardedPush } from "../../lib/navigation";
 import { queryDataUpdatedAt, useAction, useQuery } from "../../lib/plotlist/react";
+import { seedShowPreview } from "../../lib/showPreview";
 import { queryClient } from "../../lib/queryClient";
 import { getUpNextQueryArgs } from "../../lib/upNextQueryArgs";
 import { api } from "../../lib/plotlist/api";
@@ -773,6 +773,7 @@ export function HomeSurface({
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
       const knownId = catalog._id ?? catalog.showId;
       if (knownId) {
+        seedShowPreview(knownId, catalog);
         guardedPush({ pathname: "/show/[id]", params: { id: knownId } });
         return;
       }
@@ -794,6 +795,7 @@ export function HomeSurface({
           tmdbVoteAverage: catalog.tmdbVoteAverage,
           tmdbVoteCount: catalog.tmdbVoteCount,
         });
+        seedShowPreview(nextShowId, catalog);
         guardedPush(`/show/${nextShowId}`);
       } catch (error) {
         notifyError("Could not add show", String(error));
@@ -818,9 +820,12 @@ export function HomeSurface({
       return items.map((item) => {
         const catalog = data.getCatalogForKey(item.key);
         const knownId = catalog?._id ?? catalog?.showId;
-        return knownId
-          ? { ...item, href: `/show/${knownId}` as Href }
-          : item;
+        if (!knownId || !catalog) return item;
+        return {
+          ...item,
+          href: `/show/${knownId}` as Href,
+          onLinkPress: () => seedShowPreview(knownId, catalog),
+        };
       });
     },
     [data.getCatalogForKey],

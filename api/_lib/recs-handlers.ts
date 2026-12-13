@@ -262,15 +262,24 @@ export async function getPersonalizedRecommendationsV2(
 
   const pool = await rankPersonalizedCandidates(profile, limit);
   if (!pool) return null;
-  const { ranked, showsById, facetsById } = pool;
+  const { ranked, facetsById } = pool;
   const reasons = await buildReasons(
     ranked.map((item) => ({ showId: item.showId, reasons: item.reasons })),
     profile,
     facetsById,
   );
 
-  return ranked.map((item, index) => {
-    const doc = toShowDoc(showsById.get(item.showId))!;
+  return personalizedItems(pool, reasons);
+}
+
+type RankedPool = Awaited<ReturnType<typeof rankPersonalizedCandidates>>;
+
+function personalizedItems(
+  pool: NonNullable<RankedPool>,
+  reasons?: Map<string, string>,
+): PersonalizedItem[] {
+  return pool.ranked.map((item, index) => {
+    const doc = toShowDoc(pool.showsById.get(item.showId))!;
     return {
       _id: item.showId,
       show: {
@@ -281,16 +290,40 @@ export async function getPersonalizedRecommendationsV2(
       rank: index + 1,
       score: Number(item.finalScore.toFixed(4)),
       homeReasons: item.reasons,
-      reason: reasons.get(item.showId) ?? null,
+      reason: reasons?.get(item.showId) ?? null,
     };
   });
 }
 
 // ── Home rails ──────────────────────────────────────────────────────────────
 
-async function facetRailItems(facetKey: string, limit: number, excludeIds: Set<string>) {
+// The home endpoint over-fetches up to 200 candidates per facet for
+// deduplication. Keep descriptions and search text out of those reads.
+// Facet detail and smart-list endpoints still serve complete show docs.
+const homeFacetColumns = {
+  id: shows.id,
+  externalSource: shows.externalSource,
+  externalId: shows.externalId,
+  title: shows.title,
+  year: shows.year,
+  posterUrl: shows.posterUrl,
+  backdropUrl: shows.backdropUrl,
+  genreIds: shows.genreIds,
+  tmdbPopularity: shows.tmdbPopularity,
+  tmdbVoteAverage: shows.tmdbVoteAverage,
+  tmdbVoteCount: shows.tmdbVoteCount,
+  updatedAt: shows.updatedAt,
+  createdAt: shows.createdAt,
+};
+
+async function facetRailItems(
+  facetKey: string,
+  limit: number,
+  excludeIds: Set<string>,
+  homeOnly = false,
+) {
   const rows = await db
-    .select({ show: shows, facetScore: showFacets.score })
+    .select({ show: homeOnly ? homeFacetColumns : shows, facetScore: showFacets.score })
     .from(showFacets)
     .innerJoin(shows, eq(shows.id, showFacets.showId))
     .where(eq(showFacets.facetKey, facetKey))
@@ -308,7 +341,7 @@ async function facetRailItems(facetKey: string, limit: number, excludeIds: Set<s
     .sort((left, right) => right.blended - left.blended)
     .slice(0, limit)
     .map((entry, index) => {
-      const doc = toShowDoc(entry.row.show)!;
+      const doc = { ...entry.row.show, _id: entry.row.show.id, _creationTime: entry.row.show.createdAt };
       return {
         _id: entry.row.show.id,
         show: { ...doc, homeScore: Number(entry.blended.toFixed(4)), homeReasons: ["taste"] },
@@ -319,18 +352,45 @@ async function facetRailItems(facetKey: string, limit: number, excludeIds: Set<s
     });
 }
 
-// Facet rails ("Because you're into X") only. The For You rail is served by
-// embeddings:getPersonalizedRecommendations, and every client build that
-// calls this RPC has dropped non-facet rails from it, so it is no longer
-// returned here.
+// Home never renders reason attribution. Rank once for both sections and
+// reuse the prefix the facet rails historically deduped against. Greedy
+// ranking is prefix-stable for the same vector neighborhood.
+export async function getHomeRecommendationsV2(
+  userId: string | null | undefined,
+  limit: number,
+  limitPerRail?: number,
+) {
+  const profile = userId ? await getTasteProfile(userId) : null;
+  if (!profile) return null;
+
+  const pool = rankPersonalizedCandidates(profile, limit);
+  const [ranked, rails] = await Promise.all([
+    pool,
+    limitPerRail
+      ? buildFacetRails(profile, limitPerRail, pool).catch((error) => {
+          console.warn("[recs] facet rails unavailable", error);
+          return null;
+        })
+      : null,
+  ]);
+  return { forYou: ranked ? personalizedItems(ranked) : null, rails };
+}
+
+// The standalone endpoint remains available to older clients.
 export async function getHomeRecommendationRailsV2(
   userId: string | null | undefined,
   limitPerRail: number,
 ) {
-  if (!userId) return null;
-  const profile = await getTasteProfile(userId);
+  const profile = userId ? await getTasteProfile(userId) : null;
   if (!profile) return null;
+  return buildFacetRails(profile, limitPerRail, rankPersonalizedCandidates(profile, limitPerRail));
+}
 
+async function buildFacetRails(
+  profile: TasteProfile,
+  limitPerRail: number,
+  rankedPool: Promise<RankedPool>,
+) {
   const rails: Array<{ key: string; title: string; items: unknown[] }> = [];
   const usedShowIds = new Set<string>([...profile.seenShowIds, ...profile.negativeShowIds]);
 
@@ -346,10 +406,10 @@ export async function getHomeRecommendationRailsV2(
       Boolean(entry.def),
     );
   const [forYouPool, ...facetItems] = await Promise.all([
-    rankPersonalizedCandidates(profile, limitPerRail),
-    ...facetDefs.map((entry) => facetRailItems(entry.key, limitPerRail * 2, usedShowIds)),
+    rankedPool,
+    ...facetDefs.map((entry) => facetRailItems(entry.key, limitPerRail * 2, usedShowIds, true)),
   ]);
-  forYouPool?.ranked.forEach((item) => usedShowIds.add(item.showId));
+  forYouPool?.ranked.slice(0, limitPerRail).forEach((item) => usedShowIds.add(item.showId));
 
   for (const [index, entry] of facetDefs.entries()) {
     if (rails.length >= 3) break;

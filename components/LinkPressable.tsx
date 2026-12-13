@@ -5,6 +5,8 @@ import type { GestureResponderEvent } from "react-native";
 import { guardedPush } from "../lib/navigation";
 import { acquireNavigationLock } from "../lib/navigationLock";
 
+const webRestState = { pressed: false, hovered: false };
+
 type LinkPressableProps = Omit<PressableProps, "onPress"> & {
   href: Href;
   // Runs before navigation on both platforms (analytics, closing UI, …).
@@ -76,7 +78,7 @@ export function LinkPressable({
         //    to a plain object here (function styles use the rest state).
         style={
           typeof style === "function"
-            ? StyleSheet.flatten(style({ pressed: false, hovered: false }))
+            ? StyleSheet.flatten(style(webRestState))
             : StyleSheet.flatten(style)
         }
         // 2. onPress must live on the CHILD: the slot composes the child's

@@ -31,6 +31,7 @@ const CACHEABLE_RPCS: Record<RpcCacheKind, Record<string, number>> = {
   },
   action: {
     "shows:getHomeCatalog": 300,
+    "shows:getSearchDiscover": 300,
     "shows:getTmdbList": 300,
     "shows:getExtendedDetails": 600,
     "shows:getSeasonDetails": 600,
@@ -110,6 +111,12 @@ export async function writeRpcEdgeCache(
 ) {
   const cache = getDefaultCache();
   if (!cache) return;
+  // Serve any available rails on a partial upstream failure, but let
+  // the next request try the missing categories again.
+  if (name === "shows:getSearchDiscover") {
+    const sections = (args as { sections?: unknown[] })?.sections;
+    if (!Array.isArray(sections) || Object.keys(result ?? {}).length !== sections.length) return;
+  }
   try {
     await cache.put(
       cacheKeyRequest(kind, name, args),
