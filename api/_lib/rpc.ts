@@ -234,6 +234,7 @@ import {
 import { isEpisodeVerified } from "../../lib/episodeProgressState";
 import {
   computeShowProgressFacts,
+  computeWatchTierFacts,
   isWatchTierStatus,
   listReleasedEpisodes,
   readLastAiredEpisode,
@@ -786,7 +787,32 @@ function parseJsonField(raw: string | null) {
   }
 }
 
-function slimDetailPayloadFromFields(row: SlimTmdbDetailFieldsRow): unknown {
+// Library and Continue reads span many shows. Only three fields from each
+// season participate in progress, even when TMDB includes multi-KB synopses.
+const progressDetailFields = {
+  detailExternalId: slimTmdbDetailFields.detailExternalId,
+  detailStatus: slimTmdbDetailFields.detailStatus,
+  detailLastEpisodeJson: slimTmdbDetailFields.detailLastEpisodeJson,
+  detailSeasonsJson: sql<string | null>`(
+    select json_group_array(json_object(
+      'seasonNumber', coalesce(json_extract(s.value, '$.seasonNumber'), json_extract(s.value, '$.season_number')),
+      'episodeCount', coalesce(json_extract(s.value, '$.episodeCount'), json_extract(s.value, '$.episode_count')),
+      'airDate', coalesce(json_extract(s.value, '$.airDate'), json_extract(s.value, '$.air_date'))
+    ))
+    from json_each(${tmdbDetailsCache.payload}, '$.seasons') s
+    where s.type = 'object'
+  )`.as("detail_seasons_json"),
+};
+
+const showDetailJoin = and(
+  eq(tmdbDetailsCache.externalSource, shows.externalSource),
+  eq(tmdbDetailsCache.externalId, shows.externalId),
+);
+
+function slimDetailPayloadFromFields(
+  row: Pick<SlimTmdbDetailFieldsRow,
+    "detailExternalId" | "detailStatus" | "detailSeasonsJson" | "detailLastEpisodeJson">,
+): unknown {
   if (!row.detailExternalId) return undefined;
   return {
     status: row.detailStatus ?? undefined,
@@ -795,25 +821,15 @@ function slimDetailPayloadFromFields(row: SlimTmdbDetailFieldsRow): unknown {
   };
 }
 
-// Shows joined to the slim projection of their cached TMDB details in one
-// statement — the continue loader and the mark path both build on it.
-function selectShowsWithSlimDetails() {
-  return db
-    .select({ show: shows, ...slimTmdbDetailFields })
-    .from(shows)
-    .leftJoin(
-      tmdbDetailsCache,
-      and(
-        eq(tmdbDetailsCache.externalSource, shows.externalSource),
-        eq(tmdbDetailsCache.externalId, shows.externalId),
-      ),
-    );
-}
-
 // The one-row statement behind loadShowMetadataContext, exposed so write
 // paths can ride it inside a db.batch alongside their own reads.
 function selectShowMetadataContextRows(showId: string) {
-  return selectShowsWithSlimDetails().where(eq(shows.id, showId)).limit(1);
+  return db
+    .select({ show: shows, ...slimTmdbDetailFields })
+    .from(shows)
+    .leftJoin(tmdbDetailsCache, showDetailJoin)
+    .where(eq(shows.id, showId))
+    .limit(1);
 }
 
 function showMetadataContextFromRows(
@@ -1442,11 +1458,42 @@ const WATCH_STATUS_RECONCILE_WRITE_CAP = 25;
 
 type WatchStateRowLike = ReconcilableWatchState & Record<string, unknown>;
 
-// Loads slim details + progress for the reconcilable subset of `rows` in one
-// batch, returns every input row (in order) carrying its reconciled status,
-// and defers a write-back of the divergences that keeps each row's original
-// updatedAt (a corrected label is not user activity and must not float the
-// show up "recently updated" orderings).
+// A read may finish after a user pauses or drops a show. Compare the
+// original status AND activity timestamp so a late correction cannot undo
+// their action or bump the row in recency order. Includes legacy completed.
+function statusCorrection(id: string, from: string, to: WatchStatus, updatedAt: number) {
+  return db
+    .update(watchStates)
+    .set({ status: to })
+    .where(and(
+      eq(watchStates.id, id),
+      eq(watchStates.updatedAt, updatedAt),
+      sql`${watchStates.status} = ${from}`,
+    ));
+}
+
+// An indexed backwards seek per show replaces a transfer of the viewer's
+// full episode history. The frontier is the furthest episode in series
+// order, independent of timestamps, rewatches and earlier gaps.
+function selectTierFacts(userId: string, ids: string[]) {
+  return db
+    .select({
+      id: shows.id,
+      source: shows.externalSource,
+      ...progressDetailFields,
+      latest: sql<string | null>`(
+        select json_array(${episodeProgress.seasonNumber}, ${episodeProgress.episodeNumber})
+        from ${episodeProgress}
+        where ${episodeProgress.userId} = ${userId} and ${episodeProgress.showId} = ${shows.id}
+        order by ${episodeProgress.seasonNumber} desc, ${episodeProgress.episodeNumber} desc
+        limit 1
+      )`.as("latest_position"),
+    })
+    .from(shows)
+    .leftJoin(tmdbDetailsCache, showDetailJoin)
+    .where(inArray(shows.id, ids));
+}
+
 async function readReconciledWatchStatuses<Row extends WatchStateRowLike>(
   userId: string,
   rows: Row[],
@@ -1456,59 +1503,27 @@ async function readReconciledWatchStatuses<Row extends WatchStateRowLike>(
     return { rows, changes: [] };
   }
   const showIds = Array.from(new Set(candidates.map((row) => row.showId)));
-  const showStatements = chunkForSqlParams(showIds, 1).map((chunk) =>
-    selectShowsWithSlimDetails().where(inArray(shows.id, chunk)),
-  );
-  // One parameter is the user id.
-  const progressStatements = chunkForSqlParams(showIds, 1, 88).map((chunk) =>
-    db
-      .select({
-        showId: episodeProgress.showId,
-        seasonNumber: episodeProgress.seasonNumber,
-        episodeNumber: episodeProgress.episodeNumber,
-      })
-      .from(episodeProgress)
-      .where(and(eq(episodeProgress.userId, userId), inArray(episodeProgress.showId, chunk))),
-  );
-  const statements = [...showStatements, ...progressStatements];
-  const results = (await db.batch(
+  const statements = chunkForSqlParams(showIds, 1, 89).map((chunk) => selectTierFacts(userId, chunk));
+  const results = await db.batch(
     statements as [(typeof statements)[number], ...(typeof statements)[number][]],
-  )) as unknown[][];
-  const showRows = results.slice(0, showStatements.length).flat() as Awaited<
-    ReturnType<(typeof showStatements)[number]["execute"]>
-  >[number][];
-  const progressRows = results.slice(showStatements.length).flat() as Awaited<
-    ReturnType<(typeof progressStatements)[number]["execute"]>
-  >[number][];
-
-  const contextByShowId = new Map<string, ShowMetadataContext>();
-  for (const row of showRows) {
-    contextByShowId.set(row.show.id, showMetadataContextFromRows([row]));
-  }
-  const progressByShowId = new Map<string, Array<{ seasonNumber: number; episodeNumber: number }>>();
-  for (const entry of progressRows) {
-    const existing = progressByShowId.get(entry.showId) ?? [];
-    existing.push({ seasonNumber: entry.seasonNumber, episodeNumber: entry.episodeNumber });
-    progressByShowId.set(entry.showId, existing);
-  }
-
-  const candidateIds = new Set(candidates.map((row) => row.id));
+  );
+  const byId = new Map(results.flat().map((row) => [row.id, row]));
   const plan = planWatchStatusReconciliation(rows, (row) => {
-    if (!candidateIds.has(row.id)) return null;
-    const context = contextByShowId.get(row.showId);
-    if (!context) return null;
-    return computeShowProgressFactsFromContext(context, progressByShowId.get(row.showId) ?? []);
+    const show = byId.get(row.showId);
+    if (!show) return null;
+    const payload = show.source === "tmdb" ? slimDetailPayloadFromFields(show) : undefined;
+    const latest = parseJsonField(show.latest) as [number, number] | undefined;
+    return computeWatchTierFacts({
+      seasons: readSeasonSummaries(payload),
+      isEnded: isShowEnded(payload),
+      lastAiredEpisode: readLastAiredEpisode(payload),
+    }, latest ? { seasonNumber: latest[0], episodeNumber: latest[1] } : null);
   });
 
   if (plan.changes.length > 0) {
     const writeBackStatements = plan.changes
       .slice(0, WATCH_STATUS_RECONCILE_WRITE_CAP)
-      .map((change) =>
-        db
-          .update(watchStates)
-          .set({ status: change.to, updatedAt: change.updatedAt })
-          .where(eq(watchStates.id, change.id)),
-      );
+      .map((change) => statusCorrection(change.id, change.from, change.to, change.updatedAt));
     deferBackgroundWork(
       db.batch(
         writeBackStatements as [
@@ -1560,7 +1575,7 @@ async function getWatchStateShowPreviews(userId: string, status: "watching" | "w
 }
 
 async function getUserLibraryCounts(userId: string) {
-  const [watchStateRows, reviewCountRows, listCountRows, recentTierRows] = await Promise.all([
+  const [watchStateRows, reviewCountRows, listCountRows, recentTierRows] = await db.batch([
     db
       .select({ status: watchStates.status, value: count() })
       .from(watchStates)
@@ -4343,7 +4358,7 @@ function watchStatusFilterValues(status: string) {
 async function detailedWatchStates(userId: string, args: any, publicOnly = false) {
   const status = typeof args?.status === "string" ? args.status : undefined;
   const sortBy = parseLibrarySort(args?.sortBy);
-  const filterValues = status ? watchStatusFilterValues(status) : null;
+  const filterValues = publicOnly ? ["watchlist"] : status ? watchStatusFilterValues(status) : null;
   // A filter on the auto-managed tier is answered from the whole tier so the
   // read-side reconciliation can move rows between tier statuses before the
   // filter applies; otherwise a show stored caught_up with a fresh episode
@@ -4358,30 +4373,63 @@ async function detailedWatchStates(userId: string, args: any, publicOnly = false
     filterValues && reconcileTier
       ? Array.from(new Set([...filterValues, ...WATCH_STATUS_RECONCILABLE_VALUES]))
       : filterValues;
-  const storedRows = await db
-    .select()
-    .from(watchStates)
-    .where(
-      queryValues
-        ? and(eq(watchStates.userId, userId), inArray(watchStates.status, queryValues as any))
-        : eq(watchStates.userId, userId),
-    )
-    .orderBy(desc(watchStates.updatedAt));
-  const { rows: reconciledRows } = reconcileTier
-    ? await readReconciledWatchStatuses(userId, storedRows)
-    : { rows: storedRows };
-  const rows = reconciledRows.filter((row) => {
-    if (publicOnly) return row.status === "watchlist";
-    return !filterValues || filterValues.includes(row.status);
-  });
-  const showRows = await getShowRowsByIdsChunked(rows.map((row) => row.showId));
-  const byShow = new Map(showRows.map((show) => [show.id, showToDoc(show)] as const));
-  // Sort before paginating so title / year orders hold across page boundaries.
-  const entries = sortLibraryEntries(
-    rows.map((row) => ({ state: toDoc(row), show: byShow.get(row.showId) ?? null })),
+  const condition = and(
+    eq(watchStates.userId, userId),
+    queryValues ? inArray(watchStates.status, queryValues as WatchStatus[]) : undefined,
+  );
+  const byDate = desc(watchStates.updatedAt);
+  // A–Z and release year need sort keys across the library, never the
+  // overviews and art for every off-screen show. Keep localeCompare's
+  // accent/case handling and the existing recency tie-break on the worker.
+  const read = async (limit: number | null) => {
+    if (sortBy !== "date") {
+      return db
+        .select({ state: watchStates, show: { title: shows.title, year: shows.year } })
+        .from(watchStates)
+        .leftJoin(shows, eq(watchStates.showId, shows.id))
+        .where(condition)
+        .orderBy(byDate);
+    }
+    const query = db.select().from(watchStates).where(condition).orderBy(byDate);
+    const states = await (limit === null ? query : query.limit(limit));
+    return states.map((state) => ({ state, show: null }));
+  };
+
+  // Only a managed status filter can change membership after reconciliation.
+  // In that case apply it to the full tier before deriving page boundaries.
+  const filterAfter = reconcileTier && filterValues !== null;
+  const entries = sortBy === "date" && !filterAfter
+    ? await readPageWindow(args, read)
+    : await read(null);
+  const states = entries.map((entry) => entry.state);
+  if (filterAfter) {
+    const { rows } = await readReconciledWatchStatuses(userId, states);
+    entries.forEach((entry, index) => {
+      entry.state = rows[index];
+    });
+  }
+  const sorted = sortLibraryEntries(
+    filterAfter ? entries.filter(({ state }) => filterValues.includes(state.status)) : entries,
     sortBy,
   );
-  return pageRows(entries, args);
+  // For unfiltered pages only the visible rows need corrections, but keep
+  // the same library-wide cap as the filter counts, even on later pages.
+  const eligible = reconcileTier && !filterAfter
+    ? new Set(selectWatchStatesToReconcile(states, WATCH_STATUS_RECONCILE_CAP).map((row) => row.id))
+    : null;
+  return pageRowsBuilt(sorted, args, async (page) => {
+    const toReconcile = page.map(({ state }) => state).filter((row) => eligible?.has(row.id));
+    const [showRows, corrected] = await Promise.all([
+      getShowRowsByIdsChunked(page.map(({ state }) => state.showId)),
+      readReconciledWatchStatuses(userId, toReconcile),
+    ]);
+    const byId = new Map(showRows.map((show) => [show.id, showToDoc(show)]));
+    const byState = new Map(corrected.rows.map((row) => [row.id, row]));
+    return page.map(({ state }) => ({
+      state: toDoc(byState.get(state.id) ?? state),
+      show: byId.get(state.showId) ?? null,
+    }));
+  });
 }
 
 // Aggregate rating summary: count/average plus a 5-bucket distribution
@@ -4889,7 +4937,20 @@ async function deleteReportedContent(targetType: string, targetId: string) {
 // The slice of a show row the continue cards render (title, art, identity).
 // Overviews, search text and popularity stats never reach the rail, and ten
 // of them per payload were most of its bytes.
-function toContinueShowDoc(show: typeof shows.$inferSelect) {
+const continueShowFields = {
+  id: shows.id,
+  externalSource: shows.externalSource,
+  externalId: shows.externalId,
+  title: shows.title,
+  year: shows.year,
+  posterUrl: shows.posterUrl,
+  backdropUrl: shows.backdropUrl,
+  genreIds: shows.genreIds,
+};
+
+type ContinueShow = Pick<typeof shows.$inferSelect, keyof typeof continueShowFields>;
+
+function toContinueShowDoc(show: ContinueShow) {
   return {
     _id: show.id,
     id: show.id,
@@ -4996,7 +5057,11 @@ async function loadContinueCandidates(
   const lookbackStartTs =
     todayStartTs - (CONTINUE_RELEASE_LOOKBACK_DAYS + 1) * CONTINUE_DAY_MS;
   const showStatements = showChunks.map((chunk) =>
-    selectShowsWithSlimDetails().where(inArray(shows.id, chunk)),
+    db
+      .select({ show: continueShowFields, ...progressDetailFields })
+      .from(shows)
+      .leftJoin(tmdbDetailsCache, showDetailJoin)
+      .where(inArray(shows.id, chunk)),
   );
   const progressStatements = scopedChunks.map((chunk) =>
     db
@@ -5040,7 +5105,7 @@ async function loadContinueCandidates(
   >(progressStatements.length);
   const releaseRows = take<typeof releaseEvents.$inferSelect>(releaseStatements.length);
 
-  const showById = new Map<string, typeof shows.$inferSelect>();
+  const showById = new Map<string, ContinueShow>();
   const detailsByShowId = new Map<string, unknown>();
   for (const row of showRows) {
     showById.set(row.show.id, row.show);
@@ -5069,7 +5134,7 @@ async function loadContinueCandidates(
     progressByShow.set(entry.showId, existing);
   }
 
-  const statusWriteBacks: Array<{ id: string; status: WatchStatus; updatedAt: number }> = [];
+  const statusWriteBacks: ReturnType<typeof statusCorrection>[] = [];
   const candidates: ContinueCandidate[] = [];
   for (const row of rows) {
     const show = showById.get(row.showId);
@@ -5088,8 +5153,8 @@ async function loadContinueCandidates(
       releasedSince,
       now,
     });
-    if (core.statusChanged) {
-      statusWriteBacks.push({ id: row.id, status: core.status, updatedAt: row.updatedAt });
+    if (core.statusChanged && statusWriteBacks.length < WATCH_STATUS_RECONCILE_WRITE_CAP) {
+      statusWriteBacks.push(statusCorrection(row.id, row.status, core.status, row.updatedAt));
     }
     candidates.push({
       ...core,
@@ -5103,20 +5168,9 @@ async function loadContinueCandidates(
     // Bounded and best-effort: the read already computed the truth, the
     // write-back just persists it for the next surface that trusts the row.
     // One batch, off the response path.
-    const writeBackStatements = statusWriteBacks
-      .slice(0, 25)
-      .map((write) =>
-        db
-          .update(watchStates)
-          .set({ status: write.status, updatedAt: write.updatedAt })
-          .where(eq(watchStates.id, write.id)),
-      );
     deferBackgroundWork(
       db.batch(
-        writeBackStatements as [
-          (typeof writeBackStatements)[number],
-          ...(typeof writeBackStatements)[number][],
-        ],
+        statusWriteBacks as [ReturnType<typeof statusCorrection>, ...ReturnType<typeof statusCorrection>[]],
       ),
       "watch status reconciliation",
     );
@@ -5798,9 +5852,10 @@ export const queryHandlers: Record<string, RpcHandler> = {
 
     // Returning: caught-up shows waiting on new episodes, plus not-yet-started
     // shows whose premiere is scheduled. Dated entries lead, soonest first.
+    const readySet = new Set(ready);
     const returningPool = active.filter(
       (candidate) =>
-        !ready.includes(candidate) &&
+        !readySet.has(candidate) &&
         (candidate.status === "caught_up" ||
           (candidate.status === "watching" && isUpcomingNow(candidate))),
     );

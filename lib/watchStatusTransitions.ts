@@ -89,6 +89,9 @@ export type ShowProgressFacts = {
   releasedCount: number;
 };
 
+// A status-only read never needs to enumerate gaps behind the latest watch.
+export type WatchTierFacts = Omit<ShowProgressFacts, "gapEpisodes">;
+
 /**
  * The watch tier the facts support. Frontier-based on purpose: skipped
  * earlier episodes (gaps) don't hold a show out of caught_up/finished — they
@@ -96,7 +99,7 @@ export type ShowProgressFacts = {
  * With no usable release metadata (releasedCount 0) we can't judge, so the
  * conservative answer is "watching".
  */
-export function resolveWatchTier(facts: ShowProgressFacts): WatchTierStatus {
+export function resolveWatchTier(facts: WatchTierFacts): WatchTierStatus {
   if (
     facts.hasReleasedAfterFrontier ||
     !facts.hasWatchedAny ||
@@ -200,7 +203,7 @@ export function reconcileWatchStatus({
   facts,
 }: {
   currentStatus: LegacyWatchStatus | null;
-  facts: ShowProgressFacts;
+  facts: WatchTierFacts;
 }): WatchStatus | null {
   if (!currentStatus) return null;
   if (currentStatus === "watchlist" || currentStatus === "paused" || currentStatus === "dropped") {
@@ -261,16 +264,14 @@ export function readLastAiredEpisode(payload: unknown): EpisodePosition | null {
 // every known episode; airing shows count everything up to and including
 // last_episode_to_air. An airing show with no last-aired pointer has released
 // nothing. Specials (season 0) and announced-but-empty seasons never count.
-export function listReleasedEpisodes({
-  seasons,
-  isEnded,
-  lastAiredEpisode,
-}: {
+type ReleaseMetadata = {
   seasons: ReadonlyArray<Partial<EpisodeSeasonSummary>> | null | undefined;
   isEnded: boolean;
   lastAiredEpisode: EpisodePosition | null;
-}): EpisodePosition[] {
-  const released: EpisodePosition[] = [];
+};
+
+function releasedSeasons({ seasons, isEnded, lastAiredEpisode }: ReleaseMetadata) {
+  const released: Array<{ seasonNumber: number; releasedCount: number }> = [];
   for (const season of normalizeEpisodeSeasonSummaries(seasons)) {
     let releasedCount = 0;
     if (isEnded) {
@@ -284,8 +285,40 @@ export function listReleasedEpisodes({
         releasedCount = Math.min(season.episodeCount, lastAiredEpisode.episodeNumber);
       }
     }
+    if (releasedCount > 0) {
+      released.push({ seasonNumber: season.seasonNumber, releasedCount });
+    }
+  }
+  return released;
+}
+
+// The latest watched position determines the tier, even for a viewer who
+// skipped earlier episodes. Only Continue and the guide need the full gaps.
+export function computeWatchTierFacts(
+  metadata: ReleaseMetadata,
+  latestWatched: EpisodePosition | null,
+): WatchTierFacts {
+  const seasons = releasedSeasons(metadata);
+  const last = seasons[seasons.length - 1];
+  return {
+    hasWatchedAny: latestWatched !== null,
+    hasReleasedAfterFrontier: !!last && (
+      !latestWatched ||
+      compareEpisodePositions(
+        { seasonNumber: last.seasonNumber, episodeNumber: last.releasedCount },
+        latestWatched,
+      ) > 0
+    ),
+    isEnded: metadata.isEnded,
+    releasedCount: seasons.reduce((total, season) => total + season.releasedCount, 0),
+  };
+}
+
+export function listReleasedEpisodes(metadata: ReleaseMetadata): EpisodePosition[] {
+  const released: EpisodePosition[] = [];
+  for (const { seasonNumber, releasedCount } of releasedSeasons(metadata)) {
     for (let episodeNumber = 1; episodeNumber <= releasedCount; episodeNumber += 1) {
-      released.push({ seasonNumber: season.seasonNumber, episodeNumber });
+      released.push({ seasonNumber, episodeNumber });
     }
   }
   return released;
