@@ -100,32 +100,24 @@ export function getLatestWatchedEpisode(
   return latest;
 }
 
-function getUniqueWatchedEpisodes(
+// Only the count and the furthest position are needed. Avoid allocating
+// a second history and sorting it on every optimistic episode change.
+function summarizeWatchedEpisodes(
   episodes: ReadonlyArray<Partial<EpisodeProgressEntry>> | null | undefined,
 ) {
   const seen = new Set<string>();
-  const unique: EpisodePosition[] = [];
-
+  let latestWatched: EpisodePosition | null = null;
   for (const episode of episodes ?? []) {
-    if (
-      !isPositiveInteger(episode?.seasonNumber) ||
-      !isPositiveInteger(episode.episodeNumber)
-    ) {
+    if (!isPositiveInteger(episode?.seasonNumber) || !isPositiveInteger(episode.episodeNumber)) {
       continue;
     }
-
-    const key = `${episode.seasonNumber}:${episode.episodeNumber}`;
-    if (seen.has(key)) {
-      continue;
+    const { seasonNumber, episodeNumber } = episode;
+    seen.add(`${seasonNumber}:${episodeNumber}`);
+    if (!latestWatched || compareEpisodePositions({ seasonNumber, episodeNumber }, latestWatched) > 0) {
+      latestWatched = { seasonNumber, episodeNumber };
     }
-    seen.add(key);
-    unique.push({
-      seasonNumber: episode.seasonNumber,
-      episodeNumber: episode.episodeNumber,
-    });
   }
-
-  return unique.sort(compareEpisodePositions);
+  return { totalWatched: seen.size, latestWatched };
 }
 
 function getInitialEpisode(seasons: EpisodeSeasonSummary[]): EpisodePosition {
@@ -220,8 +212,7 @@ export function getEpisodeProgressState({
   seasons: ReadonlyArray<Partial<EpisodeSeasonSummary>> | null | undefined;
 }): EpisodeProgressState {
   const normalizedSeasons = normalizeEpisodeSeasonSummaries(seasons);
-  const uniqueWatchedEpisodes = getUniqueWatchedEpisodes(watchedEpisodes);
-  const latestWatched = uniqueWatchedEpisodes.at(-1) ?? null;
+  const { totalWatched, latestWatched } = summarizeWatchedEpisodes(watchedEpisodes);
   const nextEpisode = getNextEpisodeAfter(latestWatched, normalizedSeasons);
   const totalEpisodes = normalizedSeasons.reduce(
     (sum, season) => sum + season.episodeCount,
@@ -229,7 +220,7 @@ export function getEpisodeProgressState({
   );
 
   return {
-    totalWatched: uniqueWatchedEpisodes.length,
+    totalWatched,
     totalEpisodes,
     latestWatched,
     nextEpisode,

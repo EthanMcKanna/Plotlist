@@ -20,7 +20,7 @@ import {
 } from "../../lib/watchInsights";
 import { deferBackgroundWork } from "./background";
 import { db } from "./db";
-import { readSeasonCacheEntries, seasonCacheKey } from "./season-cache";
+import { readSeasonRuntimes, seasonCacheKey } from "./season-cache";
 import { chunkForSqlParams } from "./sql-dialect";
 
 // Upper bound on distinct (show, season) runtime lookups per request; the
@@ -32,7 +32,16 @@ const MAX_SEASON_RUNTIME_LOOKUPS = 400;
 async function getShowRowsChunked(showIds: string[]) {
   const chunks = chunkForSqlParams(Array.from(new Set(showIds)), 1, 80);
   const results = await Promise.all(
-    chunks.map((chunk) => db.select().from(shows).where(inArray(shows.id, chunk))),
+    chunks.map((chunk) =>
+      db.select({
+        id: shows.id,
+        title: shows.title,
+        posterUrl: shows.posterUrl,
+        genreIds: shows.genreIds,
+        externalSource: shows.externalSource,
+        externalId: shows.externalId,
+      }).from(shows).where(inArray(shows.id, chunk)),
+    ),
   );
   return results.flat();
 }
@@ -87,17 +96,21 @@ export function slimRuntimePayload(episodeRunTime: unknown, episodeRunTimeRaw: u
 async function loadWatchInsightsInputs(
   userId: string,
 ): Promise<Omit<BuildWatchInsightsInput, "now" | "utcOffsetMinutes">> {
-  const [episodeRows, stateRows, reviewRows] = await Promise.all([
+  // Batch responses are keyed objects. Group by season to avoid repeating
+  // every key and show ID on a large history. Retain the canonical progress
+  // ID and timestamp for each entry, including backdated watches.
+  const [seasonRows, stateRows, reviewRows] = await db.batch([
     db
       .select({
-        id: episodeProgress.id,
         showId: episodeProgress.showId,
         seasonNumber: episodeProgress.seasonNumber,
-        episodeNumber: episodeProgress.episodeNumber,
-        watchedAt: episodeProgress.watchedAt,
+        episodes: sql<string>`json_group_array(json_array(
+          ${episodeProgress.id}, ${episodeProgress.episodeNumber}, ${episodeProgress.watchedAt}
+        ))`.as("episodes"),
       })
       .from(episodeProgress)
-      .where(eq(episodeProgress.userId, userId)),
+      .where(eq(episodeProgress.userId, userId))
+      .groupBy(episodeProgress.showId, episodeProgress.seasonNumber),
     db
       .select({
         showId: watchStates.showId,
@@ -117,8 +130,14 @@ async function loadWatchInsightsInputs(
       .where(eq(reviews.authorId, userId)),
   ]);
 
+  const episodeRows = seasonRows.flatMap(({ showId, seasonNumber, episodes }) => {
+    const values: [string, number, number][] = JSON.parse(episodes);
+    return values.map(([id, episodeNumber, watchedAt]) => ({
+      id, showId, seasonNumber, episodeNumber, watchedAt,
+    }));
+  });
   const showRows = await getShowRowsChunked([
-    ...episodeRows.map((row) => row.showId),
+    ...seasonRows.map((row) => row.showId),
     ...reviewRows.map((row) => row.showId),
   ]);
   const showById = new Map(showRows.map((row) => [row.id, row] as const));
@@ -141,17 +160,13 @@ async function loadWatchInsightsInputs(
   const seasonRequests = Array.from(pairLastWatched.values())
     .sort((left, right) => right.watchedAt - left.watchedAt)
     .slice(0, MAX_SEASON_RUNTIME_LOOKUPS);
-  const seasonEntries = await readSeasonCacheEntries(seasonRequests);
+  const seasonEntries = await readSeasonRuntimes(seasonRequests);
 
   const seasonRuntimes: WatchInsightsSeasonRuntimeInput[] = [];
   const coveredExternalIds = new Set<string>();
   for (const request of seasonRequests) {
-    const entry = seasonEntries.get(seasonCacheKey(request.externalId, request.seasonNumber));
-    if (!entry) continue;
-    const episodes = entry.payload.episodes
-      .filter((episode) => episode.runtime !== null)
-      .map((episode) => ({ episodeNumber: episode.episodeNumber, runtime: episode.runtime }));
-    if (episodes.length === 0) continue;
+    const episodes = seasonEntries.get(seasonCacheKey(request.externalId, request.seasonNumber));
+    if (!episodes) continue;
     seasonRuntimes.push({
       externalId: request.externalId,
       seasonNumber: request.seasonNumber,
@@ -164,10 +179,10 @@ async function loadWatchInsightsInputs(
   // couldn't cover.
   const uncoveredExternalIds = Array.from(
     new Set(
-      episodeRows
+      seasonRows
         .map((row) => showById.get(row.showId))
         .filter(
-          (show): show is typeof shows.$inferSelect =>
+          (show): show is (typeof showRows)[number] =>
             Boolean(show) &&
             show!.externalSource === "tmdb" &&
             !coveredExternalIds.has(show!.externalId),
@@ -212,7 +227,7 @@ async function computeInsightsFingerprint(
   // Each table contributes count + max + sum. Count alone misses same-size
   // edits (unmark one episode, backdate-log another); max alone misses edits
   // below the newest row. The sum term makes any single-row change visible.
-  const [episodeAgg, stateAgg, reviewAgg] = await Promise.all([
+  const [episodeAgg, stateAgg, reviewAgg] = await db.batch([
     db
       .select({
         count: sql<number>`count(*)`,

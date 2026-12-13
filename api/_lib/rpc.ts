@@ -7,9 +7,12 @@ import {
   desc,
   eq,
   getTableColumns,
+  gt,
   gte,
   inArray,
   isNull,
+  isNotNull,
+  type SQL,
   lt,
   or,
   sql,
@@ -41,6 +44,7 @@ import {
   showNotificationMutes,
   shows,
   tmdbDetailsCache,
+  tmdbSeasonCache,
   tmdbListCache,
   tmdbSearchCache,
   userTastePreferences,
@@ -231,16 +235,16 @@ import {
   startTraktDeviceAuth,
   startTraktImportJob,
 } from "./trakt-import";
-import { isEpisodeVerified } from "../../lib/episodeProgressState";
+import { getLatestWatchedEpisode, isEpisodeVerified } from "../../lib/episodeProgressState";
 import {
-  computeShowProgressFacts,
+  computeWatchTierFacts,
   isWatchTierStatus,
   listReleasedEpisodes,
   readLastAiredEpisode,
   resolveStatusAfterEpisodeChange,
   resolveWatchTier,
   type LegacyWatchStatus,
-  type ShowProgressFacts,
+  type WatchTierFacts,
   type WatchStatus,
 } from "../../lib/watchStatusTransitions";
 
@@ -733,15 +737,18 @@ async function enrichUpNextEntriesWithSeasonMetadata(
   }
 }
 
+type ShowMetadataRef = Pick<
+  typeof shows.$inferSelect,
+  "id" | "externalSource" | "externalId" | "imdbId" | "posterUrl" | "backdropUrl"
+>;
+
 type ShowMetadataContext = {
-  show: typeof shows.$inferSelect | null;
+  show: ShowMetadataRef | null;
   /** Slim details payload (status / seasons / last-aired); undefined when uncached. */
   detailPayload: unknown;
   /** Cache row id, so a stale row can be refreshed in place without re-reading it. */
   detailCacheId: string | null;
   detailExpiresAt: number | null;
-  /** IMDb id from the cached payload's external_ids, when TMDB has one. */
-  detailImdbId: string | null;
 };
 
 // The details fields the progress engines read, extracted in SQL so a
@@ -749,29 +756,30 @@ type ShowMetadataContext = {
 // explicit SQL alias on purpose: inside `db.batch` D1 returns object rows
 // keyed by column name, so a bare joined `external_id` collides with the
 // show's own `external_id` and shifts every value one slot over.
-const slimTmdbDetailFields = {
+const progressDetailFields = {
   detailExternalId: sql<string | null>`${tmdbDetailsCache.externalId}`.as("detail_external_id"),
-  detailCacheId: sql<string | null>`${tmdbDetailsCache.id}`.as("detail_cache_id"),
-  detailExpiresAt: sql<number | null>`${tmdbDetailsCache.expiresAt}`.as("detail_expires_at"),
-  detailImdbId: sql<string | null>`json_extract(${tmdbDetailsCache.payload}, '$.external_ids.imdb_id')`.as(
-    "detail_imdb_id",
-  ),
   detailStatus: sql<string | null>`json_extract(${tmdbDetailsCache.payload}, '$.status')`.as(
     "detail_status",
-  ),
-  detailSeasonsJson: sql<string | null>`json_extract(${tmdbDetailsCache.payload}, '$.seasons')`.as(
-    "detail_seasons_json",
   ),
   detailLastEpisodeJson: sql<string | null>`coalesce(json_extract(${tmdbDetailsCache.payload}, '$.last_episode_to_air'), json_extract(${tmdbDetailsCache.payload}, '$.lastEpisodeToAir'))`.as(
     "detail_last_episode_json",
   ),
+  // Season synopses can outweigh the entire progress response.
+  detailSeasonsJson: sql<string | null>`(
+    select json_group_array(json_object(
+      'seasonNumber', coalesce(json_extract(s.value, '$.seasonNumber'), json_extract(s.value, '$.season_number')),
+      'episodeCount', coalesce(json_extract(s.value, '$.episodeCount'), json_extract(s.value, '$.episode_count')),
+      'airDate', coalesce(json_extract(s.value, '$.airDate'), json_extract(s.value, '$.air_date'))
+    ))
+    from json_each(${tmdbDetailsCache.payload}, '$.seasons') s
+    where s.type = 'object'
+  )`.as("detail_seasons_json"),
 };
 
 type SlimTmdbDetailFieldsRow = {
   detailExternalId: string | null;
   detailCacheId: string | null;
   detailExpiresAt: number | null;
-  detailImdbId: string | null;
   detailStatus: string | null;
   detailSeasonsJson: string | null;
   detailLastEpisodeJson: string | null;
@@ -786,7 +794,15 @@ function parseJsonField(raw: string | null) {
   }
 }
 
-function slimDetailPayloadFromFields(row: SlimTmdbDetailFieldsRow): unknown {
+const showDetailJoin = and(
+  eq(tmdbDetailsCache.externalSource, shows.externalSource),
+  eq(tmdbDetailsCache.externalId, shows.externalId),
+);
+
+function slimDetailPayloadFromFields(
+  row: Pick<SlimTmdbDetailFieldsRow,
+    "detailExternalId" | "detailStatus" | "detailSeasonsJson" | "detailLastEpisodeJson">,
+): unknown {
   if (!row.detailExternalId) return undefined;
   return {
     status: row.detailStatus ?? undefined,
@@ -795,29 +811,31 @@ function slimDetailPayloadFromFields(row: SlimTmdbDetailFieldsRow): unknown {
   };
 }
 
-// Shows joined to the slim projection of their cached TMDB details in one
-// statement — the continue loader and the mark path both build on it.
-function selectShowsWithSlimDetails() {
-  return db
-    .select({ show: shows, ...slimTmdbDetailFields })
-    .from(shows)
-    .leftJoin(
-      tmdbDetailsCache,
-      and(
-        eq(tmdbDetailsCache.externalSource, shows.externalSource),
-        eq(tmdbDetailsCache.externalId, shows.externalId),
-      ),
-    );
-}
-
 // The one-row statement behind loadShowMetadataContext, exposed so write
 // paths can ride it inside a db.batch alongside their own reads.
 function selectShowMetadataContextRows(showId: string) {
-  return selectShowsWithSlimDetails().where(eq(shows.id, showId)).limit(1);
+  return db
+    .select({
+      show: {
+        id: shows.id,
+        externalSource: shows.externalSource,
+        externalId: shows.externalId,
+        imdbId: shows.imdbId,
+        posterUrl: shows.posterUrl,
+        backdropUrl: shows.backdropUrl,
+      },
+      ...progressDetailFields,
+      detailCacheId: sql<string | null>`${tmdbDetailsCache.id}`.as("detail_cache_id"),
+      detailExpiresAt: sql<number | null>`${tmdbDetailsCache.expiresAt}`.as("detail_expires_at"),
+    })
+    .from(shows)
+    .leftJoin(tmdbDetailsCache, showDetailJoin)
+    .where(eq(shows.id, showId))
+    .limit(1);
 }
 
 function showMetadataContextFromRows(
-  rows: ReadonlyArray<{ show: typeof shows.$inferSelect } & SlimTmdbDetailFieldsRow>,
+  rows: ReadonlyArray<{ show: ShowMetadataRef } & SlimTmdbDetailFieldsRow>,
 ): ShowMetadataContext {
   const row = rows[0];
   if (!row) {
@@ -826,7 +844,6 @@ function showMetadataContextFromRows(
       detailPayload: undefined,
       detailCacheId: null,
       detailExpiresAt: null,
-      detailImdbId: null,
     };
   }
   const hasCacheRow = row.detailExternalId !== null;
@@ -836,10 +853,6 @@ function showMetadataContextFromRows(
     detailCacheId: hasCacheRow ? row.detailCacheId : null,
     detailExpiresAt:
       hasCacheRow && typeof row.detailExpiresAt === "number" ? row.detailExpiresAt : null,
-    detailImdbId:
-      typeof row.detailImdbId === "string" && row.detailImdbId.startsWith("tt")
-        ? row.detailImdbId
-        : null,
   };
 }
 
@@ -847,66 +860,18 @@ async function loadShowMetadataContext(showId: string): Promise<ShowMetadataCont
   return showMetadataContextFromRows(await selectShowMetadataContextRows(showId));
 }
 
-// Where the user actually stands on a show, derived from their progress rows
-// plus the cached TMDB details. Shows without usable metadata report
-// releasedCount 0 so the state machine knows not to judge.
-function computeShowProgressFactsFromContext(
+// The watch tier only depends on the furthest position in series order.
+// Enumerate skipped episodes only on surfaces that actually display them.
+function watchTierFromContext(
   context: ShowMetadataContext,
-  progressRows: ReadonlyArray<{ seasonNumber: number; episodeNumber: number }>,
-): ShowProgressFacts {
-  if (!context.show || context.show.externalSource !== "tmdb") {
-    return {
-      hasWatchedAny: false,
-      hasReleasedAfterFrontier: false,
-      isEnded: false,
-      gapEpisodes: [],
-      releasedCount: 0,
-    };
-  }
-  const payload = context.detailPayload;
-  return computeShowProgressFacts({
-    watchedEpisodes: progressRows,
+  latest: EpisodeProgressPositionRow | null,
+): WatchTierFacts {
+  const payload = context.show?.externalSource === "tmdb" ? context.detailPayload : undefined;
+  return computeWatchTierFacts({
     seasons: readSeasonSummaries(payload),
     isEnded: isShowEnded(payload),
     lastAiredEpisode: readLastAiredEpisode(payload),
-  });
-}
-
-async function loadShowProgressFacts(
-  userId: string,
-  showId: string,
-  context?: ShowMetadataContext,
-): Promise<ShowProgressFacts> {
-  const resolved = context ?? (await loadShowMetadataContext(showId));
-  if (!resolved.show || resolved.show.externalSource !== "tmdb") {
-    return computeShowProgressFactsFromContext(resolved, []);
-  }
-  const progressRows = await selectEpisodeProgressPositions(userId, showId);
-  return computeShowProgressFactsFromContext(resolved, progressRows);
-}
-
-async function upsertWatchStatus(
-  userId: string,
-  showId: string,
-  status: WatchStatus,
-  updatedAt: number,
-) {
-  await db
-    .insert(watchStates)
-    .values({
-      id: createId("state"),
-      userId,
-      showId,
-      status,
-      updatedAt,
-    })
-    .onConflictDoUpdate({
-      target: [watchStates.userId, watchStates.showId],
-      set: {
-        status,
-        updatedAt,
-      },
-    });
+  }, latest);
 }
 
 // After any episode-progress change, recompute the show's watch status via
@@ -915,51 +880,27 @@ async function upsertWatchStatus(
 // the tier itself (watching / caught_up / finished) always re-resolves from
 // the release frontier; unmarking re-resolves the tier but never resurrects
 // watchlist/paused/dropped and never creates a status where none existed.
-// Callers that already hold the show's metadata pass it so the state row and
-// progress rows come back in a single round trip.
+// Read the state and newest position in series order in one round trip.
 async function syncWatchStateAfterEpisodeChange(
   userId: string,
   showId: string,
   updatedAt: number,
   direction: "marked" | "unmarked",
-  context?: ShowMetadataContext,
+  context: ShowMetadataContext,
 ) {
-  const stateQuery = db
-    .select()
-    .from(watchStates)
-    .where(and(eq(watchStates.userId, userId), eq(watchStates.showId, showId)))
-    .limit(1);
-
-  let currentStatus: LegacyWatchStatus | null;
-  let facts: ShowProgressFacts = {
-    hasWatchedAny: direction === "marked",
-    hasReleasedAfterFrontier: true,
-    isEnded: false,
-    gapEpisodes: [],
-    releasedCount: 0,
-  };
-  if (context) {
-    const [stateRows, progressRows] = await db.batch([
-      stateQuery,
-      db
-        .select({
-          seasonNumber: episodeProgress.seasonNumber,
-          episodeNumber: episodeProgress.episodeNumber,
-        })
-        .from(episodeProgress)
-        .where(and(eq(episodeProgress.userId, userId), eq(episodeProgress.showId, showId))),
-    ]);
-    currentStatus = (stateRows[0]?.status ?? null) as LegacyWatchStatus | null;
-    facts = computeShowProgressFactsFromContext(context, progressRows);
-  } else {
-    const stateRows = await stateQuery;
-    currentStatus = (stateRows[0]?.status ?? null) as LegacyWatchStatus | null;
-    try {
-      facts = await loadShowProgressFacts(userId, showId);
-    } catch {
-      // Status refinement is best-effort; the progress write already succeeded.
-    }
-  }
+  const [states, progress] = await db.batch([
+    db.select({ id: watchStates.id, status: watchStates.status, updatedAt: watchStates.updatedAt })
+      .from(watchStates)
+      .where(and(eq(watchStates.userId, userId), eq(watchStates.showId, showId)))
+      .limit(1),
+    selectEpisodeProgressPositions(userId, showId)
+      .orderBy(desc(episodeProgress.seasonNumber), desc(episodeProgress.episodeNumber))
+      .limit(1),
+  ]);
+  const state = states[0];
+  if (state && state.updatedAt > updatedAt) return;
+  const currentStatus = (state?.status ?? null) as LegacyWatchStatus | null;
+  let facts = watchTierFromContext(context, progress[0] ?? null);
   if (direction === "marked" && !facts.hasWatchedAny) {
     // The progress write can outrun replication of the read above; a mark
     // always implies at least one watched episode.
@@ -975,7 +916,18 @@ async function syncWatchStateAfterEpisodeChange(
     return;
   }
 
-  await upsertWatchStatus(userId, showId, status, updatedAt);
+  // A newer explicit pause, drop or removal must win over this derivation.
+  if (state) {
+    await db.update(watchStates).set({ status, updatedAt }).where(and(
+      eq(watchStates.id, state.id),
+      eq(watchStates.updatedAt, state.updatedAt),
+      eq(watchStates.status, state.status),
+    ));
+  } else {
+    await db.insert(watchStates)
+      .values({ id: createId("state"), userId, showId, status, updatedAt })
+      .onConflictDoNothing({ target: [watchStates.userId, watchStates.showId] });
+  }
 }
 
 // Details payload for a status change, from the slim context the caller
@@ -1442,11 +1394,42 @@ const WATCH_STATUS_RECONCILE_WRITE_CAP = 25;
 
 type WatchStateRowLike = ReconcilableWatchState & Record<string, unknown>;
 
-// Loads slim details + progress for the reconcilable subset of `rows` in one
-// batch, returns every input row (in order) carrying its reconciled status,
-// and defers a write-back of the divergences that keeps each row's original
-// updatedAt (a corrected label is not user activity and must not float the
-// show up "recently updated" orderings).
+// A read may finish after a user pauses or drops a show. Compare the
+// original status AND activity timestamp so a late correction cannot undo
+// their action or bump the row in recency order. Includes legacy completed.
+function statusCorrection(id: string, from: string, to: WatchStatus, updatedAt: number) {
+  return db
+    .update(watchStates)
+    .set({ status: to })
+    .where(and(
+      eq(watchStates.id, id),
+      eq(watchStates.updatedAt, updatedAt),
+      sql`${watchStates.status} = ${from}`,
+    ));
+}
+
+// An indexed backwards seek per show replaces a transfer of the viewer's
+// full episode history. The frontier is the furthest episode in series
+// order, independent of timestamps, rewatches and earlier gaps.
+function selectTierFacts(userId: string, ids: string[]) {
+  return db
+    .select({
+      id: shows.id,
+      source: shows.externalSource,
+      ...progressDetailFields,
+      latest: sql<string | null>`(
+        select json_array(${episodeProgress.seasonNumber}, ${episodeProgress.episodeNumber})
+        from ${episodeProgress}
+        where ${episodeProgress.userId} = ${userId} and ${episodeProgress.showId} = ${shows.id}
+        order by ${episodeProgress.seasonNumber} desc, ${episodeProgress.episodeNumber} desc
+        limit 1
+      )`.as("latest_position"),
+    })
+    .from(shows)
+    .leftJoin(tmdbDetailsCache, showDetailJoin)
+    .where(inArray(shows.id, ids));
+}
+
 async function readReconciledWatchStatuses<Row extends WatchStateRowLike>(
   userId: string,
   rows: Row[],
@@ -1456,59 +1439,27 @@ async function readReconciledWatchStatuses<Row extends WatchStateRowLike>(
     return { rows, changes: [] };
   }
   const showIds = Array.from(new Set(candidates.map((row) => row.showId)));
-  const showStatements = chunkForSqlParams(showIds, 1).map((chunk) =>
-    selectShowsWithSlimDetails().where(inArray(shows.id, chunk)),
-  );
-  // One parameter is the user id.
-  const progressStatements = chunkForSqlParams(showIds, 1, 88).map((chunk) =>
-    db
-      .select({
-        showId: episodeProgress.showId,
-        seasonNumber: episodeProgress.seasonNumber,
-        episodeNumber: episodeProgress.episodeNumber,
-      })
-      .from(episodeProgress)
-      .where(and(eq(episodeProgress.userId, userId), inArray(episodeProgress.showId, chunk))),
-  );
-  const statements = [...showStatements, ...progressStatements];
-  const results = (await db.batch(
+  const statements = chunkForSqlParams(showIds, 1, 89).map((chunk) => selectTierFacts(userId, chunk));
+  const results = await db.batch(
     statements as [(typeof statements)[number], ...(typeof statements)[number][]],
-  )) as unknown[][];
-  const showRows = results.slice(0, showStatements.length).flat() as Awaited<
-    ReturnType<(typeof showStatements)[number]["execute"]>
-  >[number][];
-  const progressRows = results.slice(showStatements.length).flat() as Awaited<
-    ReturnType<(typeof progressStatements)[number]["execute"]>
-  >[number][];
-
-  const contextByShowId = new Map<string, ShowMetadataContext>();
-  for (const row of showRows) {
-    contextByShowId.set(row.show.id, showMetadataContextFromRows([row]));
-  }
-  const progressByShowId = new Map<string, Array<{ seasonNumber: number; episodeNumber: number }>>();
-  for (const entry of progressRows) {
-    const existing = progressByShowId.get(entry.showId) ?? [];
-    existing.push({ seasonNumber: entry.seasonNumber, episodeNumber: entry.episodeNumber });
-    progressByShowId.set(entry.showId, existing);
-  }
-
-  const candidateIds = new Set(candidates.map((row) => row.id));
+  );
+  const byId = new Map(results.flat().map((row) => [row.id, row]));
   const plan = planWatchStatusReconciliation(rows, (row) => {
-    if (!candidateIds.has(row.id)) return null;
-    const context = contextByShowId.get(row.showId);
-    if (!context) return null;
-    return computeShowProgressFactsFromContext(context, progressByShowId.get(row.showId) ?? []);
+    const show = byId.get(row.showId);
+    if (!show) return null;
+    const payload = show.source === "tmdb" ? slimDetailPayloadFromFields(show) : undefined;
+    const latest = parseJsonField(show.latest) as [number, number] | undefined;
+    return computeWatchTierFacts({
+      seasons: readSeasonSummaries(payload),
+      isEnded: isShowEnded(payload),
+      lastAiredEpisode: readLastAiredEpisode(payload),
+    }, latest ? { seasonNumber: latest[0], episodeNumber: latest[1] } : null);
   });
 
   if (plan.changes.length > 0) {
     const writeBackStatements = plan.changes
       .slice(0, WATCH_STATUS_RECONCILE_WRITE_CAP)
-      .map((change) =>
-        db
-          .update(watchStates)
-          .set({ status: change.to, updatedAt: change.updatedAt })
-          .where(eq(watchStates.id, change.id)),
-      );
+      .map((change) => statusCorrection(change.id, change.from, change.to, change.updatedAt));
     deferBackgroundWork(
       db.batch(
         writeBackStatements as [
@@ -1560,7 +1511,7 @@ async function getWatchStateShowPreviews(userId: string, status: "watching" | "w
 }
 
 async function getUserLibraryCounts(userId: string) {
-  const [watchStateRows, reviewCountRows, listCountRows, recentTierRows] = await Promise.all([
+  const [watchStateRows, reviewCountRows, listCountRows, recentTierRows] = await db.batch([
     db
       .select({ status: watchStates.status, value: count() })
       .from(watchStates)
@@ -2557,7 +2508,7 @@ function readImdbIdFromDetailsPayload(payload: unknown): string | null {
 // Fetch full TMDB details for a show and refresh the details cache (plus the
 // imdb-id/artwork side channels that ride along with a fresh payload).
 async function fetchAndCacheShowDetails(
-  show: typeof shows.$inferSelect,
+  show: ShowMetadataRef,
   // Only the id is needed: an existing row is refreshed in place, so callers
   // holding just the slim projection can pass `{ id }`.
   cachedRow?: Pick<typeof tmdbDetailsCache.$inferSelect, "id">,
@@ -2762,8 +2713,21 @@ async function resolvePersonCredits(merged: PersonCreditAccumulator[]) {
 // mapping" so unrated shows don't refetch every call; transient TMDB failures
 // leave the column null so a later call retries. The write only ever fills a
 // null column — a concurrent fill of the same value never re-writes it.
-async function ensureShowImdbId(context: ShowMetadataContext): Promise<string | null> {
-  const show = context.show;
+async function ensureShowImdbId(showId: string): Promise<string | null> {
+  // Ratings don't need season summaries or watch progress. Only consult the
+  // details cache while the show's denormalized ID (or negative cache) is unset.
+  const [show] = await db
+    .select({
+      id: shows.id,
+      externalSource: shows.externalSource,
+      externalId: shows.externalId,
+      imdbId: shows.imdbId,
+      cachedId: sql<string | null>`json_extract(${tmdbDetailsCache.payload}, '$.external_ids.imdb_id')`,
+    })
+    .from(shows)
+    .leftJoin(tmdbDetailsCache, and(showDetailJoin, isNull(shows.imdbId)))
+    .where(eq(shows.id, showId))
+    .limit(1);
   if (!show) {
     return null;
   }
@@ -2773,7 +2737,8 @@ async function ensureShowImdbId(context: ShowMetadataContext): Promise<string | 
   if (show.externalSource !== "tmdb") {
     return null;
   }
-  let imdbId = context.detailImdbId;
+  let imdbId =
+    typeof show.cachedId === "string" && show.cachedId.startsWith("tt") ? show.cachedId : null;
   if (!imdbId) {
     try {
       const payload = (await tmdb(`/tv/${show.externalId}/external_ids`)) as {
@@ -4343,7 +4308,7 @@ function watchStatusFilterValues(status: string) {
 async function detailedWatchStates(userId: string, args: any, publicOnly = false) {
   const status = typeof args?.status === "string" ? args.status : undefined;
   const sortBy = parseLibrarySort(args?.sortBy);
-  const filterValues = status ? watchStatusFilterValues(status) : null;
+  const filterValues = publicOnly ? ["watchlist"] : status ? watchStatusFilterValues(status) : null;
   // A filter on the auto-managed tier is answered from the whole tier so the
   // read-side reconciliation can move rows between tier statuses before the
   // filter applies; otherwise a show stored caught_up with a fresh episode
@@ -4358,49 +4323,114 @@ async function detailedWatchStates(userId: string, args: any, publicOnly = false
     filterValues && reconcileTier
       ? Array.from(new Set([...filterValues, ...WATCH_STATUS_RECONCILABLE_VALUES]))
       : filterValues;
-  const storedRows = await db
-    .select()
-    .from(watchStates)
-    .where(
-      queryValues
-        ? and(eq(watchStates.userId, userId), inArray(watchStates.status, queryValues as any))
-        : eq(watchStates.userId, userId),
-    )
-    .orderBy(desc(watchStates.updatedAt));
-  const { rows: reconciledRows } = reconcileTier
-    ? await readReconciledWatchStatuses(userId, storedRows)
-    : { rows: storedRows };
-  const rows = reconciledRows.filter((row) => {
-    if (publicOnly) return row.status === "watchlist";
-    return !filterValues || filterValues.includes(row.status);
-  });
-  const showRows = await getShowRowsByIdsChunked(rows.map((row) => row.showId));
-  const byShow = new Map(showRows.map((show) => [show.id, showToDoc(show)] as const));
-  // Sort before paginating so title / year orders hold across page boundaries.
-  const entries = sortLibraryEntries(
-    rows.map((row) => ({ state: toDoc(row), show: byShow.get(row.showId) ?? null })),
+  const condition = and(
+    eq(watchStates.userId, userId),
+    queryValues ? inArray(watchStates.status, queryValues as WatchStatus[]) : undefined,
+  );
+  const byDate = desc(watchStates.updatedAt);
+  // A–Z and release year need sort keys across the library, never the
+  // overviews and art for every off-screen show. Keep localeCompare's
+  // accent/case handling and the existing recency tie-break on the worker.
+  const read = async (limit: number | null) => {
+    if (sortBy !== "date") {
+      return db
+        .select({ state: watchStates, show: { title: shows.title, year: shows.year } })
+        .from(watchStates)
+        .leftJoin(shows, eq(watchStates.showId, shows.id))
+        .where(condition)
+        .orderBy(byDate);
+    }
+    const query = db.select().from(watchStates).where(condition).orderBy(byDate);
+    const states = await (limit === null ? query : query.limit(limit));
+    return states.map((state) => ({ state, show: null }));
+  };
+
+  // Only a managed status filter can change membership after reconciliation.
+  // In that case apply it to the full tier before deriving page boundaries.
+  const filterAfter = reconcileTier && filterValues !== null;
+  const entries = sortBy === "date" && !filterAfter
+    ? await readPageWindow(args, read)
+    : await read(null);
+  const states = entries.map((entry) => entry.state);
+  if (filterAfter) {
+    const { rows } = await readReconciledWatchStatuses(userId, states);
+    entries.forEach((entry, index) => {
+      entry.state = rows[index];
+    });
+  }
+  const sorted = sortLibraryEntries(
+    filterAfter ? entries.filter(({ state }) => filterValues.includes(state.status)) : entries,
     sortBy,
   );
-  return pageRows(entries, args);
+  // For unfiltered pages only the visible rows need corrections, but keep
+  // the same library-wide cap as the filter counts, even on later pages.
+  const eligible = reconcileTier && !filterAfter
+    ? new Set(selectWatchStatesToReconcile(states, WATCH_STATUS_RECONCILE_CAP).map((row) => row.id))
+    : null;
+  return pageRowsBuilt(sorted, args, async (page) => {
+    const toReconcile = page.map(({ state }) => state).filter((row) => eligible?.has(row.id));
+    const [showRows, corrected] = await Promise.all([
+      getShowRowsByIdsChunked(page.map(({ state }) => state.showId)),
+      readReconciledWatchStatuses(userId, toReconcile),
+    ]);
+    const byId = new Map(showRows.map((show) => [show.id, showToDoc(show)]));
+    const byState = new Map(corrected.rows.map((row) => [row.id, row]));
+    return page.map(({ state }) => ({
+      state: toDoc(byState.get(state.id) ?? state),
+      show: byId.get(state.showId) ?? null,
+    }));
+  });
 }
 
-// Aggregate rating summary: count/average plus a 5-bucket distribution
-// (index 0 = 1 star … index 4 = 5 stars; half-star ratings round to the
-// nearest whole bucket).
-function buildRatingStats(ratings: number[]) {
+// Return at most five rows from D1 even for a premiere with thousands
+// of reviews. The histogram rounds half stars up; the mean uses raw scores.
+async function buildRatingStats(where: SQL | undefined) {
+  const bucket = sql<number>`min(5, max(1, round(${reviews.rating})))`;
+  const groups = await db
+    .select({ bucket, votes: count(), total: sql<number>`sum(${reviews.rating})` })
+    .from(reviews)
+    .where(where)
+    .groupBy(bucket);
   const histogram = [0, 0, 0, 0, 0];
-  for (const rating of ratings) {
-    const bucket = Math.min(5, Math.max(1, Math.round(rating)));
-    histogram[bucket - 1] += 1;
+  let reviewCount = 0;
+  let total = 0;
+  for (const group of groups) {
+    histogram[group.bucket - 1] = group.votes;
+    reviewCount += group.votes;
+    total += group.total;
   }
   return {
-    count: ratings.length,
-    reviewCount: ratings.length,
-    averageRating: ratings.length
-      ? ratings.reduce((sum, rating) => sum + rating, 0) / ratings.length
-      : null,
+    count: reviewCount,
+    reviewCount,
+    averageRating: reviewCount ? total / reviewCount : null,
     histogram,
   };
+}
+
+async function readReviewPage(
+  req: IncomingMessage,
+  args: unknown,
+  where: SQL | undefined,
+  friendsFirst: boolean,
+) {
+  const viewerId = await getOptionalAuthUserId(req);
+  const blocked = getViewerBlockedIdSet(viewerId, req);
+  // Followed authors first for episodes, chronological for show reviews.
+  // Let D1 order and bound the page before sending any review text.
+  const order = [desc(reviews.createdAt), desc(reviews.id)];
+  if (friendsFirst && viewerId) {
+    order.unshift(desc(sql`exists(select 1 from ${follows}
+      where ${follows.followerId} = ${viewerId} and ${follows.followeeId} = ${reviews.authorId})`));
+  }
+  const visible = await readPageWindow(
+    args,
+    (limit) => {
+      const query = db.select().from(reviews).where(where).orderBy(...order);
+      return limit === null ? query : query.limit(limit);
+    },
+    (rows) => filterRowsByBlockedAuthors(viewerId, rows, (row) => row.authorId, blocked),
+  );
+  return pageRowsBuilt(visible, args, (page) => buildReviewDetails(page, viewerId ?? undefined));
 }
 
 async function buildReviewDetails(reviewRows: Array<typeof reviews.$inferSelect>, viewerId?: string) {
@@ -4658,11 +4688,12 @@ async function filterRowsByBlockedAuthors<T>(
   viewerId: string | null,
   rows: T[],
   getAuthorId: (row: T) => string,
+  preloaded?: Promise<Set<string>>,
 ): Promise<T[]> {
   if (!viewerId || rows.length === 0) {
     return rows;
   }
-  const blockedIds = await getBlockedEitherWayIdSet(viewerId, rows.map(getAuthorId));
+  const blockedIds = await (preloaded ?? getBlockedEitherWayIdSet(viewerId, rows.map(getAuthorId)));
   if (blockedIds.size === 0) {
     return rows;
   }
@@ -4889,7 +4920,20 @@ async function deleteReportedContent(targetType: string, targetId: string) {
 // The slice of a show row the continue cards render (title, art, identity).
 // Overviews, search text and popularity stats never reach the rail, and ten
 // of them per payload were most of its bytes.
-function toContinueShowDoc(show: typeof shows.$inferSelect) {
+const continueShowFields = {
+  id: shows.id,
+  externalSource: shows.externalSource,
+  externalId: shows.externalId,
+  title: shows.title,
+  year: shows.year,
+  posterUrl: shows.posterUrl,
+  backdropUrl: shows.backdropUrl,
+  genreIds: shows.genreIds,
+};
+
+type ContinueShow = Pick<typeof shows.$inferSelect, keyof typeof continueShowFields>;
+
+function toContinueShowDoc(show: ContinueShow) {
   return {
     _id: show.id,
     id: show.id,
@@ -4996,20 +5040,29 @@ async function loadContinueCandidates(
   const lookbackStartTs =
     todayStartTs - (CONTINUE_RELEASE_LOOKBACK_DAYS + 1) * CONTINUE_DAY_MS;
   const showStatements = showChunks.map((chunk) =>
-    selectShowsWithSlimDetails().where(inArray(shows.id, chunk)),
+    db
+      .select({ show: continueShowFields, ...progressDetailFields })
+      .from(shows)
+      .leftJoin(tmdbDetailsCache, showDetailJoin)
+      .where(inArray(shows.id, chunk)),
   );
+  // Continue needs gaps and a viewer's latest activity, but the individual
+  // watch timestamps don't affect ordering within a show. Group by series
+  // before crossing D1 so a long history doesn't hydrate thousands of rows.
   const progressStatements = scopedChunks.map((chunk) =>
     db
       .select({
         showId: episodeProgress.showId,
-        seasonNumber: episodeProgress.seasonNumber,
-        episodeNumber: episodeProgress.episodeNumber,
-        watchedAt: episodeProgress.watchedAt,
+        lastWatchedAt: sql<number>`max(${episodeProgress.watchedAt})`.as("last_watched_at"),
+        positions: sql<string>`json_group_array(json_array(
+          ${episodeProgress.seasonNumber}, ${episodeProgress.episodeNumber}
+        ))`.as("positions"),
       })
       .from(episodeProgress)
       .where(
         and(eq(episodeProgress.userId, userId), inArray(episodeProgress.showId, chunk)),
-      ),
+      )
+      .groupBy(episodeProgress.showId),
   );
   const releaseStatements = scopedChunks.map((chunk) =>
     db
@@ -5040,7 +5093,7 @@ async function loadContinueCandidates(
   >(progressStatements.length);
   const releaseRows = take<typeof releaseEvents.$inferSelect>(releaseStatements.length);
 
-  const showById = new Map<string, typeof shows.$inferSelect>();
+  const showById = new Map<string, ContinueShow>();
   const detailsByShowId = new Map<string, unknown>();
   for (const row of showRows) {
     showById.set(row.show.id, row.show);
@@ -5055,25 +5108,15 @@ async function loadContinueCandidates(
     existing.push(event);
     releaseRowsByShowId.set(event.showId, existing);
   }
-  const progressByShow = new Map<
-    string,
-    Array<{ seasonNumber: number; episodeNumber: number; watchedAt: number }>
-  >();
-  for (const entry of progressRows) {
-    const existing = progressByShow.get(entry.showId) ?? [];
-    existing.push({
-      seasonNumber: entry.seasonNumber,
-      episodeNumber: entry.episodeNumber,
-      watchedAt: entry.watchedAt,
-    });
-    progressByShow.set(entry.showId, existing);
-  }
+  const progressByShow = new Map(progressRows.map((row) => [row.showId, row]));
 
-  const statusWriteBacks: Array<{ id: string; status: WatchStatus; updatedAt: number }> = [];
+  const statusWriteBacks: ReturnType<typeof statusCorrection>[] = [];
   const candidates: ContinueCandidate[] = [];
   for (const row of rows) {
     const show = showById.get(row.showId);
     if (!show) continue;
+    const progress = progressByShow.get(show.id);
+    const positions: [number, number][] = progress ? JSON.parse(progress.positions) : [];
     const core = buildContinueCandidate({
       state: {
         id: row.id,
@@ -5082,14 +5125,15 @@ async function loadContinueCandidates(
         updatedAt: row.updatedAt,
       },
       detailPayload: show.externalSource === "tmdb" ? detailsByShowId.get(show.id) : undefined,
-      progressEpisodes: progressByShow.get(show.id) ?? [],
+      progressEpisodes: positions.map(([seasonNumber, episodeNumber]) => ({ seasonNumber, episodeNumber })),
+      lastWatchedAt: progress?.lastWatchedAt,
       releaseEvents: releaseRowsByShowId.get(show.id) ?? [],
       day,
       releasedSince,
       now,
     });
-    if (core.statusChanged) {
-      statusWriteBacks.push({ id: row.id, status: core.status, updatedAt: row.updatedAt });
+    if (core.statusChanged && statusWriteBacks.length < WATCH_STATUS_RECONCILE_WRITE_CAP) {
+      statusWriteBacks.push(statusCorrection(row.id, row.status, core.status, row.updatedAt));
     }
     candidates.push({
       ...core,
@@ -5103,20 +5147,9 @@ async function loadContinueCandidates(
     // Bounded and best-effort: the read already computed the truth, the
     // write-back just persists it for the next surface that trusts the row.
     // One batch, off the response path.
-    const writeBackStatements = statusWriteBacks
-      .slice(0, 25)
-      .map((write) =>
-        db
-          .update(watchStates)
-          .set({ status: write.status, updatedAt: write.updatedAt })
-          .where(eq(watchStates.id, write.id)),
-      );
     deferBackgroundWork(
       db.batch(
-        writeBackStatements as [
-          (typeof writeBackStatements)[number],
-          ...(typeof writeBackStatements)[number][],
-        ],
+        statusWriteBacks as [ReturnType<typeof statusCorrection>, ...ReturnType<typeof statusCorrection>[]],
       ),
       "watch status reconciliation",
     );
@@ -5798,9 +5831,10 @@ export const queryHandlers: Record<string, RpcHandler> = {
 
     // Returning: caught-up shows waiting on new episodes, plus not-yet-started
     // shows whose premiere is scheduled. Dated entries lead, soonest first.
+    const readySet = new Set(ready);
     const returningPool = active.filter(
       (candidate) =>
-        !ready.includes(candidate) &&
+        !readySet.has(candidate) &&
         (candidate.status === "caught_up" ||
           (candidate.status === "watching" && isUpcomingNow(candidate))),
     );
@@ -5847,73 +5881,20 @@ export const queryHandlers: Record<string, RpcHandler> = {
     const viewer = await getOptionalAuthUser(req);
     const reviewId = z.object({ reviewId: z.string() }).parse(args ?? {}).reviewId;
     const rows = await db.select().from(reviews).where(eq(reviews.id, reviewId)).limit(1);
-    return rows[0] ? (await buildReviewDetails(rows, viewer?.id))[0] : null;
+    const visible = await filterRowsByBlockedAuthors(viewer?.id ?? null, rows, (row) => row.authorId);
+    return visible.length ? (await buildReviewDetails(visible, viewer?.id))[0] : null;
   },
   "reviews:listForShowDetailed": async ({ args, req }) => {
-    const viewerId = await getOptionalAuthUserId(req);
-    const parsed = z.object({ showId: z.string() }).passthrough().parse(args ?? {});
-    // Blocked authors drop out before paging; the viewer's block set loads
-    // alongside the reviews read, and details are built for the page only.
-    const blockedIdsPromise = getViewerBlockedIdSet(viewerId, req);
-    const visibleRows = await readPageWindow(
-      args,
-      (limit) => {
-        // Show-level reviews only: per-episode ratings live in the episode
-        // sheet (listForEpisodeDetailed) and would flood this rail as
-        // star-only rows.
-        const query = db
-          .select()
-          .from(reviews)
-          .where(and(eq(reviews.showId, parsed.showId), isNull(reviews.seasonNumber)))
-          .orderBy(desc(reviews.createdAt));
-        return limit === null ? query : query.limit(limit);
-      },
-      async (rows) => {
-        const blockedIds = await blockedIdsPromise;
-        return blockedIds.size === 0 ? rows : rows.filter((row) => !blockedIds.has(row.authorId));
-      },
-    );
-    return await pageRowsBuilt(visibleRows, args, (page) =>
-      buildReviewDetails(page, viewerId ?? undefined),
-    );
+    const { showId } = z.object({ showId: z.string() }).parse(args ?? {});
+    return readReviewPage(req, args, and(eq(reviews.showId, showId), isNull(reviews.seasonNumber)), false);
   },
   "reviews:listForEpisodeDetailed": async ({ args, req }) => {
-    const viewerId = await getOptionalAuthUserId(req);
-    const parsed = z.object({ showId: z.string(), seasonNumber: z.number(), episodeNumber: z.number() }).passthrough().parse(args ?? {});
-    const blockedIdsPromise = getViewerBlockedIdSet(viewerId, req);
-    // People the viewer follows surface first, so the whole (per-episode,
-    // small) set is read; whether the viewer follows each author rides on the
-    // same query instead of a follow-up lookup.
-    const [rows, blockedIds] = await Promise.all([
-      db
-        .select({
-          review: reviews,
-          viewerFollowsAuthor: viewerId
-            ? sql<number>`exists(select 1 from ${follows} where ${follows.followerId} = ${viewerId} and ${follows.followeeId} = ${reviews.authorId})`
-            : sql<number>`0`,
-        })
-        .from(reviews)
-        .where(and(eq(reviews.showId, parsed.showId), eq(reviews.seasonNumber, parsed.seasonNumber), eq(reviews.episodeNumber, parsed.episodeNumber)))
-        .orderBy(desc(reviews.createdAt)),
-      blockedIdsPromise,
-    ]);
-    const visibleRows =
-      blockedIds.size === 0 ? rows : rows.filter((row) => !blockedIds.has(row.review.authorId));
-    // Each group keeps newest-first order from the query above (sort is
-    // stable).
-    const orderedRows =
-      viewerId && visibleRows.length > 1
-        ? [...visibleRows].sort(
-            (left, right) =>
-              Number(Number(right.viewerFollowsAuthor) === 1) -
-              Number(Number(left.viewerFollowsAuthor) === 1),
-          )
-        : visibleRows;
-    return await pageRowsBuilt(
-      orderedRows.map((row) => row.review),
-      args,
-      (page) => buildReviewDetails(page, viewerId ?? undefined),
-    );
+    const parsed = z.object({ showId: z.string(), seasonNumber: z.number(), episodeNumber: z.number() }).parse(args ?? {});
+    return readReviewPage(req, args, and(
+      eq(reviews.showId, parsed.showId),
+      eq(reviews.seasonNumber, parsed.seasonNumber),
+      eq(reviews.episodeNumber, parsed.episodeNumber),
+    ), true);
   },
   "reviews:listForUserDetailed": async ({ args, req }) => {
     const viewerId = await getOptionalAuthUserId(req);
@@ -5944,26 +5925,23 @@ export const queryHandlers: Record<string, RpcHandler> = {
     const rows = await db
       .select()
       .from(reviews)
-      .where(and(eq(reviews.authorId, userId), eq(reviews.showId, showId)));
-    return rows.filter((row) => row.seasonNumber !== null && row.episodeNumber !== null).map(toDoc);
+      .where(and(
+        eq(reviews.authorId, userId), eq(reviews.showId, showId),
+        isNotNull(reviews.seasonNumber), isNotNull(reviews.episodeNumber),
+      ));
+    return rows.map(toDoc);
   },
   "reviews:getEpisodeStats": async ({ args }) => {
     const parsed = z.object({ showId: z.string(), seasonNumber: z.number(), episodeNumber: z.number() }).parse(args ?? {});
-    const rows = await db
-      .select()
-      .from(reviews)
-      .where(and(eq(reviews.showId, parsed.showId), eq(reviews.seasonNumber, parsed.seasonNumber), eq(reviews.episodeNumber, parsed.episodeNumber)));
-    return buildRatingStats(rows.map((row) => row.rating));
+    return buildRatingStats(and(
+      eq(reviews.showId, parsed.showId),
+      eq(reviews.seasonNumber, parsed.seasonNumber),
+      eq(reviews.episodeNumber, parsed.episodeNumber),
+    ));
   },
   "reviews:getShowStats": async ({ args }) => {
-    const parsed = z.object({ showId: z.string() }).parse(args ?? {});
-    // Show-level reviews only, matching listForShowDetailed — episode ratings
-    // have their own per-episode stats.
-    const rows = await db
-      .select()
-      .from(reviews)
-      .where(and(eq(reviews.showId, parsed.showId), isNull(reviews.seasonNumber)));
-    return buildRatingStats(rows.map((row) => row.rating));
+    const { showId } = z.object({ showId: z.string() }).parse(args ?? {});
+    return buildRatingStats(and(eq(reviews.showId, showId), isNull(reviews.seasonNumber)));
   },
   "shows:getEpisodeFriendWatchers": async ({ args, req }) => {
     const viewer = await getOptionalAuthUser(req);
@@ -5973,69 +5951,50 @@ export const queryHandlers: Record<string, RpcHandler> = {
     const parsed = z
       .object({ showId: z.string(), seasonNumber: z.number(), episodeNumber: z.number() })
       .parse(args ?? {});
-    // Follows are already a privacy-safe audience: private accounts approve
-    // followers, and blocks sever the edge in both directions.
-    const followRows = await db
-      .select({ followeeId: follows.followeeId })
+    // Blocks sever follow edges. Join that audience directly against the
+    // unique viewer/episode index rather than shipping every followee ID to
+    // the Worker and binding it back in chunks. Count before the preview
+    // limit, then hydrate only twelve users and their current ratings.
+    const recent = db
+      .select({
+        userId: episodeProgress.userId,
+        watchedAt: episodeProgress.watchedAt,
+        total: sql<number>`count(*) over ()`.as("watcher_count"),
+      })
       .from(follows)
-      .where(eq(follows.followerId, viewer.id));
-    const followeeIds = followRows.map((row) => row.followeeId);
-    if (followeeIds.length === 0) {
-      return { watchers: [], totalCount: 0 };
-    }
-    const progressRows = (
-      await Promise.all(
-        chunkForSqlParams(followeeIds, 1, 80).map((chunk) =>
-          db
-            .select()
-            .from(episodeProgress)
-            .where(
-              and(
-                eq(episodeProgress.showId, parsed.showId),
-                eq(episodeProgress.seasonNumber, parsed.seasonNumber),
-                eq(episodeProgress.episodeNumber, parsed.episodeNumber),
-                inArray(episodeProgress.userId, chunk),
-              ),
-            ),
-        ),
-      )
-    ).flat();
-    if (progressRows.length === 0) {
-      return { watchers: [], totalCount: 0 };
-    }
-    progressRows.sort((left, right) => right.watchedAt - left.watchedAt);
-    const visible = progressRows.slice(0, 12);
-    const watcherIds = visible.map((row) => row.userId);
-    const [watcherUsers, ratingRows] = await Promise.all([
-      getUsersByIdsChunked(watcherIds),
-      db
-        .select()
-        .from(reviews)
-        .where(
-          and(
-            eq(reviews.showId, parsed.showId),
-            eq(reviews.seasonNumber, parsed.seasonNumber),
-            eq(reviews.episodeNumber, parsed.episodeNumber),
-            inArray(reviews.authorId, watcherIds),
-          ),
-        ),
-    ]);
-    const userMap = new Map(watcherUsers.map((user) => [user.id, user] as const));
-    const ratingMap = new Map(ratingRows.map((row) => [row.authorId, row.rating] as const));
+      .innerJoin(episodeProgress, eq(episodeProgress.userId, follows.followeeId))
+      .where(and(
+        eq(follows.followerId, viewer.id),
+        eq(episodeProgress.showId, parsed.showId),
+        eq(episodeProgress.seasonNumber, parsed.seasonNumber),
+        eq(episodeProgress.episodeNumber, parsed.episodeNumber),
+      ))
+      .orderBy(desc(episodeProgress.watchedAt), episodeProgress.userId)
+      .limit(12)
+      .as("recent");
+    const rows = await db
+      .select({
+        user: users,
+        watchedAt: recent.watchedAt,
+        total: recent.total,
+        rating: sql<number | null>`(
+          select rating from reviews
+          where author_id = ${recent.userId} and show_id = ${parsed.showId}
+            and season_number = ${parsed.seasonNumber} and episode_number = ${parsed.episodeNumber}
+          order by coalesce(updated_at, created_at) desc, id desc limit 1
+        )`,
+      })
+      .from(recent)
+      .innerJoin(users, eq(users.id, recent.userId))
+      .orderBy(desc(recent.watchedAt), recent.userId);
     return {
-      watchers: visible.flatMap((row) => {
-        const user = userMap.get(row.userId);
-        if (!user) return [];
-        return [
-          {
-            user: toClientUser(user),
-            avatarUrl: user.avatarUrl ?? user.image ?? null,
-            watchedAt: row.watchedAt,
-            rating: ratingMap.get(row.userId) ?? null,
-          },
-        ];
-      }),
-      totalCount: progressRows.length,
+      watchers: rows.map(({ user, watchedAt, rating }) => ({
+        user: toClientUser(user),
+        avatarUrl: user.avatarUrl ?? user.image ?? null,
+        watchedAt,
+        rating,
+      })),
+      totalCount: rows[0]?.total ?? 0,
     };
   },
   "lists:get": async ({ args, req }) => {
@@ -7122,9 +7081,9 @@ export const mutationHandlers: Record<string, RpcHandler> = {
           context,
           existingProgress,
         });
-        const facts = computeShowProgressFactsFromContext(
+        const facts = watchTierFromContext(
           { ...context, detailPayload: backfill.detailPayload },
-          backfill.progressRows ?? existingProgress,
+          getLatestWatchedEpisode(backfill.progressRows ?? existingProgress),
         );
         status = resolveWatchTier(facts);
         if (status === "watching" && facts.releasedCount === 0) {
@@ -8400,25 +8359,23 @@ export const actionHandlers: Record<string, RpcHandler> = {
   },
   "shows:getSeasonDetails": async ({ args }) => {
     const parsed = z.object({ showId: z.string(), seasonNumber: z.number() }).parse(args ?? {});
-    const showRows = await db.select().from(shows).where(eq(shows.id, parsed.showId)).limit(1);
-    const show = showRows[0];
-    if (!show || show.externalSource !== "tmdb") return null;
-    // Read-through: v2 cache rows carry everything the guide and episode
-    // sheet render, so a fresh hit skips TMDB entirely (this handler used to
-    // fetch live on every call — 3 TMDB round trips per show open). v1 rows
-    // (up-next-only shape) fall through and get upgraded by the write below.
-    const cachedSeasons = await readSeasonCacheEntries([
-      { externalId: show.externalId, seasonNumber: parsed.seasonNumber },
-    ]).catch(() => new Map<string, never>());
-    const cachedEntry = cachedSeasons.get(
-      seasonCacheKey(show.externalId, parsed.seasonNumber),
-    );
-    if (
-      cachedEntry &&
-      cachedEntry.expiresAt > Date.now() &&
-      (cachedEntry.payload.version ?? 1) >= SEASON_CACHE_PAYLOAD_VERSION
-    ) {
-      return seasonDetailsFromCachedPayload(cachedEntry.payload);
+    // One indexed lookup on a warm guide. Don't pull the full show row or
+    // transfer expired detail payloads we cannot use.
+    const [show] = await db
+      .select({ externalId: shows.externalId, cached: tmdbSeasonCache.payload })
+      .from(shows)
+      .leftJoin(tmdbSeasonCache, and(
+        eq(tmdbSeasonCache.externalSource, shows.externalSource),
+        eq(tmdbSeasonCache.externalId, shows.externalId),
+        eq(tmdbSeasonCache.seasonNumber, parsed.seasonNumber),
+        gt(tmdbSeasonCache.expiresAt, Date.now()),
+      ))
+      .where(and(eq(shows.id, parsed.showId), eq(shows.externalSource, "tmdb")))
+      .limit(1);
+    if (!show) return null;
+    const cached = show.cached as CachedSeasonPayload | null;
+    if (Array.isArray(cached?.episodes) && (cached.version ?? 1) >= SEASON_CACHE_PAYLOAD_VERSION) {
+      return seasonDetailsFromCachedPayload(cached);
     }
     const payload = normalizeTmdbSeasonDetails(
       await tmdb(`/tv/${show.externalId}/season/${parsed.seasonNumber}`),
@@ -8427,7 +8384,10 @@ export const actionHandlers: Record<string, RpcHandler> = {
     // guide so the continue rail has metadata without its own TMDB call.
     const slim = slimSeasonPayload(payload);
     if (slim) {
-      await upsertSeasonCacheEntry(show.externalId, slim).catch(() => {});
+      deferBackgroundWork(
+        upsertSeasonCacheEntry(show.externalId, slim),
+        "episode guide cache refresh",
+      );
     }
     return payload;
   },
@@ -8439,9 +8399,7 @@ export const actionHandlers: Record<string, RpcHandler> = {
     if (!process.env.OMDB_API_KEY) return null;
     // Show + cached external_ids in one slim read; no full payload crosses
     // the wire and the id write-back never blocks the rating fetch.
-    const context = await loadShowMetadataContext(parsed.showId);
-    if (!context.show) return null;
-    const imdbId = await ensureShowImdbId(context);
+    const imdbId = await ensureShowImdbId(parsed.showId);
     if (!imdbId) return null;
     return await getImdbRatings(imdbId, parsed.seasonNumbers ?? []);
   },

@@ -145,7 +145,8 @@ async function loadFacetsForShows(showIds: string[]) {
   }
   const batches = await Promise.all(
     chunks.map((chunk) =>
-      db.select().from(showFacets).where(inArray(showFacets.showId, chunk)),
+      db.select({ showId: showFacets.showId, facetKey: showFacets.facetKey, score: showFacets.score })
+        .from(showFacets).where(inArray(showFacets.showId, chunk)),
     ),
   );
   for (const row of batches.flat()) {

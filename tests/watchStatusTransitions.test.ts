@@ -2,6 +2,7 @@ import { describe, expect, it } from "@jest/globals";
 
 import {
   computeShowProgressFacts,
+  computeWatchTierFacts,
   listReleasedEpisodes,
   normalizeWatchStatus,
   readLastAiredEpisode,
@@ -22,6 +23,29 @@ function facts(overrides: Partial<ShowProgressFacts> = {}): ShowProgressFacts {
     ...overrides,
   };
 }
+
+describe("status-only progress", () => {
+  it("matches the full progress engine across gaps, specials, stale and missing metadata", () => {
+    const seasons = [0, 1, 3, 4, 5].map((seasonNumber) => ({
+      seasonNumber,
+      episodeCount: seasonNumber === 4 ? 0 : 5,
+    }));
+    const positions = seasons.flatMap(({ seasonNumber }) =>
+      [1, 4, 5, 7].map((episodeNumber) => ({ seasonNumber, episodeNumber })),
+    );
+    for (const latest of [null, ...positions]) {
+      const watchedEpisodes = latest ? [latest, { seasonNumber: 0, episodeNumber: 1 }] : [];
+      for (const lastAiredEpisode of [null, ...positions]) {
+        for (const isEnded of [true, false]) {
+          const metadata = { seasons, isEnded, lastAiredEpisode };
+          const full = computeShowProgressFacts({ ...metadata, watchedEpisodes });
+          expect({ ...computeWatchTierFacts(metadata, latest), gapEpisodes: full.gapEpisodes })
+            .toEqual(full);
+        }
+      }
+    }
+  });
+});
 
 describe("resolveWatchTier", () => {
   it("is watching while released episodes remain past the frontier", () => {
