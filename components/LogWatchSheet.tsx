@@ -40,6 +40,7 @@ import {
 } from "../lib/watchLogOptimistic";
 
 import { GlassSurface } from "./NativeGlass";
+import { HorizontalRail } from "./HorizontalRail";
 import { StarRating } from "./StarRating";
 
 // One place to log a viewing, for casual and hardcore trackers alike. The
@@ -48,16 +49,18 @@ import { StarRating } from "./StarRating";
 // reaction, note, rewatch flag — is optional dials on the same sheet. Also
 // edits an existing diary entry when `editLog` is set.
 
-export type LogWatchScope = {
+type LogProgress = {
+  alreadyWatched: boolean;
+  markEpisodes?: { episodeNumber: number; title?: string }[];
+};
+
+export type LogWatchScope = LogProgress & {
   key: string;
   label: string;
   seasonNumber?: number;
   episodeNumber?: number;
   episodeTitle?: string;
-  // Already fully watched → this viewing defaults to a rewatch.
-  alreadyWatched: boolean;
-  // Season scope: released episodes to mark watched alongside a first watch.
-  markEpisodes?: { episodeNumber: number; title?: string }[];
+  resolveProgress?: () => Promise<LogProgress>;
 };
 
 export type EditableWatchLog = {
@@ -150,7 +153,11 @@ function SectionLabel({ children }: { children: string }) {
   );
 }
 
-export function LogWatchSheet({
+export function LogWatchSheet(props: LogWatchSheetProps) {
+  return props.visible ? <OpenLogWatchSheet {...props} /> : null;
+}
+
+function OpenLogWatchSheet({
   visible,
   onClose,
   showId,
@@ -241,13 +248,42 @@ export function LogWatchSheet({
   const [rating, setRating] = useState(0);
   const [reaction, setReaction] = useState<string | null>(null);
   const [note, setNote] = useState("");
-  const [isRewatch, setIsRewatch] = useState(false);
+  const [rewatchOverride, setRewatchOverride] = useState<boolean | null>(null);
+  const [resolution, setResolution] = useState<{
+    source: LogWatchScope;
+    progress: LogProgress | null;
+  } | null>(null);
+  const [retry, setRetry] = useState(0);
   const [saving, setSaving] = useState(false);
 
-  const scope = useMemo(() => {
+  const selected = useMemo(() => {
     if (isEdit || !scopes || scopes.length === 0) return null;
     return scopes.find((entry) => entry.key === scopeKey) ?? scopes[0]!;
   }, [isEdit, scopeKey, scopes]);
+
+  useEffect(() => {
+    if (!selected?.resolveProgress) return;
+    let cancelled = false;
+    void selected.resolveProgress().then(
+      (progress) => {
+        if (!cancelled) setResolution({ source: selected, progress });
+      },
+      () => {
+        if (!cancelled) setResolution({ source: selected, progress: null });
+      },
+    );
+    return () => { cancelled = true; };
+  }, [selected, retry]);
+
+  const resolved = resolution?.source === selected ? resolution.progress : undefined;
+  const waiting = !!selected?.resolveProgress && resolved === undefined;
+  const failed = !!selected?.resolveProgress && resolved === null;
+  const scope = resolved ? { ...selected!, ...resolved } : selected;
+  const isRewatch = rewatchOverride ?? Boolean(scope?.alreadyWatched);
+  const saveDisabled = saving || waiting || failed || (!isEdit && !scope);
+  // The API accepts at most 500 episodes per log. Never silently truncate.
+  const diaryOnly = !!scope?.resolveProgress && !!resolved && !resolved.alreadyWatched &&
+    (!resolved.markEpisodes?.length || resolved.markEpisodes.length > 500);
 
   // Re-seed local state each time the sheet opens (create defaults or the
   // edited entry's current values).
@@ -267,7 +303,7 @@ export function LogWatchSheet({
       setRating(typeof editLog.rating === "number" ? editLog.rating : 0);
       setReaction(editLog.reaction ?? null);
       setNote(editLog.note ?? "");
-      setIsRewatch(Boolean(editLog.isRewatch));
+      setRewatchOverride(Boolean(editLog.isRewatch));
     } else {
       const initial =
         (initialScopeKey && scopes?.find((entry) => entry.key === initialScopeKey)) ||
@@ -279,7 +315,7 @@ export function LogWatchSheet({
       setRating(0);
       setReaction(null);
       setNote("");
-      setIsRewatch(Boolean(initial?.alreadyWatched));
+      setRewatchOverride(null);
     }
     setSaving(false);
   }, [currentYear, editLog, initialScopeKey, now, scopes, visible]);
@@ -287,10 +323,12 @@ export function LogWatchSheet({
   // Switching scope re-derives the rewatch default for that target.
   const handleSelectScope = useCallback(
     (entry: LogWatchScope) => {
+      if (entry === selected || saving) return;
       setScopeKey(entry.key);
-      setIsRewatch(entry.alreadyWatched);
+      setResolution(null);
+      setRewatchOverride(null);
     },
-    [],
+    [selected, saving],
   );
 
   const originalChipLabel = isEdit
@@ -365,7 +403,7 @@ export function LogWatchSheet({
   };
 
   const handleSave = async () => {
-    if (saving) return;
+    if (saveDisabled) return;
     setSaving(true);
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     try {
@@ -409,7 +447,7 @@ export function LogWatchSheet({
           ...(rating >= 0.5 ? { rating } : {}),
           ...(reaction ? { reaction } : {}),
           isRewatch,
-          ...(scope.markEpisodes && scope.markEpisodes.length > 0 && !scope.alreadyWatched
+          ...(!diaryOnly && scope.markEpisodes && scope.markEpisodes.length > 0 && !scope.alreadyWatched
             ? { markEpisodes: scope.markEpisodes }
             : {}),
         });
@@ -448,10 +486,10 @@ export function LogWatchSheet({
           <Text className="text-[16px] font-semibold text-text-primary">
             {isEdit ? "Edit Entry" : "Log a Watch"}
           </Text>
-          <Pressable accessibilityLabel="Save entry" onPress={handleSave} disabled={saving}>
+          <Pressable accessibilityLabel="Save entry" onPress={handleSave} disabled={saveDisabled}>
             <Text
               className="text-[16px] font-semibold"
-              style={{ color: saving ? "#8993A6" : accent.ramp[400] }}
+              style={{ color: saveDisabled ? "#8993A6" : accent.ramp[400] }}
             >
               {saving ? "Saving…" : "Save"}
             </Text>
@@ -481,7 +519,7 @@ export function LogWatchSheet({
           {!isEdit && scopes && scopes.length > 1 ? (
             <>
               <SectionLabel>What did you watch?</SectionLabel>
-              <View className="flex-row flex-wrap" style={{ gap: 8 }}>
+              <HorizontalRail accessibilityLabel="Choose what you watched" contentContainerStyle={{ gap: 8 }}>
                 {scopes.map((entry) => (
                   <Chip
                     key={entry.key}
@@ -490,8 +528,36 @@ export function LogWatchSheet({
                     onPress={() => handleSelectScope(entry)}
                   />
                 ))}
-              </View>
+              </HorizontalRail>
             </>
+          ) : null}
+          {waiting ? (
+            <Text accessibilityLiveRegion="polite" className="mt-3 text-sm text-text-secondary">
+              Checking watched episodes…
+            </Text>
+          ) : failed && selected ? (
+            <View>
+              <Text accessibilityRole="alert" className="my-3 text-sm text-text-secondary">
+                Couldn't check this season. Your entry is still here.
+              </Text>
+              <View className="flex-row flex-wrap" style={{ gap: 8 }}>
+                <Chip label="Retry" active onPress={() => {
+                  setResolution(null);
+                  setRetry((count) => count + 1);
+                }} />
+                <Chip label="Diary only" active={false} onPress={() =>
+                  setResolution({ source: selected, progress: { alreadyWatched: false } })
+                } />
+              </View>
+            </View>
+          ) : diaryOnly ? (
+            <Text className="mt-3 text-sm text-text-secondary">
+              This entry will only update your diary.
+            </Text>
+          ) : !scope?.alreadyWatched && scope?.markEpisodes?.length ? (
+            <Text accessibilityLiveRegion="polite" className="mt-3 text-sm text-text-secondary">
+              Also marks {scope.markEpisodes.length} episode{scope.markEpisodes.length === 1 ? "" : "s"} as watched
+            </Text>
           ) : null}
 
           <SectionLabel>When did you watch it?</SectionLabel>
@@ -607,7 +673,7 @@ export function LogWatchSheet({
             accessibilityState={{ checked: isRewatch }}
             onPress={() => {
               lightHaptic();
-              setIsRewatch((current) => !current);
+              setRewatchOverride(!isRewatch);
             }}
             className="flex-row items-center active:opacity-70"
             style={{
@@ -700,15 +766,6 @@ export function LogWatchSheet({
             />
           </GlassSurface>
 
-          {!isEdit && scope && !scope.alreadyWatched && scope.markEpisodes && scope.markEpisodes.length > 0 ? (
-            <View className="mt-4 flex-row items-center" style={{ gap: 6 }}>
-              <Ionicons name="checkmark-done-outline" size={14} color="#8993A6" />
-              <Text className="text-[12px] text-text-tertiary">
-                Also marks {scope.markEpisodes.length} episode
-                {scope.markEpisodes.length === 1 ? "" : "s"} as watched
-              </Text>
-            </View>
-          ) : null}
           {isEdit && editLog ? (
             <Text className="mt-4 text-[12px] text-text-tertiary">
               Logged {formatDate(editLog.watchedAt)} · edits only touch this entry

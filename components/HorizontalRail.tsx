@@ -4,6 +4,7 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type RefObject,
 } from "react";
 import {
   Platform,
@@ -23,6 +24,7 @@ import { useIsDesktopWeb } from "../lib/webLayout";
 
 type HorizontalRailProps = {
   children: ReactNode;
+  scrollRef?: RefObject<ScrollView | null>;
   contentContainerStyle?: ScrollViewProps["contentContainerStyle"];
   snapToInterval?: number;
   decelerationRate?: ScrollViewProps["decelerationRate"];
@@ -45,6 +47,7 @@ type HorizontalRailProps = {
 // layout events, which go stale when a hidden tab screen is re-shown.
 export function HorizontalRail({
   children,
+  scrollRef: providedRef,
   contentContainerStyle,
   snapToInterval,
   decelerationRate,
@@ -54,7 +57,8 @@ export function HorizontalRail({
   endReachedThresholdPx = RAIL_REVEAL_THRESHOLD_PX,
 }: HorizontalRailProps) {
   const isDesktopWeb = useIsDesktopWeb();
-  const scrollRef = useRef<ScrollView>(null);
+  const internalRef = useRef<ScrollView>(null);
+  const scrollRef = providedRef ?? internalRef;
   const [hovered, setHovered] = useState(false);
   const [focusWithin, setFocusWithin] = useState(false);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
@@ -77,7 +81,7 @@ export function HorizontalRail({
       getScrollableNode?: () => HTMLElement;
     } | null;
     return ref?.getScrollableNode?.() ?? null;
-  }, []);
+  }, [scrollRef]);
 
   const checkEndReached = useCallback(() => {
     const handler = onEndReachedRef.current;
@@ -127,7 +131,7 @@ export function HorizontalRail({
         }
       }, 320);
     },
-    [getScrollNode],
+    [getScrollNode, scrollRef],
   );
 
   const handleScroll = useCallback(

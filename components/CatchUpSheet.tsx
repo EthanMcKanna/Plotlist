@@ -72,7 +72,11 @@ function errorMessageOf(error: unknown) {
   return String((error as Error)?.message ?? error);
 }
 
-export function CatchUpSheet({
+export function CatchUpSheet(props: CatchUpSheetProps) {
+  return props.visible ? <OpenCatchUpSheet key={props.showId} {...props} /> : null;
+}
+
+function OpenCatchUpSheet({
   visible,
   onClose,
   showId,
@@ -126,14 +130,6 @@ export function CatchUpSheet({
       setPhase("error");
     }
   }, [getBrief, showId]);
-
-  // The sheet is reused across shows (continue page) — never let one show's
-  // brief flash while another's loads.
-  useEffect(() => {
-    setResult(null);
-    setPhase("loading");
-    setErrorText(null);
-  }, [showId]);
 
   useEffect(() => {
     if (!visible) return;

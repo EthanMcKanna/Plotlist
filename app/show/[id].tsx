@@ -134,7 +134,8 @@ import {
   optimisticRemoveEpisodeRating,
 } from "../../lib/episodeRatingOptimistic";
 import {
-  PREFETCH_SEASONS,
+  initialGuidePosition,
+  type GuidePosition,
   getSeasonLoadErrorMessage,
   type SeasonLoadState,
 } from "../../lib/seasonGuide";
@@ -1088,7 +1089,7 @@ export default function ShowScreen() {
       ),
     [listMembership],
   );
-  const queriedEpisodeProgress = useQuery(
+  const { data: queriedEpisodeProgress, isLoading: loadingProgress } = useQueryState(
     api.episodeProgress.getProgressForShow,
     progressArgs,
   );
@@ -1690,7 +1691,9 @@ export default function ShowScreen() {
           setSeasonRequestState(seasonNumber, "error", errorMessage);
           throw new Error(errorMessage, { cause: error });
         } finally {
-          seasonLoadPromisesRef.current.delete(seasonNumber);
+          if (activeShowExternalIdRef.current === externalId) {
+            seasonLoadPromisesRef.current.delete(seasonNumber);
+          }
         }
       };
 
@@ -1699,40 +1702,6 @@ export default function ShowScreen() {
       return await inFlightLoad;
     },
     [cacheSeasonDetails, getSeasonDetails, setSeasonRequestState, show?.externalId, showId],
-  );
-
-  const ensureSeasonDetailsLoaded = useCallback(
-    async (seasonNumbers: number[], options?: { forceRetry?: boolean }) => {
-      const loadedSeasonDetails = new Map<number, any>();
-      const uniqueSeasonNumbers = Array.from(new Set(seasonNumbers));
-
-      // Seasons load concurrently — each is an independent TMDB proxy call
-      // and loadSeasonDetails dedupes per-season in-flight requests.
-      await Promise.all(
-        uniqueSeasonNumbers.map(async (seasonNumber) => {
-          const existingDetails = seasonDetailsByNumberRef.current[seasonNumber];
-          if (existingDetails !== undefined) {
-            loadedSeasonDetails.set(seasonNumber, existingDetails);
-            return;
-          }
-
-          const requestState = seasonLoadStateByNumberRef.current[seasonNumber] ?? "idle";
-          if (requestState === "error" && !options?.forceRetry) {
-            return;
-          }
-
-          try {
-            const details = await loadSeasonDetails(seasonNumber, options);
-            loadedSeasonDetails.set(seasonNumber, details);
-          } catch (error) {
-            console.error("Failed to fetch season details:", error);
-          }
-        }),
-      );
-
-      return loadedSeasonDetails;
-    },
-    [loadSeasonDetails],
   );
 
   const seasonsWithEpisodes = useMemo(
@@ -1785,8 +1754,8 @@ export default function ShowScreen() {
     async (target: { seasonNumber: number; episode?: any; pick?: "first" | "last" }) => {
       let episode = target.episode ?? null;
       if (!episode) {
-        const detailsMap = await ensureSeasonDetailsLoaded([target.seasonNumber]);
-        const episodes = detailsMap.get(target.seasonNumber)?.episodes ?? [];
+        const details = await loadSeasonDetails(target.seasonNumber).catch(() => null);
+        const episodes = details?.episodes ?? [];
         if (episodes.length === 0) return;
         episode = target.pick === "last" ? episodes[episodes.length - 1] : episodes[0];
       }
@@ -1804,38 +1773,32 @@ export default function ShowScreen() {
       // Fresh episode starts reading from the top.
       sheetScrollRef.current?.scrollTo({ y: 0, animated: false });
     },
-    [ensureSeasonDetailsLoaded, seasonsWithEpisodes],
+    [loadSeasonDetails, seasonsWithEpisodes],
   );
 
-  // Scope entries for the log-a-watch sheet. Seasons with loaded details
-  // know which released episodes are unwatched (so a first-watch season log
-  // can mark them); unloaded seasons still log, just without marking.
+  // A season log should behave identically whether the guide has been
+  // opened or not. Only resolve the season the viewer actually chooses.
   const buildSeasonLogScope = useCallback(
     (season: any): LogWatchScope => {
       const seasonNumber = season.season_number as number;
-      const details = seasonDetailsByNumber[seasonNumber];
-      const episodes = (details?.episodes ?? [])
-        .map((episode: any) => ({
-          episodeNumber: episode.episodeNumber ?? episode.episode_number,
-          title: episode.name,
-          airDate: episode.airDate ?? episode.air_date ?? null,
-        }))
-        .filter((episode: any) => isEpisodeAvailable(episode.airDate));
-      const unwatched = episodes.filter(
-        (episode: any) => !watchedEpisodeSet.has(`S${seasonNumber}E${episode.episodeNumber}`),
-      );
       return {
         key: `season:${seasonNumber}`,
         label: season.name ?? `Season ${seasonNumber}`,
         seasonNumber,
-        alreadyWatched: episodes.length > 0 && unwatched.length === 0,
-        markEpisodes: unwatched.map((episode: any) => ({
-          episodeNumber: episode.episodeNumber,
-          title: episode.title,
-        })),
+        alreadyWatched: false,
+        resolveProgress: async () => {
+          const details = await loadSeasonDetails(seasonNumber, { forceRetry: true });
+          const released = (details?.episodes ?? []).filter((episode: any) =>
+            isEpisodeAvailable(episode.airDate ?? episode.air_date),
+          );
+          const markEpisodes = released
+            .filter((episode: any) => !watchedEpisodeSet.has(`S${seasonNumber}E${episode.episodeNumber}`))
+            .map((episode: any) => ({ episodeNumber: episode.episodeNumber, title: episode.name }));
+          return { alreadyWatched: released.length > 0 && !markEpisodes.length, markEpisodes };
+        },
       };
     },
-    [isEpisodeAvailable, seasonDetailsByNumber, watchedEpisodeSet],
+    [isEpisodeAvailable, loadSeasonDetails, watchedEpisodeSet],
   );
 
   const openLogSheetForShow = useCallback(() => {
@@ -1892,23 +1855,44 @@ export default function ShowScreen() {
     imdbUnavailableRef.current = false;
   }, [isShowPreview, show?.externalId]);
 
-  // IMDb ratings load lazily and merge into one map: the show-level rating as
-  // soon as the show is known, then each season's episode ratings as that
-  // season's guide entries load. Every requested slot is resolved (data or
-  // null) when a response lands so skeletons always clear; results are keyed
-  // by show/season, so late responses merge safely and only a show switch
-  // discards them.
+  // Choose once on entry. A tap on Watch must never flip pages or seasons
+  // while the viewer is still looking at the episode they just checked.
+  const [guideSelection, setGuideSelection] = useState<
+    (GuidePosition & { showId: typeof showId }) | null
+  >(null);
+  const guidePosition = useMemo(() => {
+    if (guideSelection && guideSelection.showId === showId && seasonsWithEpisodes.some(
+      (season: any) => season.season_number === guideSelection.seasonNumber,
+    )) return guideSelection;
+    if (loadingProgress && !openSeason) return null;
+    const position = initialGuidePosition(
+      seasonsWithEpisodes, episodeProgress, isEpisodeAvailable, openSeason, openEpisode,
+    );
+    return position ? { showId, ...position } : null;
+  }, [episodeProgress, guideSelection, isEpisodeAvailable, loadingProgress, openEpisode, openSeason, seasonsWithEpisodes, showId]);
+
   useEffect(() => {
-    if (isShowPreview || !showId || !show?.externalId || imdbUnavailableRef.current) {
+    if (!guidePosition) return;
+    if (guidePosition !== guideSelection) setGuideSelection(guidePosition);
+    if (isShowPreview || !show?.externalId) return;
+    // loadSeasonDetails owns the in-flight map and the guide's retry state.
+    void loadSeasonDetails(guidePosition.seasonNumber).catch(() => {});
+  }, [guidePosition, guideSelection, isShowPreview, loadSeasonDetails, show?.externalId]);
+
+  // Fetch the show and visible season's ratings together, concurrently with
+  // the episode list. Diary-only season reads shouldn't pull in IMDb data.
+  const guideSeason = guidePosition?.seasonNumber;
+  const sheetSeason = selectedEpisode?.seasonNumber;
+  const waitingForGuide = !guideSeason && !sheetSeason &&
+    (loadingProgress || (!activeDetails && extendedDetailsQuery.isLoading));
+  useEffect(() => {
+    if (isShowPreview || !showId || !show?.externalId || imdbUnavailableRef.current || waitingForGuide) {
       return;
     }
     const externalId = show.externalId;
-    const pendingSeasons = Object.keys(seasonDetailsByNumber)
-      .map(Number)
-      .filter(
-        (seasonNumber) =>
-          seasonNumber >= 1 && !imdbRequestedSeasonsRef.current.has(seasonNumber),
-      );
+    const pendingSeasons = Array.from(new Set([guideSeason, sheetSeason])).filter(
+      (n): n is number => n != null && n >= 1 && !imdbRequestedSeasonsRef.current.has(n),
+    );
     if (imdbShowRequestedRef.current && pendingSeasons.length === 0) {
       return;
     }
@@ -1963,7 +1947,7 @@ export default function ShowScreen() {
         }
         resolvePending(null);
       });
-  }, [getImdbRatings, isShowPreview, seasonDetailsByNumber, show?.externalId, showId]);
+  }, [getImdbRatings, guideSeason, isShowPreview, sheetSeason, show?.externalId, showId, waitingForGuide]);
 
   // Clear episode content after sheet dismiss animation (fallback if onDismiss doesn't fire)
   useEffect(() => {
@@ -2043,8 +2027,8 @@ export default function ShowScreen() {
       return;
     }
     if (seasonDetailsByNumberRef.current[openSeason] !== undefined) return;
-    void ensureSeasonDetailsLoaded([openSeason]);
-  }, [isShowPreview, openSeason, show?.externalId, ensureSeasonDetailsLoaded]);
+    void loadSeasonDetails(openSeason).catch(() => {});
+  }, [isShowPreview, openSeason, show?.externalId, loadSeasonDetails]);
 
   // Once the deep-linked season's real episode data arrives, replace the
   // lightweight preview with the full episode (crew, guest stars, exact air
@@ -2076,50 +2060,6 @@ export default function ShowScreen() {
       };
     });
   }, [openSeason, openEpisode, seasonDetailsByNumber, seasonsWithEpisodes]);
-
-  const prefetchedSeasonNumbers = useMemo<number[]>(
-    () =>
-      seasonsWithEpisodes
-        .slice(0, PREFETCH_SEASONS)
-        .map((season: any) => season.season_number),
-    [seasonsWithEpisodes],
-  );
-
-  useEffect(() => {
-    if (!show?.externalId || prefetchedSeasonNumbers.length === 0) return;
-
-    let cancelled = false;
-
-    const prefetchSeasons = async () => {
-      const missingSeasonNumbers = prefetchedSeasonNumbers.filter((seasonNumber: number) => {
-        const requestState = seasonLoadStateByNumberRef.current[seasonNumber] ?? "idle";
-        return (
-          seasonDetailsByNumberRef.current[seasonNumber] === undefined &&
-          requestState !== "loading" &&
-          requestState !== "error"
-        );
-      });
-
-      if (missingSeasonNumbers.length === 0) {
-        return;
-      }
-
-      await ensureSeasonDetailsLoaded(missingSeasonNumbers);
-      if (cancelled) {
-        return;
-      }
-    };
-
-    void prefetchSeasons();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    ensureSeasonDetailsLoaded,
-    show?.externalId,
-    prefetchedSeasonNumbers,
-  ]);
 
   // Earlier episodes (strictly before the target) the user hasn't checked
   // off, from season episode counts — the data the guide already renders
@@ -2202,17 +2142,17 @@ export default function ShowScreen() {
   // re-render doesn't force the whole guide to re-render.
   const handleRequestSeason = useCallback(
     (seasonNumber: number) => {
-      if (!isShowPreview) void ensureSeasonDetailsLoaded([seasonNumber]);
+      setGuideSelection({ showId, seasonNumber, episodeNumber: 1 });
     },
-    [ensureSeasonDetailsLoaded, isShowPreview],
+    [showId],
   );
 
   const handleRetrySeason = useCallback(
     (seasonNumber: number) => {
       if (isShowPreview) return;
-      void ensureSeasonDetailsLoaded([seasonNumber], { forceRetry: true });
+      void loadSeasonDetails(seasonNumber, { forceRetry: true }).catch(() => {});
     },
-    [ensureSeasonDetailsLoaded, isShowPreview],
+    [loadSeasonDetails, isShowPreview],
   );
 
   const handleMarkSeasonWatched = useCallback(
@@ -3087,6 +3027,7 @@ export default function ShowScreen() {
         {seasonsWithEpisodes.length > 0 && (
           <EpisodeGuide
             seasons={seasonsWithEpisodes}
+            initialPosition={guidePosition}
             key={showId}
             seasonDetailsByNumber={seasonDetailsByNumber}
             seasonLoadStateByNumber={seasonLoadStateByNumber}
@@ -3760,7 +3701,7 @@ export default function ShowScreen() {
           const myEpReviewText = myEpData?.reviewText;
           const epCode = `S${String(selectedEpisode.seasonNumber).padStart(2, "0")} E${String(selectedEpisode.episode.episodeNumber).padStart(2, "0")}`;
           const sheetImdbSeason = imdbRatings.seasons[selectedEpisode.seasonNumber];
-          const sheetImdbLoading = sheetImdbSeason === undefined;
+          const sheetImdbLoading = !imdbUnavailableRef.current && sheetImdbSeason === undefined;
           const sheetImdbRating =
             sheetImdbSeason?.episodes.find(
               (entry) => entry.episodeNumber === selectedEpisode.episode.episodeNumber,

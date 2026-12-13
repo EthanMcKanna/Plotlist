@@ -118,3 +118,17 @@ it("keeps browsing available to guests without exposing watch controls", () => {
   expect(screen.getByLabelText("Open S1E1: Episode 1")).toBeTruthy();
   expect(screen.queryByLabelText(/watched/)).toBeNull();
 });
+
+it("opens on the episode's actual page and keeps a manual selection through updates", () => {
+  const props = guideProps();
+  const initialPosition = { seasonNumber: 1, episodeNumber: 13 };
+  const view = render(<EpisodeGuide {...props} initialPosition={initialPosition} />);
+  expect(screen.getByText("Episode 13")).toBeTruthy();
+  fireEvent.press(screen.getByLabelText("Season 2"));
+  view.rerender(
+    <EpisodeGuide {...props} initialPosition={initialPosition} watchedEpisodeSet={new Set(["S2E1"])} />,
+  );
+  expect(screen.getByLabelText("Unmark S2E1 watched")).toBeTruthy();
+  expect(screen.queryByText("Episode 13")).toBeNull();
+  expect(props.onRequestSeason).toHaveBeenCalledTimes(1);
+});

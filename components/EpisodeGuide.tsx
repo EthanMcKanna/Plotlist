@@ -1,11 +1,11 @@
-import { memo, useMemo, useState } from "react";
-import { Platform, Pressable, Text, View } from "react-native";
+import { memo, useMemo, useRef, useState } from "react";
+import { Platform, Pressable, type ScrollView, Text, View } from "react-native";
 import * as Haptics from "expo-haptics";
 import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
 
 import { useAccent } from "../lib/appearanceStore";
-import { EPISODES_PER_PAGE, episodePage, type SeasonLoadState } from "../lib/seasonGuide";
+import { EPISODES_PER_PAGE, episodePage, type GuidePosition, type SeasonLoadState } from "../lib/seasonGuide";
 import { useIsWideLayout } from "../lib/webLayout";
 import { formatAirDate } from "../lib/format";
 import { resizeTmdbImageUrl } from "../lib/tmdbImages";
@@ -46,6 +46,7 @@ type EpisodeGuideImdbSeason = {
 
 type EpisodeGuideProps = {
   seasons: EpisodeGuideSeason[];
+  initialPosition?: GuidePosition | null;
   seasonDetailsByNumber: Record<number, { episodes?: EpisodeGuideEpisode[] } | undefined>;
   seasonLoadStateByNumber: Record<number, SeasonLoadState | undefined>;
   seasonLoadErrorByNumber: Record<number, string | undefined>;
@@ -81,6 +82,7 @@ function tmdbImageUrl(path: unknown, size = "original") {
 
 function EpisodeGuideComponent({
   seasons,
+  initialPosition,
   seasonDetailsByNumber,
   seasonLoadStateByNumber,
   seasonLoadErrorByNumber,
@@ -101,7 +103,9 @@ function EpisodeGuideComponent({
   const wide = useIsWideLayout();
 
   const [selection, setSelection] = useState<{ number: number; page: number }>();
-  const season = seasons.find((item) => item.season_number === selection?.number) ?? seasons[0];
+  const railRef = useRef<ScrollView>(null);
+  const target = selection?.number ?? initialPosition?.seasonNumber;
+  const season = seasons.find((item) => item.season_number === target) ?? seasons[0];
   const number = season?.season_number;
   const details = seasonDetailsByNumber[number];
 
@@ -143,9 +147,12 @@ function EpisodeGuideComponent({
   const state = seasonLoadStateByNumber[number] ?? "idle";
   const poster = season.posterPath ?? tmdbImageUrl(season.poster_path, "w342");
   const seasonAction = `${complete ? "Unmark" : "Mark"} ${season.name} watched`;
+  const initialIndex = !selection && number === initialPosition?.seasonNumber
+    ? episodes.findIndex((e) => e.episodeNumber === initialPosition.episodeNumber)
+    : 0;
   const { page, start, end, pages } = episodePage(
     episodes.length,
-    selection?.number === number ? selection.page : 0,
+    selection?.number === number ? selection.page : Math.floor(initialIndex / EPISODES_PER_PAGE),
   );
   const count = episodes.length || season.episode_count || 0;
   // A manual jump avoids unexpectedly moving the page under a tap when
@@ -169,6 +176,7 @@ function EpisodeGuideComponent({
       {seasons.length > 1 ? (
         <View className="mt-3">
           <HorizontalRail
+            scrollRef={railRef}
             accessibilityLabel="Choose a season"
             contentContainerStyle={{ paddingHorizontal: 24, gap: 8 }}
           >
@@ -177,6 +185,12 @@ function EpisodeGuideComponent({
               return (
                 <Pressable
                   key={item.season_number}
+                  onLayout={selected && !selection && item !== seasons[0] ? (event) => {
+                    railRef.current?.scrollTo({
+                      x: Math.max(0, event.nativeEvent.layout.x - 48),
+                      animated: false,
+                    });
+                  } : undefined}
                   accessibilityRole="button"
                   accessibilityState={{ selected }}
                   accessibilityLabel={item.name}
