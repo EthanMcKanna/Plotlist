@@ -1,9 +1,27 @@
 import { describe, expect, it } from "@jest/globals";
-import { execSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { execFileSync, execSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
+// Clean checkouts (including Linux CI) don't have the gitignored iOS
+// project. Check Expo's resolved Apple pods there. With a generated native
+// project always require the actual lockfile, including both native modules.
+const iosDir = join(process.cwd(), "ios");
+const hasNativeProject = existsSync(iosDir);
+function applePods(): string[] {
+  if (hasNativeProject) {
+    return readFileSync(join(iosDir, "Podfile.lock"), "utf8").split("\n")
+      .flatMap((line) => line.match(/^ {2}- ([^ (]+)/)?.[1] ?? []);
+  }
+  const cli = join(process.cwd(), "node_modules", "expo-modules-autolinking", "bin", "expo-modules-autolinking.js");
+  const result = JSON.parse(execFileSync(process.execPath, [cli, "resolve", "--platform", "apple", "--json"], {
+    encoding: "utf8",
+  })) as { modules: Array<{ pods?: Array<{ podName: string }> }> };
+  return result.modules.flatMap((mod) => mod.pods?.map((pod) => pod.podName) ?? []);
+}
+
 describe("iOS native startup guards", () => {
+  const pods = applePods();
   it("gates the native UITabBar to iOS and keeps the JS tabs fallback", () => {
     // The native tab bar (expo-router NativeTabs on react-native-screens
     // BottomTabs) is deliberately adopted on iOS — verified on the iOS 26.5
@@ -28,13 +46,9 @@ describe("iOS native startup guards", () => {
     // binary disagree about the module's presence — the crash that originally
     // forced Liquid Glass out of release builds. Both sides must ship it.
     const packageJson = readFileSync(join(process.cwd(), "package.json"), "utf8");
-    const podfileLock = readFileSync(
-      join(process.cwd(), "ios", "Podfile.lock"),
-      "utf8",
-    );
 
     expect(packageJson).toContain("expo-glass-effect");
-    expect(podfileLock).toContain("ExpoGlassEffect");
+    expect(pods).toContain("ExpoGlassEffect");
   });
 
   it("ships the native splash-screen module with the JS bundle and binary in agreement", () => {
@@ -43,10 +57,6 @@ describe("iOS native startup guards", () => {
     // module, so unlike ExpoGlassEffect it cannot crash startup. Both sides
     // should still ship together so splash control actually works.
     const packageJson = readFileSync(join(process.cwd(), "package.json"), "utf8");
-    const podfileLock = readFileSync(
-      join(process.cwd(), "ios", "Podfile.lock"),
-      "utf8",
-    );
     const splashNativeEntry = readFileSync(
       join(
         process.cwd(),
@@ -59,7 +69,7 @@ describe("iOS native startup guards", () => {
     );
 
     expect(packageJson).toContain("expo-splash-screen");
-    expect(podfileLock).toContain("ExpoSplashScreen");
+    expect(pods).toContain("ExpoSplashScreen");
     expect(splashNativeEntry).toContain("requireOptionalNativeModule");
     expect(splashNativeEntry).not.toContain("requireNativeModule(");
   });
@@ -91,14 +101,16 @@ describe("iOS native startup guards", () => {
     expect(offenders).toEqual([]);
   });
 
-  it("builds React Native from source for iOS release stability", () => {
+  it("enables the new architecture in Expo and checks the generated iOS build settings when present", () => {
     const appConfig = JSON.parse(readFileSync(join(process.cwd(), "app.json"), "utf8"));
+    expect(appConfig.expo.newArchEnabled).toBe(true);
+    if (!hasNativeProject) return;
+
     const podfileProperties = JSON.parse(
       readFileSync(join(process.cwd(), "ios", "Podfile.properties.json"), "utf8"),
     );
     const podfile = readFileSync(join(process.cwd(), "ios", "Podfile"), "utf8");
 
-    expect(appConfig.expo.newArchEnabled).toBe(true);
     expect(podfileProperties.newArchEnabled).toBe("true");
     expect(podfileProperties["ios.buildReactNativeFromSource"]).toBe("true");
     expect(podfile).toContain("CLANG_CXX_LANGUAGE_STANDARD");
