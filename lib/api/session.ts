@@ -14,6 +14,12 @@ export type StoredSession = {
 
 const sessionClearedListeners = new Set<() => void>();
 let memorySession: StoredSession | null = null;
+// A token refresh keeps the same viewer. A sign-out or new login invalidates
+// queued writes and optimistic snapshots that still belong to the old one.
+let viewerGeneration = 0;
+export function getViewerGeneration() {
+  return viewerGeneration;
+}
 // Signed-out is memoized too — without this, every RPC while signed out
 // re-did four keychain reads just to learn "still no session".
 let sessionLoaded = false;
@@ -46,6 +52,7 @@ export async function getStoredSession(): Promise<StoredSession | null> {
 }
 
 async function readStoredSession(): Promise<StoredSession | null> {
+  const generation = viewerGeneration;
   const [accessToken, refreshToken, accessTokenExpiresAt, refreshTokenExpiresAt] =
     await Promise.all([
       authStorage.getItem(ACCESS_TOKEN_KEY),
@@ -54,6 +61,7 @@ async function readStoredSession(): Promise<StoredSession | null> {
       authStorage.getItem(REFRESH_TOKEN_EXPIRES_AT_KEY),
     ]);
 
+  if (generation !== viewerGeneration) return memorySession;
   if (
     !accessToken ||
     !refreshToken ||
@@ -80,6 +88,7 @@ async function readStoredSession(): Promise<StoredSession | null> {
 void getStoredSession().catch(() => undefined);
 
 export async function setStoredSession(session: StoredSession) {
+  if (!memorySession) viewerGeneration++;
   memorySession = session;
   sessionLoaded = true;
   await Promise.all([
@@ -97,6 +106,7 @@ export async function setStoredSession(session: StoredSession) {
 }
 
 export async function clearStoredSession() {
+  viewerGeneration++;
   memorySession = null;
   sessionLoaded = true;
   await Promise.all([

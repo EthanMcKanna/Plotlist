@@ -49,7 +49,7 @@ async function parseError(response: Response) {
   );
 }
 
-let refreshSessionPromise: Promise<StoredSession | null> | null = null;
+let refreshing: { session: StoredSession; promise: Promise<StoredSession | null> } | null = null;
 
 export async function refreshSessionIfNeeded() {
   const session = await getStoredSession();
@@ -66,38 +66,42 @@ export async function refreshSessionIfNeeded() {
     return null;
   }
 
-  if (refreshSessionPromise) {
-    return await refreshSessionPromise;
-  }
+  if (refreshing?.session === session) return refreshing.promise;
 
-  refreshSessionPromise = refreshStoredSession(session).finally(() => {
-    refreshSessionPromise = null;
+  const promise = refreshStoredSession(session).finally(() => {
+    if (refreshing?.session === session) refreshing = null;
   });
-
-  return await refreshSessionPromise;
+  refreshing = { session, promise };
+  return promise;
 }
 
 async function refreshStoredSession(session: StoredSession) {
-  const response = await fetch(`${getApiBaseUrl()}/api/auth/refresh`, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({
-      refreshToken: session.refreshToken,
-    }),
-  });
+  // Every signed-in read and write can be waiting on this one request.
+  // Bound the wait even when the connection stalls before the RPC starts.
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10_000);
+  try {
+    const response = await fetch(`${getApiBaseUrl()}/api/auth/refresh`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ refreshToken: session.refreshToken }),
+      signal: controller.signal,
+    });
 
-  if (!response.ok) {
-    if (response.status === 401 || response.status === 403) {
-      await clearStoredSession();
+    if (!response.ok) {
+      if ((response.status === 401 || response.status === 403) && await getStoredSession() === session) {
+        await clearStoredSession();
+      }
+      await parseError(response);
     }
-    await parseError(response);
-  }
 
-  const nextSession = (await response.json()) as StoredSession;
-  await setStoredSession(nextSession);
-  return nextSession;
+    const nextSession = (await response.json()) as StoredSession;
+    if (await getStoredSession() !== session) return null;
+    await setStoredSession(nextSession);
+    return nextSession;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function apiRequest<TResponse>(

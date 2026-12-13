@@ -13,37 +13,13 @@ import * as Haptics from "expo-haptics";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useAccent } from "../lib/appearanceStore";
-import { api } from "../lib/plotlist/api";
-import { useAction } from "../lib/plotlist/react";
+import {
+  fetchCatchupBrief,
+  type CatchupEpisodeRef,
+  type CatchupResult,
+} from "../lib/plotlist/catchup";
 import { presentProPaywall } from "../lib/purchases";
 import { useIsDesktopWeb, useWebSheetStyle } from "../lib/webLayout";
-
-// "Where was I?" — a spoiler-safe "previously on" generated up to exactly
-// the episode the viewer stopped at. The brief itself comes from
-// catchup:getBrief; this sheet owns loading, the quota paywall, and a
-// module-level result cache so a remount inside the 15-minute session never
-// spends a second free brief.
-
-type CatchupEpisodeRef = {
-  seasonNumber: number;
-  episodeNumber: number;
-  name: string | null;
-};
-
-type CatchupResult = {
-  sessionId: string;
-  remaining: number | null;
-  showId: string;
-  stop: CatchupEpisodeRef;
-  nextEpisode: CatchupEpisodeRef | null;
-  brief: {
-    storySoFar: Array<{ title: string; body: string }>;
-    lastTime: string;
-    keyPlayers: Array<{ name: string; note: string }>;
-    // Absent on cached v1 briefs.
-    openThreads?: string[];
-  };
-};
 
 type CatchUpSheetProps = {
   visible: boolean;
@@ -54,11 +30,6 @@ type CatchUpSheetProps = {
   // the resume CTA (after the sheet closes itself).
   onResume?: (episode: CatchupEpisodeRef | null) => void;
 };
-
-// Matches the server's 15-minute catch-up session window (kept slightly
-// shorter so a cached sessionId is still valid when reused).
-const RESULT_CACHE_TTL_MS = 14 * 60 * 1000;
-const resultCache = new Map<string, { result: CatchupResult; at: number }>();
 
 function episodeCode(episode: CatchupEpisodeRef) {
   return `S${episode.seasonNumber}E${episode.episodeNumber}`;
@@ -88,7 +59,6 @@ function OpenCatchUpSheet({
   const isDesktopWeb = useIsDesktopWeb();
   const webSheetStyle = useWebSheetStyle();
   const { height: windowHeight } = useWindowDimensions();
-  const getBrief = useAction(api.catchup.getBrief);
 
   const [result, setResult] = useState<CatchupResult | null>(null);
   const [phase, setPhase] = useState<"loading" | "ready" | "locked" | "error">(
@@ -97,20 +67,10 @@ function OpenCatchUpSheet({
   const [errorText, setErrorText] = useState<string | null>(null);
 
   const run = useCallback(async () => {
-    const cached = resultCache.get(showId);
-    if (cached && Date.now() - cached.at < RESULT_CACHE_TTL_MS) {
-      setResult(cached.result);
-      setPhase("ready");
-      return;
-    }
     setPhase("loading");
     setErrorText(null);
     try {
-      const fetched = (await getBrief({
-        showId,
-        sessionId: cached?.result.sessionId,
-      })) as CatchupResult;
-      resultCache.set(showId, { result: fetched, at: Date.now() });
+      const fetched = await fetchCatchupBrief(showId);
       setResult(fetched);
       setPhase("ready");
     } catch (error) {
@@ -129,7 +89,7 @@ function OpenCatchUpSheet({
       }
       setPhase("error");
     }
-  }, [getBrief, showId]);
+  }, [showId]);
 
   useEffect(() => {
     if (!visible) return;

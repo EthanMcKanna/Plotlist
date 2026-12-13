@@ -1,4 +1,5 @@
 import { apiRequest, refreshSessionIfNeeded } from "../api/client";
+import { getViewerGeneration } from "../api/session";
 import { getFunctionName } from "./api";
 
 type RpcKind = "query" | "mutation" | "action";
@@ -57,9 +58,17 @@ async function callRpc<T>(
   args: Record<string, unknown> | undefined,
   options?: RpcCallOptions,
 ) {
+  const generation = getViewerGeneration();
+  const assertViewer = () => {
+    if (getViewerGeneration() !== generation) throw new Error("Signed-in account changed");
+  };
   const execute = async () => {
+    assertViewer();
     const name = getFunctionName(fn as any);
-    const session = await refreshSessionIfNeeded().catch(() => null);
+    // A transient refresh error must not turn a signed-in write into an
+    // anonymous request. Signed-out viewers already get null from refresh.
+    const session = await refreshSessionIfNeeded();
+    assertViewer();
     const { signal, cleanup } = timeoutSignal(kind, options?.signal);
     try {
       const response = await apiRequest<{ result: T }>(`/api/rpc/${kind}`, {
@@ -74,6 +83,7 @@ async function callRpc<T>(
         }),
       });
 
+      assertViewer();
       return response.result;
     } finally {
       cleanup();

@@ -8,6 +8,7 @@ import {
   type StoredSession,
   subscribeToSessionCleared,
 } from "../api/session";
+import { queryClient } from "../queryClient";
 import { clearHomeWarmCache } from "../homeWarmCache";
 import { clearUpNextWidget } from "../upNextWidget";
 
@@ -39,6 +40,14 @@ function isSessionUsable(session: StoredSession | null): session is StoredSessio
   return Boolean(session && session.refreshTokenExpiresAt > Date.now());
 }
 
+// Memory, the disk snapshot and the widget must agree about ownership.
+// Session expiry can bypass the explicit sign-out action.
+function clearViewerData() {
+  queryClient.clear();
+  clearHomeWarmCache();
+  clearUpNextWidget();
+}
+
 export function PlotlistSessionProvider({ children }: PropsWithChildren) {
   const [isLoading, setIsLoading] = useState(true);
   const [isApiAuthenticated, setIsApiAuthenticated] = useState(false);
@@ -68,6 +77,8 @@ export function PlotlistSessionProvider({ children }: PropsWithChildren) {
   useEffect(
     () =>
       subscribeToSessionCleared(() => {
+        authGeneration.current += 1;
+        clearViewerData();
         setIsApiAuthenticated(false);
         setIsLoading(false);
       }),
@@ -80,6 +91,9 @@ export function PlotlistSessionProvider({ children }: PropsWithChildren) {
       isLoading,
       markSignedIn() {
         authGeneration.current += 1;
+        // A cold start with already-expired tokens may still have hydrated
+        // the previous viewer's warm cache before the sign-in screen.
+        clearViewerData();
         setIsApiAuthenticated(true);
         setIsLoading(false);
       },
@@ -151,12 +165,7 @@ export function useAuthActions() {
       await import("../pushToken")
         .then((pushToken) => pushToken.unregisterPushTokenFromServer())
         .catch(() => undefined);
-      await authApi.logout().catch(() => undefined);
-      await clearStoredSession();
-      // The warm-start snapshot and widget payload belong to this account;
-      // never let them leak into another sign-in on the same device.
-      clearHomeWarmCache();
-      clearUpNextWidget();
+      await authApi.logout().catch(() => clearStoredSession());
       session.markSignedOut();
       return { ok: true };
     },

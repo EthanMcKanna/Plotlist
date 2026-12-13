@@ -5,6 +5,7 @@ import {
   useMutation as useTanstackMutation,
   useQueries as useTanstackQueries,
   useQuery as useTanstackQuery,
+  type QueryFilters,
   type UseQueryResult,
 } from "@tanstack/react-query";
 
@@ -12,6 +13,7 @@ import { getFunctionName } from "./api";
 import { cachedQueryArgs, normalizeQueryArgs } from "./cachedQueryArgs";
 import { callAction, callMutation, callQuery } from "./rpc";
 import { useAuth as useWrappedAuth } from "./auth";
+import { getViewerGeneration } from "../api/session";
 import { queryClient } from "../queryClient";
 import type { PaginatedResult, PlotlistFunctionReference } from "./types";
 
@@ -71,35 +73,17 @@ function queryKeyFor<Query extends PlotlistFunctionReference<"query">>(
 // progress is deliberately left out: its fan-out is deferred past the
 // response, so a refetch right after a mark would not see the row anyway,
 // and marks are far too chatty to refetch the feed for.
+// Catalog documents, season details and ratings are independent of the
+// viewer's progress. People discovery can refresh on its own stale interval.
+const TRACKING_READS = [
+  "episodeProgress", "watchStates", "watchLogs", "watchStats", "users",
+  "-users:getShowsById", "-users:search", "-users:suggested", "releaseCalendar", "catchup",
+];
+
 const MUTATION_INVALIDATION_DOMAINS: Record<string, readonly string[] | null> = {
-  episodeProgress: [
-    "episodeProgress",
-    "watchStates",
-    "watchLogs",
-    "watchStats",
-    "shows",
-    "users",
-    "releaseCalendar",
-    "catchup",
-  ],
-  watchStates: [
-    "watchStates",
-    "episodeProgress",
-    "watchLogs",
-    "watchStats",
-    "shows",
-    "users",
-    "releaseCalendar",
-    "catchup",
-  ],
-  watchLogs: [
-    "watchLogs",
-    "watchStats",
-    "episodeProgress",
-    "watchStates",
-    "users",
-    "feed",
-  ],
+  episodeProgress: TRACKING_READS,
+  watchStates: TRACKING_READS,
+  watchLogs: [...TRACKING_READS, "feed"],
   reviews: ["reviews", "watchStats", "users", "likes", "feed"],
   // Like counts on review payloads and comment threads are patched in place
   // (lib/likeCountPatch.ts, lib/comments.ts); refetching those lists here
@@ -163,15 +147,26 @@ const MUTATION_INVALIDATION_OVERRIDES: Record<string, readonly string[]> = {
   // the users domain refetched users:me (library-count aggregation),
   // suggestions, contacts and follows moments after they first loaded.
   "users:ensureProfile": [],
+  // Edits and deletions only touch the diary and its feed item. Neither
+  // changes the canonical progress table used by watch insights.
+  "watchLogs:updateLog": ["watchLogs", "feed", "users", "-users:getShowsById"],
+  "watchLogs:deleteLog": ["watchLogs", "feed", "users", "-users:getShowsById"],
 };
 
-function invalidationFilterForMutation(name: string) {
+function tracksProgress(name: string) {
+  return name.startsWith("episodeProgress:") || name.startsWith("watchStates:") ||
+    name === "watchLogs:logWatch";
+}
+
+function invalidationFilterForMutation(name: string, showId?: string): QueryFilters {
   const affected =
     MUTATION_INVALIDATION_OVERRIDES[name] ??
     MUTATION_INVALIDATION_DOMAINS[name.split(":")[0] ?? ""];
   if (affected == null) {
     return { queryKey: ["plotlist-rpc"] as const };
   }
+  const scoped = showId && (tracksProgress(name) || name.startsWith("reviews:"));
+  const changesAudience = /^(follows|followRequests|blocks):/.test(name);
   const affectedSet = new Set(affected.filter((entry) => !entry.startsWith("-")));
   const excludedSet = new Set(
     affected.filter((entry) => entry.startsWith("-")).map((entry) => entry.slice(1)),
@@ -182,9 +177,31 @@ function invalidationFilterForMutation(name: string) {
       if (key[0] !== "plotlist-rpc") return false;
       const fnName = key[2];
       if (typeof fnName !== "string" || excludedSet.has(fnName)) return false;
-      return affectedSet.has(fnName.split(":")[0] ?? "");
+      if (changesAudience && fnName === "shows:getEpisodeFriendWatchers") return true;
+      if (!affectedSet.has(fnName.split(":")[0] ?? "")) return false;
+      // Shared rails, counts and paginated lists have no showId, so they
+      // always refresh. Only skip detail entries pinned to another show.
+      const args = key[3] as { showId?: string } | undefined;
+      return !scoped || !args?.showId || args.showId === showId;
     },
   };
+}
+
+// The RPC write queue is serial. Refetching after the first of several
+// rapid taps would put intermediate server data over newer optimistic
+// patches. Reconcile the union once the last related write settles, even
+// when the last request fails and rolls back.
+let trackingWrites = 0;
+const pendingTrackingReads = new Map<string, QueryFilters>();
+function finishTrackingWrite() {
+  if (--trackingWrites > 0) return;
+  const filters = Array.from(pendingTrackingReads.values());
+  pendingTrackingReads.clear();
+  if (filters.length === 0) return;
+  void queryClient.invalidateQueries({
+    predicate: (query) => filters.some((filter) => filter.predicate?.(query)),
+    refetchType: "active",
+  });
 }
 
 function paginatedQueryMatches(
@@ -349,22 +366,33 @@ export function useMutation<Mutation extends PlotlistFunctionReference<"mutation
       optimisticHandler?: (localStore: LocalStore, args: any) => unknown,
     ) => {
       const wrapped = (async (args?: any) => {
+        const generation = getViewerGeneration();
         const optimistic = optimisticHandler ? createLocalStore() : null;
-        const invalidationFilter = invalidationFilterForMutation(name);
+        const invalidationFilter = invalidationFilterForMutation(name, args?.showId);
+        const tracking = tracksProgress(name);
+        if (tracking) trackingWrites++;
         try {
           if (optimisticHandler) {
-            await queryClient.cancelQueries(invalidationFilter as any);
+            await queryClient.cancelQueries(invalidationFilter);
           }
+          if (generation !== getViewerGeneration()) throw new Error("Signed-in account changed");
           optimisticHandler?.(optimistic!.localStore, args);
           const result = await rpcMutation.mutateAsync(args);
-          void queryClient.invalidateQueries({
-            ...(invalidationFilter as any),
-            refetchType: "active",
-          });
+          if (tracking) {
+            pendingTrackingReads.set(`${name}/${args?.showId ?? ""}`, invalidationFilter);
+          } else {
+            void queryClient.invalidateQueries({ ...invalidationFilter, refetchType: "active" });
+          }
           return result;
         } catch (error) {
+          if (generation !== getViewerGeneration()) throw error;
           optimistic?.rollback();
+          if (tracking && optimistic) {
+            pendingTrackingReads.set(`${name}/${args?.showId ?? ""}`, invalidationFilter);
+          }
           throw error;
+        } finally {
+          if (tracking) finishTrackingWrite();
         }
       }) as MutationFn;
       wrapped.withOptimisticUpdate = (handler) => buildMutation(handler);
