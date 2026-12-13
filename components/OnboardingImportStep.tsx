@@ -68,20 +68,15 @@ export function OnboardingImportStep({
       </View>
 
       <View className="gap-3 px-6 pt-2">
-        <PageHeading>Already track your shows?</PageHeading>
-        <Text className="text-[15px] leading-[22px] text-text-secondary">
-          If you use Trakt, Plotlist can import your watched episodes, viewing
-          diary, ratings, and watchlist in a couple of minutes — so you start
-          with your history instead of a blank slate.
-        </Text>
-      </View>
-
-      <View className="items-center pt-8">
-        <View
-          className="items-center justify-center rounded-full bg-brand-500/10"
-          style={{ width: 72, height: 72 }}
-        >
-          <Ionicons name="swap-vertical" size={30} color={accent.ramp[400]} />
+        <PageHeading>Bring your Trakt history</PageHeading>
+        <Text className="text-base leading-6 text-text-secondary">Start with the shows you already track.</Text>
+        <View className="mt-4">
+          {(["Watched episodes", "Viewing diary", "Ratings", "Watchlist"]).map(label => (
+            <View key={label} className="flex-row items-center gap-3 border-b border-dark-border/70 py-3">
+              <Ionicons name="checkmark" size={19} color={accent.ramp[300]} />
+              <Text className="text-base font-medium text-text-primary">{label}</Text>
+            </View>
+          ))}
         </View>
       </View>
 

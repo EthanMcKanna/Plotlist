@@ -1,14 +1,13 @@
+import { ReadingHeader } from "../components/ReadingHeader";
+import { SegmentedControl } from "../components/SegmentedControl";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Platform, Pressable, RefreshControl, Text, View } from "react-native";
 import Animated, { FadeInDown } from "react-native-reanimated";
 import * as Haptics from "expo-haptics";
 import { Ionicons } from "@expo/vector-icons";
-import { router } from "expo-router";
 
-import { PageHeading } from "../components/PageHeading";
 import { Avatar } from "../components/Avatar";
 import { FlashList } from "../components/FlashList";
-import { GlassPressable } from "../components/NativeGlass";
 import {
   NotificationRow,
   NotificationSkeletonList,
@@ -32,7 +31,7 @@ import { type LocalStore, useMutation, usePaginatedQuery, useQuery } from "../li
 import { queryClient } from "../lib/queryClient";
 import { syncAppBadgeCount } from "../lib/pushToken";
 import { useRefetchWhenStale } from "../lib/useRefetchWhenStale";
-import { SHOW_BACK_BUTTON, useIsDesktopWeb } from "../lib/webLayout";
+import { useIsDesktopWeb } from "../lib/webLayout";
 
 const INBOX_STALE_AFTER_MS = 60 * 1000;
 
@@ -68,7 +67,7 @@ function patchReadState(localStore: LocalStore, ids: Set<string>, readAt: number
 function SectionHeader({ title }: { title: string }) {
   return (
     <View className="px-3 pb-1.5 pt-5">
-      <Text className="text-[17px] font-bold text-text-primary">{title}</Text>
+      <Text className="text-[20px] font-bold tracking-tight text-text-primary">{title}</Text>
     </View>
   );
 }
@@ -81,35 +80,9 @@ function FilterTabs({
   onChange: (filter: NotificationFilter) => void;
 }) {
   return (
-    <View className="flex-row gap-2 px-2" accessibilityRole="tablist">
-      {NOTIFICATION_FILTERS.map((filter) => {
-        const selected = filter.key === value;
-        return (
-          <Pressable
-            key={filter.key}
-            onPress={() => {
-              if (selected) return;
-              Haptics.selectionAsync();
-              onChange(filter.key);
-            }}
-            accessibilityRole="tab"
-            accessibilityState={{ selected }}
-            className={`min-h-[42px] justify-center rounded-full px-4 py-2 web:transition-colors ${
-              selected
-                ? "border border-brand-400/50 bg-brand-500/15"
-                : "border border-dark-border bg-dark-card hover:bg-dark-hover"
-            }`}
-          >
-            <Text
-              className={`text-[13px] font-semibold ${
-                selected ? "text-brand-300" : "text-text-secondary"
-              }`}
-            >
-              {filter.label}
-            </Text>
-          </Pressable>
-        );
-      })}
+    <View className="px-2">
+      <SegmentedControl options={NOTIFICATION_FILTERS.map(({ key, label }) => ({ value: key, label }))}
+        value={value} onChange={next => onChange(next as NotificationFilter)} />
     </View>
   );
 }
@@ -148,7 +121,7 @@ function FollowRequestsEntry({
           <Avatar uri={preview.user.avatarUrl} label={name ?? "User"} size={44} />
         ) : (
           <View className="h-11 w-11 items-center justify-center rounded-full bg-dark-elevated">
-            <Ionicons name="person-add" size={18} color={accent.ramp[400]} />
+            <Ionicons name="person-add" size={20} color={accent.ramp[400]} />
           </View>
         )}
         <View
@@ -206,17 +179,6 @@ function InboxEmptyState({ filter }: { filter: NotificationFilter }) {
       <Text className="mt-2 text-center text-[14px] leading-[20px] text-text-secondary">
         {copy.body}
       </Text>
-    </View>
-  );
-}
-
-function CaughtUpFooter() {
-  return (
-    <View className="items-center py-8">
-      <View className="h-9 w-9 items-center justify-center rounded-full border border-dark-border">
-        <Ionicons name="checkmark" size={18} color="#8993A6" />
-      </View>
-      <Text className="mt-2 text-[13px] font-medium text-text-tertiary">You're all caught up</Text>
     </View>
   );
 }
@@ -538,48 +500,21 @@ export default function NotificationsScreen() {
 
   return (
     <Screen>
-      <View className="flex-1 px-4 pt-2">
-        <View className="flex-row items-center gap-3 px-2">
-          {SHOW_BACK_BUTTON ? (
-            <GlassPressable
-              onPress={() => {
-                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                router.back();
-              }}
-              accessibilityRole="button"
-              accessibilityLabel="Go back"
-              radius={20}
-              variant="control"
-              contentStyle={{
-                alignItems: "center",
-                height: 40,
-                justifyContent: "center",
-                width: 40,
-              }}
-            >
-              <Ionicons name="chevron-back" size={20} color="#F1F3F7" />
-            </GlassPressable>
-          ) : null}
-          <View className="flex-1">
-            <PageHeading>Notifications</PageHeading>
-            <Text className="mt-0.5 text-[13px] text-text-tertiary" accessibilityLiveRegion="polite">
-              {unreadCount === undefined
-                ? " "
-                : unread > 0
-                  ? `${unread > 99 ? "99+" : unread} unread`
-                  : "You're all caught up"}
-            </Text>
-          </View>
+      <ReadingHeader title="Notifications" />
+      <View className="flex-1 px-4">
+        <View className="flex-row items-center gap-1 px-2">
+          <Text className="flex-1 text-[15px] font-medium text-text-secondary" accessibilityLiveRegion="polite">
+            {unreadCount === undefined ? " " : unread > 0 ? `${unread > 99 ? "99+" : unread} unread` : "You're all caught up"}
+          </Text>
           {unread > 0 ? (
             <Pressable
               onPress={handleMarkAllRead}
-              hitSlop={6}
               accessibilityRole="button"
               accessibilityLabel="Mark all as read"
               {...(Platform.OS === "web" ? { title: "Mark all as read" } : null)}
-              className="h-9 w-9 items-center justify-center rounded-full border border-dark-border bg-dark-card active:opacity-80 hover:bg-dark-hover web:transition-colors"
+              className="h-11 w-11 items-center justify-center rounded-full active:opacity-80 hover:bg-dark-hover web:transition-colors"
             >
-              <Ionicons name="checkmark-done" size={18} color={accent.ramp[400]} />
+              <Ionicons name="checkmark-done" size={20} color={accent.ramp[400]} />
             </Pressable>
           ) : null}
           {/* Desktop web has no pull-to-refresh gesture. */}
@@ -592,12 +527,12 @@ export default function NotificationsScreen() {
               {...(Platform.OS === "web"
                 ? { title: "Refresh notifications" }
                 : null)}
-              className="h-9 w-9 items-center justify-center rounded-full border border-dark-border bg-dark-card hover:bg-dark-hover web:transition-colors"
+              className="h-11 w-11 items-center justify-center rounded-full hover:bg-dark-hover web:transition-colors"
             >
               {refreshing ? (
                 <ActivityIndicator size="small" color="#9BA1B0" />
               ) : (
-                <Ionicons name="refresh" size={17} color="#9BA1B0" />
+                <Ionicons name="refresh" size={20} color="#9BA1B0" />
               )}
             </Pressable>
           ) : null}
@@ -606,17 +541,16 @@ export default function NotificationsScreen() {
               Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
               openSettings();
             }}
-            hitSlop={6}
             accessibilityRole="button"
             accessibilityLabel="Notification settings"
             {...(Platform.OS === "web" ? { title: "Notification settings" } : null)}
-            className="h-9 w-9 items-center justify-center rounded-full border border-dark-border bg-dark-card active:opacity-80 hover:bg-dark-hover web:transition-colors"
+            className="h-11 w-11 items-center justify-center rounded-full active:opacity-80 hover:bg-dark-hover web:transition-colors"
           >
-            <Ionicons name="settings-outline" size={17} color="#9BA1B0" />
+            <Ionicons name="settings-outline" size={20} color="#9BA1B0" />
           </Pressable>
         </View>
 
-        <View className="mt-4">
+        <View className="mt-1">
           <FilterTabs value={filter} onChange={setFilter} />
         </View>
 
@@ -637,8 +571,7 @@ export default function NotificationsScreen() {
                   <View className="py-6">
                     <ActivityIndicator size="small" color="#8993A6" />
                   </View>
-                ) : status === "Exhausted" && entries.length > 0 ? (
-                  <CaughtUpFooter />
+
                 ) : null
               }
               refreshControl={

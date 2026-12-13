@@ -1,7 +1,5 @@
-import { StyleSheet, Text } from "react-native";
+import { Pressable, Text } from "react-native";
 import * as Haptics from "expo-haptics";
-
-import { GlassPressable } from "./NativeGlass";
 
 export function SecondaryButton({
   label,
@@ -18,30 +16,13 @@ export function SecondaryButton({
   };
 
   return (
-    <GlassPressable
+    <Pressable
       onPress={handlePress}
       accessibilityRole="button"
       accessibilityLabel={label}
-      className={className}
-      radius={999}
-      variant="tinted"
-      surfaceStyle={styles.surface}
-      contentStyle={styles.content}
+      className={`min-h-[50px] items-center justify-center rounded-full bg-white/10 px-5 py-3 active:opacity-75 ${className ?? ""}`}
     >
       <Text className="text-center text-base font-semibold text-text-primary">{label}</Text>
-    </GlassPressable>
+    </Pressable>
   );
 }
-
-const styles = StyleSheet.create({
-  content: {
-    alignItems: "center",
-    justifyContent: "center",
-    minHeight: 50,
-    paddingHorizontal: 20,
-    paddingVertical: 10,
-  },
-  surface: {
-    minHeight: 50,
-  },
-});

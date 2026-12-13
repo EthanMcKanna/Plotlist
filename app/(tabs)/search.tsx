@@ -662,12 +662,12 @@ function SearchScreenContent() {
                       }}
                       accessibilityRole="button"
                       accessibilityState={{ selected: isActive }}
-                      className={`min-h-[44px] min-w-[44px] items-center justify-center rounded-full border py-2 active:opacity-75 web:transition-colors ${
+                      className={`min-h-[44px] min-w-[44px] items-center justify-center border-b-2 py-2 active:opacity-75 web:transition-colors ${
                         compactSort ? "grow px-1.5" : "px-3"
                       } ${
                         isActive
-                          ? "border-brand-400/50 bg-brand-500/15"
-                          : "border-dark-border bg-dark-card hover:bg-dark-hover"
+                          ? "border-brand-300"
+                          : "border-dark-border hover:bg-white/5"
                       }`}
                     >
                       <Text

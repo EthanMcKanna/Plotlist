@@ -1,34 +1,22 @@
+import { ReadingHeader } from "../../../components/ReadingHeader";
+import { LinkPressable } from "../../../components/LinkPressable";
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  ActivityIndicator,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native";
+import { ActivityIndicator, Pressable, ScrollView, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useLocalSearchParams } from "expo-router";
 import * as Haptics from "expo-haptics";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { PageHeading } from "../../../components/PageHeading";
-import { GlassPressable } from "../../../components/NativeGlass";
 import { PageTitle } from "../../../components/PageTitle";
 import { Poster } from "../../../components/Poster";
 import { TasteMatchMeter } from "../../../components/TasteMatchSummary";
 import { useAccent } from "../../../lib/appearanceStore";
-import { guardedPush } from "../../../lib/navigation";
 import { api } from "../../../lib/plotlist/api";
 import { useAction, useAuth, useQuery } from "../../../lib/plotlist/react";
 import { presentProPaywall } from "../../../lib/purchases";
 import { seedShowPreview } from "../../../lib/showPreview";
 import { STREAMING_PROVIDER_OPTIONS } from "../../../lib/streamingProviders";
-import {
-  SHOW_BACK_BUTTON,
-  useWebPageStyle,
-  WEB_PAGE_MAX_WIDTH,
-} from "../../../lib/webLayout";
+import { useWebPageStyle, WEB_PAGE_MAX_WIDTH } from "../../../lib/webLayout";
 
 // Blend ("For us"): shared picks for you + one friend — where your taste
 // vectors overlap, minus everything either of you has watched, leaning into
@@ -64,7 +52,6 @@ const providerLabelByKey = new Map(
 function pressShow(pick: BlendPick) {
   Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
   seedShowPreview(pick.showId, { title: pick.title, year: pick.year, posterUrl: pick.posterUrl });
-  guardedPush(`/show/${pick.showId}`);
 }
 
 function errorCodeOf(error: unknown) {
@@ -74,7 +61,6 @@ function errorCodeOf(error: unknown) {
 export default function BlendScreen() {
   const accent = useAccent();
   const params = useLocalSearchParams();
-  const router = useRouter();
   const insets = useSafeAreaInsets();
   const { isAuthenticated } = useAuth();
   const userIdValue = typeof params.id === "string" ? params.id : "";
@@ -87,9 +73,7 @@ export default function BlendScreen() {
   const getBlend = useAction(api.blends.getBlend);
 
   const [result, setResult] = useState<BlendResult | null>(null);
-  const [phase, setPhase] = useState<"loading" | "ready" | "locked" | "error">(
-    "loading",
-  );
+  const [phase, setPhase] = useState<"loading" | "ready" | "locked" | "error">("loading");
   const [errorCode, setErrorCode] = useState<string | null>(null);
   const sessionRef = useRef<string | undefined>(undefined);
 
@@ -166,39 +150,12 @@ export default function BlendScreen() {
     <View className="flex-1 bg-dark-bg">
       <PageTitle title="Blend" />
       {/* Header (band is full-bleed; inner content tracks the page column) */}
-      <View
-        className="pb-4 border-b border-dark-border"
-        style={{ paddingTop: insets.top + 8 }}
-      >
-        <View className="px-6" style={pageStyle}>
-          <View className="flex-row items-center gap-3">
-            {SHOW_BACK_BUTTON ? (
-              <GlassPressable
-                onPress={() => {
-                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                  router.back();
-                }}
-                accessibilityRole="button"
-                accessibilityLabel="Go back"
-                radius={20}
-                variant="control"
-                contentStyle={{
-                  alignItems: "center",
-                  height: 40,
-                  justifyContent: "center",
-                  width: 40,
-                }}
-              >
-                <Ionicons name="chevron-back" size={20} color="#F1F3F7" />
-              </GlassPressable>
-            ) : null}
-            <View className="flex-1">
-              <PageHeading>Blend</PageHeading>
-              <Text className="text-xs font-semibold text-text-tertiary" numberOfLines={1}>
-                {`You + ${displayName}`}
-              </Text>
-            </View>
-          </View>
+      <View className="pb-2" style={{ paddingTop: insets.top + 8 }}>
+        <View style={pageStyle}>
+          <ReadingHeader
+            title="Blend"
+            subtitle={displayName ? `You and ${displayName}` : "The two of you"}
+          />
         </View>
       </View>
 
@@ -208,19 +165,19 @@ export default function BlendScreen() {
           <Text className="mt-4 text-center text-[15px] font-semibold text-text-primary">
             Blending your tastes…
           </Text>
-          <Text className="mt-1 text-center text-[13px] leading-5 text-text-tertiary">
+          <Text className="mt-1 text-center text-[15px] leading-[22px] text-text-tertiary">
             Finding shows neither of you has seen that fit you both.
           </Text>
         </View>
       ) : phase === "locked" ? (
         <View className="flex-1 items-center justify-center px-8">
           <Ionicons name="lock-closed" size={28} color="#6B7280" />
-          <Text className="mt-4 text-center text-[16px] font-bold text-text-primary">
+          <Text className="mt-4 text-center text-[18px] font-bold tracking-tight text-text-primary">
             You've used this month's free blends
           </Text>
-          <Text className="mt-2 text-center text-[13px] leading-5 text-text-tertiary">
-            Plotlist Pro includes unlimited blends — one for every friend, roommate, and
-            long-distance watch partner.
+          <Text className="mt-2 text-center text-[15px] leading-[22px] text-text-tertiary">
+            Plotlist Pro includes unlimited blends — one for every friend, roommate, and long-distance
+            watch partner.
           </Text>
           <Pressable
             accessibilityRole="button"
@@ -235,10 +192,10 @@ export default function BlendScreen() {
       ) : phase === "error" ? (
         <View className="flex-1 items-center justify-center px-8">
           <Ionicons name={errorBody.icon} size={28} color="#6B7280" />
-          <Text className="mt-4 text-center text-[16px] font-bold text-text-primary">
+          <Text className="mt-4 text-center text-[18px] font-bold tracking-tight text-text-primary">
             {errorBody.title}
           </Text>
-          <Text className="mt-2 text-center text-[13px] leading-5 text-text-tertiary">
+          <Text className="mt-2 text-center text-[15px] leading-[22px] text-text-tertiary">
             {errorBody.detail}
           </Text>
           <Pressable
@@ -251,29 +208,24 @@ export default function BlendScreen() {
           </Pressable>
         </View>
       ) : result ? (
-        <ScrollView
-          contentContainerStyle={{ paddingBottom: insets.bottom + 48, ...pageStyle }}
-        >
+        <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 48, ...pageStyle }}>
           {/* Hero */}
           <View className="px-6 pt-6">
             <View className="flex-row flex-wrap items-baseline gap-x-3 gap-y-1">
-              <Text className="text-[52px] font-black leading-[56px] text-text-primary">
+              <Text className="text-[48px] font-extrabold leading-[52px] tracking-tight text-text-primary">
                 {result.percent}%
               </Text>
               <Text className="text-lg font-bold text-brand-300">taste overlap</Text>
             </View>
             {result.duoLine ? (
-              <Text className="mt-1 text-sm leading-5 text-text-secondary">
-                {result.duoLine}
-              </Text>
+              <Text className="mt-1 text-sm leading-5 text-text-secondary">{result.duoLine}</Text>
             ) : null}
             <View className="mt-4">
-              <TasteMatchMeter percent={result.percent} height={8} />
+              <TasteMatchMeter percent={result.percent} height={5} />
             </View>
             {result.remaining != null ? (
               <Text className="mt-2 text-[13px] leading-[19px] text-text-secondary">
-                {result.remaining} free {result.remaining === 1 ? "blend" : "blends"} left
-                this month
+                {result.remaining} free {result.remaining === 1 ? "blend" : "blends"} left this month
               </Text>
             ) : null}
           </View>
@@ -281,32 +233,23 @@ export default function BlendScreen() {
           {/* Shared lanes + services */}
           {result.sharedFacets.length > 0 ? (
             <View className="mt-6 px-6">
-              <Text className="text-[17px] font-bold tracking-tight text-text-primary">
+              <Text className="text-[22px] font-bold tracking-tight text-text-primary">
                 Where you two meet
               </Text>
-              <View className="mt-3 flex-row flex-wrap gap-2">
+              <View className="mt-2">
                 {result.sharedFacets.map((facet) => (
-                  <Pressable
+                  <LinkPressable
                     key={facet.key}
-                    onPress={() => {
-                      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                      guardedPush(`/facet/${facet.key}`);
-                    }}
-                    accessibilityRole="button"
+                    href={`/facet/${facet.key}`}
+                    onPress={() => void Haptics.selectionAsync()}
                     accessibilityLabel={`Browse ${facet.title}`}
-                    style={[
-                      styles.facetChip,
-                      {
-                        backgroundColor: accent.rgba(400, 0.12),
-                        borderColor: accent.rgba(400, 0.4),
-                      },
-                    ]}
-                    className="active:opacity-75"
+                    className="min-h-[48px] flex-row items-center gap-4 border-b border-dark-border/60 py-2 active:opacity-70"
                   >
-                    <Text className="text-[13px] font-semibold text-brand-300">
+                    <Text className="flex-1 text-base font-medium text-text-primary">
                       {facet.title}
                     </Text>
-                  </Pressable>
+                    <Ionicons name="chevron-forward" size={16} color={accent.ramp[300]} />
+                  </LinkPressable>
                 ))}
               </View>
             </View>
@@ -322,31 +265,31 @@ export default function BlendScreen() {
 
           {/* Picks */}
           <View className="mt-7 px-6">
-            <Text className="text-[17px] font-bold tracking-tight text-text-primary">
+            <Text className="text-[22px] font-bold tracking-tight text-text-primary">
               For the two of you
             </Text>
-            <Text className="mt-1 text-[13px] leading-5 text-text-secondary">
+            <Text className="mt-1 text-[15px] leading-[22px] text-text-secondary">
               Neither of you has watched these.
             </Text>
             {result.picks.length === 0 ? (
               <Text className="mt-4 text-[14px] leading-6 text-text-secondary">
-                Nothing surfaced this time — try again once you've both logged a few more
-                shows.
+                Nothing surfaced this time — try again once you've both logged a few more shows.
               </Text>
             ) : (
-              <View className="mt-4 gap-3">
+              <View className="mt-3">
                 {result.picks.map((pick) => (
-                  <Pressable
+                  <LinkPressable
+                    href={`/show/${pick.showId}`}
                     key={pick.showId}
                     onPress={() => pressShow(pick)}
                     accessibilityRole="button"
                     accessibilityLabel={`Open ${pick.title}`}
-                    className="flex-row gap-3 rounded-2xl border border-dark-border bg-dark-card p-3 active:opacity-80"
+                    className="flex-row items-center gap-4 border-t border-dark-border/70 py-4 active:opacity-80"
                   >
-                    <Poster uri={pick.posterUrl ?? undefined} width={72} alt={pick.title} />
+                    <Poster uri={pick.posterUrl ?? undefined} width={86} alt={pick.title} />
                     <View className="flex-1">
                       <Text
-                        className="text-[16px] font-bold text-text-primary"
+                        className="text-[18px] font-bold tracking-tight text-text-primary"
                         numberOfLines={2}
                       >
                         {pick.title}
@@ -357,9 +300,7 @@ export default function BlendScreen() {
                           </Text>
                         ) : null}
                       </Text>
-                      <Text
-                        className="mt-1 text-sm leading-[21px] text-text-secondary"
-                      >
+                      <Text className="mt-1 text-sm leading-[21px] text-text-secondary">
                         {pick.reason}
                       </Text>
                       <View className="mt-2 flex-row flex-wrap gap-1.5">
@@ -383,7 +324,7 @@ export default function BlendScreen() {
                           : null}
                       </View>
                     </View>
-                  </Pressable>
+                  </LinkPressable>
                 ))}
               </View>
             )}
@@ -396,21 +337,9 @@ export default function BlendScreen() {
 
 function BadgeChip({ icon, label }: { icon: any; label: string }) {
   return (
-    <View className="flex-row items-center gap-1 rounded-full border border-dark-border bg-dark-bg px-2 py-1">
+    <View className="flex-row items-center gap-1 pr-2 py-1">
       <Ionicons name={icon} size={11} color="#8A93A6" />
       <Text className="text-[11px] font-semibold text-text-tertiary">{label}</Text>
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  facetChip: {
-    alignItems: "center",
-    borderRadius: 999,
-    borderWidth: StyleSheet.hairlineWidth,
-    flexDirection: "row",
-    gap: 4,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-  },
-});

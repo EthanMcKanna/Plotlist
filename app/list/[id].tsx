@@ -1,22 +1,11 @@
+import { ReadingHeader } from "../../components/ReadingHeader";
+import { SheetFrame } from "../../components/SheetFrame";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  ActivityIndicator,
-  Alert,
-  Keyboard,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native";
+import { ActivityIndicator, Alert, Platform, Pressable, ScrollView, Text, View } from "react-native";
 import * as Haptics from "expo-haptics";
 import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAuth, useMutation, useQuery } from "../../lib/plotlist/react";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
@@ -47,7 +36,6 @@ import { guardedPush } from "../../lib/navigation";
 import {
   useIsDesktopWeb,
   usePosterGridLayout,
-  useWebSheetStyle,
 } from "../../lib/webLayout";
 import { sharePlotlistLink } from "../../lib/share";
 import { resolveStorageUrl } from "../../lib/storageUrl";
@@ -307,7 +295,6 @@ function SortablePosterCard({
 export default function ListScreen() {
   const params = useLocalSearchParams();
   const router = useRouter();
-  const insets = useSafeAreaInsets();
   const accent = useAccent();
   const { isAuthenticated } = useAuth();
   const listId = (typeof params.id === "string" ? params.id : "") as Id<"lists">;
@@ -423,7 +410,6 @@ export default function ListScreen() {
   const commentsYRef = useRef(0);
   // Desktop web and wide iPad windows: the edit sheet becomes a centered
   // dialog instead of an edge-to-edge bottom sheet.
-  const editSheetStyle = useWebSheetStyle(520);
   const isDesktopWeb = useIsDesktopWeb();
   const posterGrid = usePosterGridLayout({
     maxWidth: WEB_LIST_MAX_WIDTH,
@@ -695,7 +681,7 @@ export default function ListScreen() {
         bounces={false}
         overScrollMode="never"
       >
-        <View className="px-6 pb-10 pt-6">
+        <View className="px-6 pb-10 pt-1">
           {list === null ? (
             <View className="mt-10">
               <EmptyState
@@ -727,20 +713,14 @@ export default function ListScreen() {
           {coverUrl ? (
             <Image
               source={{ uri: coverUrl }}
-              style={{ width: "100%", height: 170, borderRadius: 20 }}
+              style={{ width: "100%", height: 190, borderRadius: 10 }}
               contentFit="cover"
             />
           ) : null}
 
-          {/* ── Title ── */}
-          <Text
-            accessibilityRole="header"
-            className={`text-[28px] font-extrabold tracking-tight leading-[34px] text-text-primary ${
-              coverUrl ? "mt-4" : ""
-            }`}
-          >
-            {list.title}
-          </Text>
+          <View className="-mx-6">
+            <ReadingHeader title={list.title} />
+          </View>
 
           {/* ── Byline ── */}
           {list.owner ? (
@@ -751,7 +731,7 @@ export default function ListScreen() {
               }}
               accessibilityRole="button"
               accessibilityLabel={`View ${list.ownerName ?? "creator"}'s profile`}
-              className="mt-3 flex-row items-center gap-2.5 self-start web:transition-opacity active:opacity-70 hover:opacity-70"
+              className="min-h-[44px] flex-row items-center gap-2.5 self-start web:transition-opacity active:opacity-70 hover:opacity-70"
             >
               <Avatar
                 uri={list.owner.avatarUrl}
@@ -770,13 +750,13 @@ export default function ListScreen() {
           ) : null}
 
           {/* ── Meta line ── */}
-          <View className="mt-2.5 flex-row items-center gap-1.5">
+          <View className="mt-1 flex-row items-center gap-1.5">
             <Ionicons
               name={list.isPublic ? "globe-outline" : "lock-closed-outline"}
               size={13}
               color="#8993A6"
             />
-            <Text className="text-[13px] text-text-tertiary">
+            <Text className="shrink text-sm text-text-secondary">
               {[
                 list.isPublic ? "Public list" : "Private list",
                 `${orderedItems.length} ${orderedItems.length === 1 ? "show" : "shows"}`,
@@ -794,12 +774,7 @@ export default function ListScreen() {
           {/* ── Smart list banner ── */}
           {list.isSmartList ? (
             <View
-              className="mt-3 flex-row items-center gap-2 self-start rounded-full px-3 py-1.5"
-              style={{
-                backgroundColor: accent.rgba(400, 0.12),
-                borderWidth: StyleSheet.hairlineWidth,
-                borderColor: accent.rgba(400, 0.35),
-              }}
+              className="mt-4 flex-row items-center gap-2"
               testID="smart-list-banner"
             >
               <Ionicons name="sparkles" size={13} color={accent.ramp[400]} />
@@ -817,13 +792,13 @@ export default function ListScreen() {
 
           {/* ── Description ── */}
           {list.description ? (
-            <Text className="mt-3 text-sm leading-[21px] text-text-secondary">
+            <Text className="mt-3 text-base leading-[23px] text-text-secondary">
               {list.description}
             </Text>
           ) : null}
 
           {/* ── Action bar: engagement on the left, primary action on the right ── */}
-          <View className="mt-5 flex-row items-center border-y border-dark-border py-2">
+          <View className="mt-4 flex-row flex-wrap items-center border-y border-dark-border py-2">
             {list.isPublic ? (
               <LikeButton targetType="list" targetId={listId} />
             ) : null}
@@ -868,7 +843,7 @@ export default function ListScreen() {
                 accessibilityRole="button"
                 accessibilityLabel="Edit list"
                 {...(Platform.OS === "web" ? { title: "Edit list" } : null)}
-                className="flex-row items-center gap-1.5 rounded-full border border-dark-border bg-dark-card px-4 py-2 web:transition-colors active:bg-dark-hover hover:bg-dark-hover"
+                className="flex-row items-center gap-1.5 min-h-[44px] rounded-full bg-white/10 px-4 py-2 web:transition-colors active:bg-dark-hover hover:bg-dark-hover"
               >
                 <Ionicons name="pencil" size={13} color="#9BA1B0" />
                 <Text className="text-[13px] font-semibold text-text-secondary">Edit</Text>
@@ -979,77 +954,34 @@ export default function ListScreen() {
         visible={showReport}
         onClose={() => setShowReport(false)}
         onSubmit={async (reason) => {
-          try {
-            await report({ targetType: "list", targetId: listId, reason });
-            notify("Report submitted", "Thanks for the report.");
-          } catch (error) {
-            notifyError("Could not report", String(error));
-          }
+          await report({ targetType: "list", targetId: listId, reason });
+          notify("Report submitted", "Thanks for the report.");
         }}
       />
 
       {/* ── Edit sheet (owner) ── */}
-      <Modal
-        visible={editVisible}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setEditVisible(false)}
-      >
-        <KeyboardAvoidingView
-          className={`flex-1 bg-black/50 ${
-            isDesktopWeb ? "justify-center px-6" : "justify-end"
-          }`}
-          behavior={Platform.OS === "ios" ? "padding" : undefined}
+      <SheetFrame title="Edit list" visible={editVisible} onClose={() => setEditVisible(false)} busy={savingEdit}>
+        <ListForm
+          title={editTitle}
+          description={editDescription}
+          isPublic={editIsPublic}
+          commentsEnabled={editCommentsEnabled}
+          saving={savingEdit}
+          submitLabel="Save"
+          savingLabel="Saving..."
+          onChangeTitle={setEditTitle}
+          onChangeDescription={setEditDescription}
+          onToggleVisibility={() => setEditIsPublic((prev) => !prev)}
+          onToggleComments={() => setEditCommentsEnabled((prev) => !prev)}
+          onSubmit={handleSaveEdit}
+        />
+        <Pressable
+          onPress={handleDelete}
+          className="mt-3 items-center py-3.5 active:opacity-70"
         >
-          <Pressable
-            onPress={() => {
-              Keyboard.dismiss();
-              setEditVisible(false);
-            }}
-            className="absolute inset-0"
-          />
-          <View
-            className={`border border-dark-border bg-dark-card px-4 pt-4 ${
-              isDesktopWeb ? "rounded-3xl" : "rounded-t-3xl"
-            }`}
-            style={[
-              { paddingBottom: isDesktopWeb ? 24 : insets.bottom + 24 },
-              editSheetStyle,
-            ]}
-          >
-            {/* Handle bar — decorative here (no drag gesture), so wide
-                layouts drop it along with the bottom-sheet look */}
-            {isDesktopWeb ? null : (
-              <View className="mb-4 items-center">
-                <View className="h-1 w-10 rounded-full bg-dark-border" />
-              </View>
-            )}
-            <Text className="mb-4 px-2 text-lg font-semibold text-text-primary">
-              Edit list
-            </Text>
-            <ListForm
-              title={editTitle}
-              description={editDescription}
-              isPublic={editIsPublic}
-              commentsEnabled={editCommentsEnabled}
-              saving={savingEdit}
-              submitLabel="Save"
-              savingLabel="Saving..."
-              onChangeTitle={setEditTitle}
-              onChangeDescription={setEditDescription}
-              onToggleVisibility={() => setEditIsPublic((prev) => !prev)}
-              onToggleComments={() => setEditCommentsEnabled((prev) => !prev)}
-              onSubmit={handleSaveEdit}
-            />
-            <Pressable
-              onPress={handleDelete}
-              className="mt-4 items-center rounded-xl border border-red-500/30 bg-red-500/10 py-3.5 active:bg-red-500/20"
-            >
-              <Text className="text-sm font-semibold text-red-400">Delete list</Text>
-            </Pressable>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
+          <Text className="text-sm font-semibold text-red-400">Delete list</Text>
+        </Pressable>
+      </SheetFrame>
     </Screen>
   );
 }

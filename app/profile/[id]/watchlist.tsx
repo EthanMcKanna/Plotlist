@@ -1,6 +1,7 @@
+import { LinkPressable } from "../../../components/LinkPressable";
+import { ReadingHeader } from "../../../components/ReadingHeader";
 import { useCallback, useMemo, useState } from "react";
-import { ActivityIndicator, Pressable, Text, View } from "react-native";
-import { PageHeading } from "../../../components/PageHeading";
+import { ActivityIndicator, Text, View } from "react-native";
 import { FlashList } from "../../../components/FlashList";
 import { useLocalSearchParams } from "expo-router";
 import * as Haptics from "expo-haptics";
@@ -13,7 +14,6 @@ import { PosterGridSkeleton } from "../../../components/PosterGridSkeleton";
 import { Screen } from "../../../components/Screen";
 import { SegmentedControl } from "../../../components/SegmentedControl";
 import { api } from "../../../lib/plotlist/api";
-import { guardedPush } from "../../../lib/navigation";
 import { usePosterGridLayout, WEB_PAGE_MAX_WIDTH } from "../../../lib/webLayout";
 import type { Id } from "../../../lib/plotlist/types";
 
@@ -77,10 +77,7 @@ export default function PublicWatchlistScreen() {
   );
 
   const items = useMemo(
-    () =>
-      rawItems
-        .map(normalizeWatchlistItem)
-        .filter((item): item is WatchlistItem => Boolean(item)),
+    () => rawItems.map(normalizeWatchlistItem).filter((item): item is WatchlistItem => Boolean(item)),
     [rawItems],
   );
 
@@ -95,11 +92,10 @@ export default function PublicWatchlistScreen() {
             marginBottom: GAP,
           }}
         >
-          <Pressable
-            onPress={() => {
-              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-              guardedPush(`/show/${item.show!._id}`);
-            }}
+          <LinkPressable
+            href={`/show/${item.show!._id}`}
+            accessibilityLabel={`Open ${item.show?.title ?? "show"}`}
+            onPress={() => void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)}
             className="active:opacity-80"
           >
             <Poster uri={item.show?.posterUrl} width={itemWidth} />
@@ -112,7 +108,7 @@ export default function PublicWatchlistScreen() {
             {item.show?.year ? (
               <Text className="mt-0.5 text-xs text-text-tertiary">{item.show.year}</Text>
             ) : null}
-          </Pressable>
+          </LinkPressable>
         </View>
       );
     },
@@ -124,13 +120,8 @@ export default function PublicWatchlistScreen() {
   return (
     <Screen webMaxWidth={WEB_PAGE_MAX_WIDTH}>
       {profile?.user ? <PageTitle title={`${profileName}'s Watchlist`} /> : null}
-      <View className="flex-1 px-6 pt-6">
-        <PageHeading>Watchlist</PageHeading>
-        <Text className="mt-1 text-sm text-text-tertiary">
-          {profileName}
-          {"'s saved shows to watch next"}
-        </Text>
-
+      <ReadingHeader title="Watchlist" subtitle={profile?.user ? profileName : undefined} />
+      <View className="flex-1 px-6">
         {profile === undefined ? (
           <View className="flex-1 items-center justify-center">
             <ActivityIndicator color="#9BA1B0" />
@@ -161,7 +152,7 @@ export default function PublicWatchlistScreen() {
               />
             </View>
 
-            <View className="mt-6 flex-1">
+            <View className="mt-3 flex-1">
               {status === "LoadingFirstPage" ? (
                 <PosterGridSkeleton numColumns={numColumns} itemWidth={itemWidth} gap={GAP} />
               ) : items.length > 0 ? (

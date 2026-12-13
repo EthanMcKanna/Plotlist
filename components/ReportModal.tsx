@@ -1,10 +1,8 @@
 import { useEffect, useState } from "react";
-import { Modal, Platform, Pressable, Text, TextInput, View } from "react-native";
-
-import { useIsWideLayout, useWebSheetStyle } from "../lib/webLayout";
-import { GlassSurface } from "./NativeGlass";
+import { Platform, Text } from "react-native";
+import { SheetFrame } from "./SheetFrame";
+import { TextField } from "./TextField";
 import { PrimaryButton } from "./PrimaryButton";
-import { SecondaryButton } from "./SecondaryButton";
 
 export function ReportModal({
   visible,
@@ -17,59 +15,45 @@ export function ReportModal({
 }) {
   const [reason, setReason] = useState("");
 
+  const [sending, setSending] = useState(false);
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
     if (!visible) {
       setReason("");
+      setFailed(false);
     }
   }, [visible]);
 
   const handleSubmit = async () => {
-    await onSubmit(reason.trim() ? reason.trim() : undefined);
-    setReason("");
-    onClose();
+    if (sending) return;
+    setSending(true);
+    setFailed(false);
+    try {
+      await onSubmit(reason.trim() || undefined);
+      onClose();
+    } catch {
+      setFailed(true);
+    } finally {
+      setSending(false);
+    }
   };
 
-  const isWideLayout = useIsWideLayout();
-  const sheetStyle = useWebSheetStyle(440);
-
   return (
-    <Modal
-      visible={visible}
-      transparent
-      animationType="fade"
-      onRequestClose={onClose}
-    >
-      <Pressable
-        onPress={onClose}
-        className={`flex-1 bg-black/50 px-6 py-16 ${
-          isWideLayout ? "justify-center" : ""
-        }`}
-      >
-        <Pressable onPress={(e) => e.stopPropagation()} style={sheetStyle}>
-          <GlassSurface radius={8} variant="sheet" contentStyle={{ padding: 16 }}>
-          <Text className="text-xl font-bold tracking-tight text-text-primary">
-            Report content
-          </Text>
-          <Text className="mt-2 text-sm leading-5 text-text-secondary">
-            Tell us what’s wrong (optional).
-          </Text>
-          <TextInput
-            value={reason}
-            onChangeText={setReason}
-            placeholder="Reason"
-            multiline
-            // Web: the dialog opened for exactly this field, so focus it.
-            autoFocus={Platform.OS === "web"}
-            placeholderTextColor="#8993A6"
-            className="mt-4 min-h-[120px] rounded-2xl border border-dark-border bg-dark-card px-4 py-3 text-[16px] text-text-primary"
-          />
-          <View className="mt-4 flex-row gap-3">
-            <SecondaryButton label="Cancel" onPress={onClose} className="flex-1" />
-            <PrimaryButton label="Submit" onPress={handleSubmit} className="flex-1" />
-          </View>
-          </GlassSurface>
-        </Pressable>
-      </Pressable>
-    </Modal>
+    <SheetFrame title="Report content" visible={visible} onClose={onClose} busy={sending}>
+      <Text className="mb-5 text-[15px] leading-[22px] text-text-secondary">
+        Anything you share here helps us review this report.
+      </Text>
+      <TextField
+        label="Details (optional)"
+        placeholder="What happened?"
+        value={reason}
+        onChangeText={setReason}
+        multiline
+        autoFocus={Platform.OS === "web"}
+        editable={!sending}
+        error={failed ? "Couldn’t send your report. Please try again." : undefined}
+      />
+      <PrimaryButton className="mt-6" label="Send report" onPress={handleSubmit} loading={sending} />
+    </SheetFrame>
   );
 }

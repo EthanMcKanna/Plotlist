@@ -1,3 +1,5 @@
+import { PosterGridSkeleton } from "../../components/PosterGridSkeleton";
+import { ReadingHeader } from "../../components/ReadingHeader";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -5,24 +7,20 @@ import {
   Text,
   View,
 } from "react-native";
-import { PageHeading } from "../../components/PageHeading";
 import { FlashList } from "../../components/FlashList";
 import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
 import { useAction, useAuth } from "../../lib/plotlist/react";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useLocalSearchParams } from "expo-router";
 import * as Haptics from "expo-haptics";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { GlassPressable } from "../../components/NativeGlass";
 import { PageTitle } from "../../components/PageTitle";
 import { Poster } from "../../components/Poster";
 import { useAccent } from "../../lib/appearanceStore";
 import { guardedPush } from "../../lib/navigation";
 import { api } from "../../lib/plotlist/api";
-import { SHOW_BACK_BUTTON, usePosterGridLayout,
-  useWebPageStyle,
-  WEB_PAGE_MAX_WIDTH } from "../../lib/webLayout";
+import { usePosterGridLayout, useWebPageStyle, WEB_PAGE_MAX_WIDTH } from "../../lib/webLayout";
 import {
   getProviderCatalogSignalLabel,
   hasProviderCatalogMore,
@@ -57,7 +55,6 @@ const PROVIDERS: Record<string, ProviderConfig> = {
 export default function ProviderScreen() {
   const accent = useAccent();
   const params = useLocalSearchParams();
-  const router = useRouter();
   const insets = useSafeAreaInsets();
   const { isAuthenticated } = useAuth();
   const providerId = typeof params.id === "string" ? params.id : "";
@@ -226,55 +223,24 @@ export default function ProviderScreen() {
       <PageTitle title={provider.label} />
       {/* Header (band is full-bleed; inner content tracks the page column) */}
       <View
-        className="pb-4 border-b border-dark-border"
-        style={{ paddingTop: insets.top + 8 }}
+        className="pb-1"
+        style={{ paddingTop: insets.top }}
       >
-        <View className="px-6" style={pageStyle}>
-          <View className="flex-row items-center gap-3">
-            {SHOW_BACK_BUTTON ? (
-              <GlassPressable
-              onPress={() => {
-                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                router.back();
-              }}
-              accessibilityRole="button"
-              accessibilityLabel="Go back"
-              radius={20}
-              variant="control"
-              contentStyle={{
-                alignItems: "center",
-                height: 40,
-                justifyContent: "center",
-                width: 40,
-              }}
-            >
-              <Ionicons name="chevron-back" size={20} color="#F1F3F7" />
-            </GlassPressable>
-            ) : null}
-
-            <Image
-              source={{ uri: provider.logoUrl }}
-              style={{ width: 36, height: 36, borderRadius: 9 }}
-              contentFit="cover"
-              accessibilityLabel={`${provider.label} logo`}
-            />
-            <View className="flex-1">
-              <PageHeading>{provider.label}</PageHeading>
-              <Text className="text-xs font-semibold text-text-tertiary">
-                What's on right now
-              </Text>
-            </View>
-          </View>
+        <View style={pageStyle}>
+          <ReadingHeader title={provider.label} action={
+            <Image source={{ uri: provider.logoUrl }} style={{ width: 44, height: 44, borderRadius: 10 }}
+              contentFit="cover" accessibilityLabel={`${provider.label} logo`} />
+          } />
         </View>
       </View>
 
       {/* Grid */}
       {isLoading ? (
-        <View className="flex-1 items-center justify-center">
-          <ActivityIndicator size="large" color={accent.ramp[500]} />
+        <View className="flex-1 px-6 pt-3" style={pageStyle}>
+          <PosterGridSkeleton numColumns={numColumns} itemWidth={itemWidth} gap={GAP} />
         </View>
       ) : (
-        <View className="flex-1 px-6 pt-6" style={pageStyle}>
+        <View className="flex-1 px-6 pt-3" style={pageStyle}>
           <FlashList
             key={`grid-${numColumns}`}
             data={shows}

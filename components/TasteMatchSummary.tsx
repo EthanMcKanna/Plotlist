@@ -79,7 +79,7 @@ export function TasteMatchChip({ percent }: { percent: number }) {
 
 export function TasteMatchSummarySkeleton() {
   return (
-    <View className="rounded-2xl border border-dark-border bg-dark-card px-4 py-3.5">
+    <View className="border-y border-dark-border/70 py-4">
       <View className="h-3 w-24 rounded bg-dark-elevated" />
       <View className="mt-2.5 flex-row items-center gap-3">
         <View className="h-7 w-16 rounded bg-dark-elevated" />
@@ -116,114 +116,68 @@ export function TasteMatchSummary({
     return <TasteMatchChip percent={percent} />;
   }
 
-  // Deliberately dense: three lines plus a footer. The full teaching copy
-  // (calibration, section labels, every shared show) lives on the breakdown
-  // screen — the card only needs the number, the anchor, and one "why".
-  //
-  // Facet chips show whole titles or not at all: fit as many as a ~36-char
-  // line budget allows (max 3) and fold the rest into "+N". Ellipsized chips
-  // read as clipped layout, not content.
-  const visibleFacets: SharedFacet[] = [];
-  let facetCharBudget = 36;
-  for (const facet of sharedFacets) {
-    if (visibleFacets.length >= 3) break;
-    if (visibleFacets.length > 0 && facet.title.length > facetCharBudget) break;
-    visibleFacets.push(facet);
-    facetCharBudget -= facet.title.length;
-  }
+  const visibleFacets = sharedFacets.slice(0, 3);
   const extraFacets = sharedFacets.length - visibleFacets.length;
   const sharedCount = sharedFavoriteShows.length;
-
+  const covers = sharedFavoriteShows.filter((show) => show.posterUrl).slice(0, 3);
   const body = (
-    <View className="rounded-2xl border border-brand-500/20 bg-brand-500/8 px-4 py-3.5">
-      {/* Header */}
-      <View className="flex-row items-center justify-between gap-3">
-        <Text className="text-[11px] font-bold uppercase tracking-widest text-brand-300">
-          Taste Match
-        </Text>
-        <View
-          style={[styles.tierChip, { borderColor: `${accent}55`, backgroundColor: `${accent}1A` }]}
-        >
-          <Text style={{ color: accent }} className="text-[11px] font-bold">
-            {tier.label}
-          </Text>
-        </View>
-      </View>
-
-      {/* Percent + inline meter */}
-      <View className="mt-2 flex-row items-center gap-3">
-        <Text className="text-[26px] font-black leading-[30px] text-text-primary">
-          {percent}%
-        </Text>
+    <View className="gap-2 border-y border-dark-border/70 py-4">
+      <View className="flex-row items-center gap-3">
         <View className="flex-1">
-          <TasteMatchMeter percent={percent} />
-        </View>
-      </View>
-
-      {/* Why: mutual facets, one line. Chips shrink and ellipsize rather
-          than clipping at the card edge. */}
-      {visibleFacets.length > 0 ? (
-        <View className="mt-2.5 flex-row items-center gap-1.5">
-          {visibleFacets.map((facet) => (
-            <View
-              key={facet.key}
-              style={[
-                styles.facetChip,
-                {
-                  backgroundColor: accentTheme.rgba(400, 0.12),
-                  borderColor: accentTheme.rgba(400, 0.35),
-                  flexShrink: 1,
-                },
-              ]}
-            >
-              <Text
-                className="text-[12px] font-semibold text-brand-300"
-                numberOfLines={1}
-                ellipsizeMode="tail"
-              >
-                {facet.title}
-              </Text>
-            </View>
-          ))}
-          {extraFacets > 0 ? (
-            <Text className="text-[12px] font-semibold text-text-tertiary">+{extraFacets}</Text>
-          ) : null}
-        </View>
-      ) : null}
-
-      {/* Footer: shared shows + action, one line */}
-      {onPress || sharedCount > 0 ? (
-        <View className="mt-3 flex-row items-center justify-between gap-3 border-t border-white/5 pt-2.5">
-          <View className="flex-row items-center" style={{ flexShrink: 1 }}>
-            {sharedFavoriteShows.slice(0, 3).map((show, index) => (
-              <View
-                key={show._id ?? show.showId ?? `${show.title}-${index}`}
-                className="overflow-hidden rounded-md border border-dark-border bg-dark-card"
-                style={{ marginLeft: index === 0 ? 0 : -8, zIndex: 3 - index }}
-              >
-                <Image
-                  source={show.posterUrl ? { uri: show.posterUrl } : undefined}
-                  style={{ width: 22, height: 33 }}
-                  contentFit="cover"
-                />
-              </View>
-            ))}
-            {sharedCount > 0 ? (
-              <Text className="ml-2 text-[12px] text-text-tertiary" numberOfLines={1}>
-                {sharedCount} show{sharedCount === 1 ? "" : "s"} in common
-              </Text>
-            ) : null}
+          <Text className="text-[15px] font-semibold text-text-secondary">Taste match</Text>
+          <View className="flex-row flex-wrap items-baseline gap-x-2">
+            <Text className="text-[30px] font-extrabold leading-[36px] tracking-tight text-text-primary">
+              {percent}%
+            </Text>
+            <Text className="text-sm font-semibold" style={{ color: accent }}>
+              {tier.label}
+            </Text>
           </View>
-          {onPress ? (
-            <View className="flex-row items-center gap-0.5">
-              <Text className="text-[13px] font-semibold" style={{ color: accent }}>
+        </View>
+        {covers.map((show, i) => (
+          <Image
+            key={show._id ?? show.showId ?? i}
+            source={{ uri: show.posterUrl! }}
+            style={{
+              width: 38,
+              height: 57,
+              borderRadius: 6,
+              marginLeft: i ? -22 : 0,
+              borderWidth: 1,
+              borderColor: "#161A22",
+            }}
+            contentFit="cover"
+          />
+        ))}
+      </View>
+      <TasteMatchMeter percent={percent} />
+      {!!visibleFacets.length && (
+        <View className="flex-row flex-wrap gap-x-3 gap-y-1">
+          {visibleFacets.map((facet) => (
+            <Text key={facet.key} className="text-sm font-medium text-text-secondary">
+              {facet.title}
+            </Text>
+          ))}
+          {extraFacets > 0 && <Text className="text-sm text-text-secondary">+{extraFacets}</Text>}
+        </View>
+      )}
+      {(sharedCount > 0 || onPress) && (
+        <View className="flex-row flex-wrap items-center justify-between gap-2">
+          {sharedCount > 0 && (
+            <Text className="text-sm text-text-secondary">
+              {sharedCount} show{sharedCount === 1 ? "" : "s"} in common
+            </Text>
+          )}
+          {onPress && (
+            <View className="flex-row items-center gap-1">
+              <Text className="text-[15px] font-semibold text-brand-300">
                 {hasPicks ? "Picks for you" : "Breakdown"}
               </Text>
-              <Ionicons name="chevron-forward" size={14} color={accent} />
+              <Ionicons name="chevron-forward" size={15} color={accentTheme.ramp[300]} />
             </View>
-          ) : null}
+          )}
         </View>
-      ) : null}
+      )}
     </View>
   );
 
@@ -250,12 +204,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 3,
   },
-  facetChip: {
-    borderRadius: 999,
-    borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-  },
   meterFill: {
     height: "100%",
   },
@@ -271,11 +219,5 @@ const styles = StyleSheet.create({
     overflow: "visible",
     position: "relative",
     width: "100%",
-  },
-  tierChip: {
-    borderRadius: 999,
-    borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 9,
-    paddingVertical: 3,
   },
 });

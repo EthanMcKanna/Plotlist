@@ -1,31 +1,19 @@
+import { ReadingHeader } from "../components/ReadingHeader";
 import { useCallback, useMemo, useState } from "react";
-import {
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  ScrollView,
-  Text,
-  View,
-} from "react-native";
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, View } from "react-native";
 import * as Haptics from "expo-haptics";
 import { Ionicons } from "@expo/vector-icons";
-import { Redirect, router, useLocalSearchParams } from "expo-router";
+import { Redirect, useLocalSearchParams } from "expo-router";
 
 import { ActionSheet, type ActionSheetOption } from "../components/ActionSheet";
-import {
-  CommentComposer,
-  CommentThreadList,
-  useCommentThread,
-} from "../components/Comments";
+import { CommentComposer, CommentThreadList, useCommentThread } from "../components/Comments";
 import { LikeButton } from "../components/LikeButton";
-import { GlassPressable } from "../components/NativeGlass";
 import { ReportModal } from "../components/ReportModal";
 import { Screen } from "../components/Screen";
 import { api } from "../lib/plotlist/api";
 import { useAuth, useMutation } from "../lib/plotlist/react";
 import { commentAuthorLabel, type CommentTargetType } from "../lib/comments";
-import { notify, notifyError } from "../lib/dialogs";
-import { SHOW_BACK_BUTTON } from "../lib/webLayout";
+import { notify } from "../lib/dialogs";
 
 function CommentsThread({
   targetType,
@@ -43,12 +31,8 @@ function CommentsThread({
   const handleReportComment = useCallback(
     async (reason?: string) => {
       if (!reportCommentId) return;
-      try {
-        await report({ targetType: "comment", targetId: reportCommentId, reason });
-        notify("Report submitted", "Thanks — we'll take a look.");
-      } catch {
-        notifyError("Couldn't submit report", "Check your connection and try again.");
-      }
+      await report({ targetType: "comment", targetId: reportCommentId, reason });
+      notify("Report submitted", "Thanks — we'll take a look.");
     },
     [report, reportCommentId],
   );
@@ -65,7 +49,7 @@ function CommentsThread({
 
       {/* Pinned composer: the KeyboardAvoidingView above lifts it with the
           keyboard, chat-style; its own padding keeps a breathing gap. */}
-      <View className="border-t border-dark-border bg-dark-bg px-5 pb-3 pt-3">
+      <View className="border-t border-dark-border bg-dark-bg px-6 pb-2 pt-2">
         <CommentComposer
           viewer={thread.me}
           isAuthenticated={thread.isAuthenticated}
@@ -102,12 +86,8 @@ export default function CommentsScreen() {
   const handleReport = useCallback(
     async (reason?: string) => {
       if (!targetType || !targetId) return;
-      try {
-        await report({ targetType, targetId, reason });
-        notify("Report submitted", "Thanks — we'll take a look.");
-      } catch {
-        notifyError("Couldn't submit report", "Check your connection and try again.");
-      }
+      await report({ targetType, targetId, reason });
+      notify("Report submitted", "Thanks — we'll take a look.");
     },
     [report, targetId, targetType],
   );
@@ -142,47 +122,29 @@ export default function CommentsScreen() {
         style={{ flex: 1 }}
         behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
-        <View className="flex-row items-center px-4 pt-2 pb-1">
-          {SHOW_BACK_BUTTON ? (
-            <GlassPressable
-            onPress={() => {
-              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-              router.back();
-            }}
-            accessibilityRole="button"
-            accessibilityLabel="Go back"
-            radius={20}
-            variant="control"
-            contentStyle={{
-              alignItems: "center",
-              height: 40,
-              justifyContent: "center",
-              width: 40,
-            }}
-          >
-            <Ionicons name="chevron-back" size={20} color="#F1F3F7" />
-          </GlassPressable>
-          ) : null}
-          <Text accessibilityRole="header" className="flex-1 text-[22px] font-bold tracking-tight text-text-primary">Comments</Text>
-          {showLogActions ? (
-            <View className="flex-row items-center gap-2">
-              <LikeButton targetType="log" targetId={targetId} />
-              {isAuthenticated ? (
-                <Pressable
-                  onPress={() => {
-                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                    setShowLogMenu(true);
-                  }}
-                  accessibilityRole="button"
-                  accessibilityLabel="Watch log options"
-                  className="h-11 w-11 items-center justify-center rounded-full bg-dark-elevated active:bg-dark-hover"
-                >
-                  <Ionicons name="ellipsis-horizontal" size={16} color="#9BA1B0" />
-                </Pressable>
-              ) : null}
-            </View>
-          ) : null}
-        </View>
+        <ReadingHeader
+          title="Comments"
+          action={
+            showLogActions ? (
+              <View className="flex-row items-center gap-2">
+                <LikeButton targetType="log" targetId={targetId} />
+                {isAuthenticated ? (
+                  <Pressable
+                    onPress={() => {
+                      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                      setShowLogMenu(true);
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Watch log options"
+                    className="h-11 w-11 items-center justify-center rounded-full bg-dark-elevated active:bg-dark-hover"
+                  >
+                    <Ionicons name="ellipsis-horizontal" size={16} color="#9BA1B0" />
+                  </Pressable>
+                ) : null}
+              </View>
+            ) : null
+          }
+        />
 
         {targetType && targetId ? (
           <CommentsThread
@@ -205,11 +167,7 @@ export default function CommentsScreen() {
         title="Watch log"
         options={logMenuOptions}
       />
-      <ReportModal
-        visible={showReport}
-        onClose={() => setShowReport(false)}
-        onSubmit={handleReport}
-      />
+      <ReportModal visible={showReport} onClose={() => setShowReport(false)} onSubmit={handleReport} />
     </Screen>
   );
 }

@@ -304,13 +304,13 @@ const CommentRow = memo(function CommentRowInner({
                   }}
                   className="shrink web:transition-opacity active:opacity-80 hover:opacity-80"
                 >
-                  <Text className="text-[13px] font-semibold text-text-primary" numberOfLines={1}>
+                  <Text className="text-[15px] font-semibold text-text-primary" numberOfLines={1}>
                     {label}
                   </Text>
                 </LinkPressable>
               ) : (
                 <Text
-                  className="shrink text-[13px] font-semibold text-text-primary"
+                  className="shrink text-[15px] font-semibold text-text-primary"
                   numberOfLines={1}
                 >
                   {label}
@@ -520,7 +520,7 @@ export function CommentComposer({
   return (
     <View>
       {replyingToLabel ? (
-        <View className="mb-2 flex-row items-center gap-2 rounded-xl bg-dark-card px-3 py-2">
+        <View className="mb-2 flex-row items-center gap-2 border-l-2 border-brand-300 pl-3 py-2">
           <Ionicons name="return-down-forward-outline" size={14} color="#9BA1B0" />
           <Text className="flex-1 text-[13px] text-text-secondary" numberOfLines={1}>
             Replying to <Text className="font-semibold">{replyingToLabel}</Text>
@@ -542,7 +542,7 @@ export function CommentComposer({
           label={viewer?.displayName ?? viewer?.username}
           size={32}
         />
-        <View className="min-h-[48px] flex-1 flex-row items-end rounded-3xl border border-dark-border bg-dark-card pl-4 pr-1.5 py-1">
+        <View className="min-h-[48px] flex-1 flex-row items-end rounded-[24px] bg-white/10 pl-4 pr-1 py-1">
           <TextInput
             ref={inputRef}
             value={text}
@@ -594,14 +594,14 @@ export function CommentComposer({
             disabled={!canSend}
             accessibilityRole="button"
             accessibilityLabel="Post comment"
-            className={`mb-0.5 h-9 w-9 items-center justify-center rounded-full ${
-              canSend ? "bg-brand-500" : "bg-dark-elevated"
+            className={`h-10 w-10 items-center justify-center rounded-full ${
+              canSend ? "bg-white" : "bg-transparent"
             }`}
           >
             {sending ? (
               <ActivityIndicator size="small" color="#F1F3F7" />
             ) : (
-              <Ionicons name="arrow-up" size={16} color={canSend ? "#FFFFFF" : "#8993A6"} />
+              <Ionicons name="arrow-up" size={19} color={canSend ? "#0D0F14" : "#8993A6"} />
             )}
           </Pressable>
         </View>
@@ -645,12 +645,8 @@ export function CommentsSection({
   const handleReportComment = useCallback(
     async (reason?: string) => {
       if (!reportCommentId) return;
-      try {
-        await report({ targetType: "comment", targetId: reportCommentId, reason });
-        notify("Report submitted", "Thanks — we'll take a look.");
-      } catch {
-        notifyError("Couldn't submit report", "Check your connection and try again.");
-      }
+      await report({ targetType: "comment", targetId: reportCommentId, reason });
+      notify("Report submitted", "Thanks — we'll take a look.");
     },
     [report, reportCommentId],
   );
@@ -686,7 +682,7 @@ export function CommentsSection({
     return (
       <View>
         <Text className="text-xl font-bold tracking-tight text-text-primary">Comments</Text>
-        <View className="mt-3 flex-row items-center gap-2.5 rounded-2xl border border-dark-border bg-dark-card px-4 py-3.5">
+        <View className="mt-3 flex-row items-center gap-2.5 border-t border-dark-border py-3.5">
           <Ionicons name="chatbubble-outline" size={16} color="#8993A6" />
           <Text className="flex-1 text-sm text-text-tertiary">
             {isOwner

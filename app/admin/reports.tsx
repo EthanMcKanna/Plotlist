@@ -1,8 +1,8 @@
+import { ReadingHeader } from "../../components/ReadingHeader";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import * as Haptics from "expo-haptics";
 import { useRouter } from "expo-router";
-import { PageHeading } from "../../components/PageHeading";
 import { FlashList } from "../../components/FlashList";
 import { useMutation, usePaginatedQuery, useQuery } from "../../lib/plotlist/react";
 
@@ -34,11 +34,11 @@ export default function ReportsAdminScreen() {
 
   return (
     <Screen>
-      <View className="flex-1 px-6 pt-6">
-        <PageHeading>Reports</PageHeading>
-        <Text className="mt-1 text-sm text-text-tertiary">Open content reports.</Text>
+      <ReadingHeader title="Reports" />
+      <View className="flex-1 px-6 pt-2">
+        <Text className="text-[15px] leading-[22px] text-text-secondary">Open content reports.</Text>
 
-        <View className="mt-6 flex-1">
+        <View className="mt-4 flex-1">
           {reports.length > 0 ? (
             <FlashList
               data={reports}
@@ -52,14 +52,14 @@ export default function ReportsAdminScreen() {
               }}
               onEndReachedThreshold={0.5}
               renderItem={({ item }: { item: any }) => (
-                <View className="mb-4 rounded-2xl border border-dark-border bg-dark-card p-4">
-                  <Text className="text-xs uppercase tracking-wide text-text-tertiary">
+                <View className="border-t border-dark-border py-5">
+                  <Text className="text-sm font-semibold text-brand-300">
                     {item.targetType} · {formatDate(item.createdAt)}
                   </Text>
                   <Text className="mt-2 text-[15px] leading-[22px] text-text-primary">
-                    Reason: {item.reason ?? "No reason provided"}
+                    {item.reason ?? "No reason provided"}
                   </Text>
-                  <Text className="mt-2 text-xs text-text-tertiary">
+                  <Text selectable className="mt-2 text-sm text-text-secondary">
                     Target ID: {item.targetId}
                   </Text>
                   <View className="mt-4 flex-row gap-3">
@@ -75,7 +75,7 @@ export default function ReportsAdminScreen() {
                           setResolvingId(null);
                         }
                       }}
-                      className="min-h-[44px] flex-1 items-center justify-center rounded-2xl border border-dark-border py-2"
+                      className="min-h-[44px] flex-1 items-center justify-center rounded-full bg-white/10 py-2"
                       disabled={resolvingId === item._id}
                     >
                       <Text className="text-center text-[13px] font-semibold text-text-secondary">
@@ -88,7 +88,7 @@ export default function ReportsAdminScreen() {
                           Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                           router.push(`/profile/${item.targetId}`);
                         }}
-                        className="min-h-[44px] flex-1 items-center justify-center rounded-2xl bg-brand-500 py-2"
+                        className="min-h-[44px] flex-1 items-center justify-center rounded-full bg-white/15 py-2"
                       >
                         <Text className="text-center text-[13px] font-semibold text-white">
                           View profile
@@ -115,7 +115,7 @@ export default function ReportsAdminScreen() {
                           },
                         });
                       }}
-                      className="min-h-[44px] flex-1 items-center justify-center rounded-2xl bg-red-600 py-2"
+                      className="min-h-[44px] flex-1 items-center justify-center rounded-full bg-red-600 py-2"
                       disabled={resolvingId === item._id}
                     >
                       <Text className="text-center text-[13px] font-semibold text-white">

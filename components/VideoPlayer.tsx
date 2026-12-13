@@ -35,16 +35,16 @@ export function VideoPlayer({ videoKey, title, type }: VideoPlayerProps) {
             contentFit="cover"
             transition={200}
           />
-          <View className="absolute inset-0 items-center justify-center">
-            <View className="h-12 w-12 items-center justify-center rounded-full bg-black/60">
+          <View className="absolute bottom-3 left-3">
+            <View className="h-11 w-11 items-center justify-center rounded-full bg-black/60">
               <Ionicons name="play" size={24} color="#ffffff" />
             </View>
           </View>
         </View>
-        <Text className="mt-2 text-sm font-semibold text-text-primary" numberOfLines={2}>
+        <Text className="mt-3 text-base font-semibold tracking-tight text-text-primary" numberOfLines={2}>
           {title}
         </Text>
-        <Text className="text-xs text-text-tertiary">{type}</Text>
+        <Text className="mt-0.5 text-sm text-text-secondary">{type}</Text>
       </Pressable>
       <VideoPlayerModal
         visible={modalVisible}

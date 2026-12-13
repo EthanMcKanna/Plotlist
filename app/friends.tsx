@@ -1,26 +1,14 @@
+import { ReadingHeader } from "../components/ReadingHeader";
+import { LinkPressable } from "../components/LinkPressable";
 import { useCallback, useMemo, useState } from "react";
-import {
-  ActivityIndicator,
-  Platform,
-  Pressable,
-  RefreshControl,
-  Text,
-  View,
-} from "react-native";
+import { ActivityIndicator, Platform, Pressable, RefreshControl, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { router } from "expo-router";
 import * as Haptics from "expo-haptics";
 
-import { PageHeading } from "../components/PageHeading";
 import { ContactsSyncCard } from "../components/ContactsSyncCard";
 import { EmptyState } from "../components/EmptyState";
 import { FlashList } from "../components/FlashList";
-import {
-  PersonChip,
-  getFriendsActivityPeople,
-  FriendActivityRow,
-} from "../components/FriendsActivity";
-import { GlassPressable } from "../components/NativeGlass";
+import { PersonChip, getFriendsActivityPeople, FriendActivityRow } from "../components/FriendsActivity";
 import { HorizontalRail } from "../components/HorizontalRail";
 import { Screen } from "../components/Screen";
 import { ShimmerBlock } from "../components/ShowDetailSkeleton";
@@ -31,7 +19,7 @@ import { useAuth, usePaginatedQuery, useQuery } from "../lib/plotlist/react";
 import { queryClient } from "../lib/queryClient";
 import { useContactSync } from "../lib/useContactSync";
 import { useRefetchWhenStale } from "../lib/useRefetchWhenStale";
-import { SHOW_BACK_BUTTON, useIsDesktopWeb } from "../lib/webLayout";
+import { useIsDesktopWeb } from "../lib/webLayout";
 
 const PAGE_SIZE = 40;
 const FEED_STALE_AFTER_MS = 60 * 1000;
@@ -71,8 +59,7 @@ export default function FriendsScreen() {
   });
 
   // Same query keys as the home Friends section, so this screen opens warm.
-  const contactStatus =
-    useQuery(api.contacts.getStatus, hasProfile ? {} : "skip") ?? null;
+  const contactStatus = useQuery(api.contacts.getStatus, hasProfile ? {} : "skip") ?? null;
   // Silent daily resync keeps matches fresh; the card below is the explicit
   // first-sync entry point for people who never connected contacts.
   const { isSyncing, syncNow } = useContactSync({
@@ -80,12 +67,9 @@ export default function FriendsScreen() {
     hasSyncedBefore: Boolean(contactStatus?.hasSynced),
   });
   const contactMatches =
-    useQuery(
-      api.contacts.getMatches,
-      hasProfile && contactStatus?.hasSynced ? { limit: 4 } : "skip",
-    ) ?? [];
-  const suggested =
-    useQuery(api.users.suggested, hasProfile ? { limit: 4 } : "skip") ?? [];
+    useQuery(api.contacts.getMatches, hasProfile && contactStatus?.hasSynced ? { limit: 4 } : "skip") ??
+    [];
+  const suggested = useQuery(api.users.suggested, hasProfile ? { limit: 4 } : "skip") ?? [];
 
   const entries = useMemo(
     () => buildFriendActivity(feed, { viewerId: me?._id ?? null }),
@@ -119,12 +103,7 @@ export default function FriendsScreen() {
       // used to refetch every mounted query in the app on a pull. A pull is
       // also the natural moment for people suggestions to re-rank.
       await Promise.all([
-        ...[
-          "users:me",
-          "contacts:getStatus",
-          "contacts:getMatches",
-          "users:suggested",
-        ].map((name) =>
+        ...["users:me", "contacts:getStatus", "contacts:getMatches", "users:suggested"].map((name) =>
           queryClient.invalidateQueries({
             queryKey: ["plotlist-rpc", "query", name],
             refetchType: "active",
@@ -141,8 +120,7 @@ export default function FriendsScreen() {
   }, []);
 
   // Device contact sync is native-only; the web header skips the prompt.
-  const showSyncPrompt =
-    Platform.OS !== "web" && Boolean(contactStatus && !contactStatus.hasSynced);
+  const showSyncPrompt = Platform.OS !== "web" && Boolean(contactStatus && !contactStatus.hasSynced);
 
   const listHeader = useMemo(() => {
     if (people.length === 0 && !showSyncPrompt) return null;
@@ -162,7 +140,7 @@ export default function FriendsScreen() {
         ) : null}
         {people.length > 0 ? (
           <>
-            <Text className="mb-2 text-xs font-bold uppercase tracking-widest text-text-tertiary">
+            <Text className="mb-4 text-[21px] font-bold tracking-tight text-text-primary">
               Add friends
             </Text>
             <HorizontalRail contentContainerStyle={{ gap: 12, paddingBottom: 8 }}>
@@ -178,79 +156,47 @@ export default function FriendsScreen() {
 
   return (
     <Screen>
-      <View className="flex-1 px-6 pt-2">
-        <View className="flex-row items-center gap-3">
-          {SHOW_BACK_BUTTON ? (
-            <GlassPressable
-            onPress={() => {
-              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-              router.back();
-            }}
-            accessibilityRole="button"
-            accessibilityLabel="Go back"
-            radius={20}
-            variant="control"
-            contentStyle={{
-              alignItems: "center",
-              height: 40,
-              justifyContent: "center",
-              width: 40,
-            }}
-          >
-            <Ionicons name="chevron-back" size={20} color="#F1F3F7" />
-          </GlassPressable>
-          ) : null}
-          <View className="flex-1">
-            <PageHeading>Friends</PageHeading>
-            <Text className="mt-0.5 text-xs text-text-tertiary">
-              What people you follow are watching
-            </Text>
-          </View>
-          {isDesktopWeb ? (
-            // Pointer users have no pull-to-refresh; give them a button.
-            <Pressable
-              onPress={handleRefresh}
-              disabled={refreshing}
-              accessibilityRole="button"
-              accessibilityLabel="Refresh"
-              hitSlop={8}
-              {...({ title: "Refresh" } as object)}
-              className="h-10 w-10 items-center justify-center rounded-full border border-dark-border bg-dark-card web:transition-colors hover:bg-dark-hover"
+      <ReadingHeader
+        title="Friends"
+        action={
+          <View className="flex-row items-center gap-2">
+            {isDesktopWeb && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Refresh"
+                onPress={handleRefresh}
+                disabled={refreshing}
+                className="h-11 w-11 items-center justify-center active:opacity-70"
+              >
+                {refreshing ? (
+                  <ActivityIndicator color="#9BA1B0" />
+                ) : (
+                  <Ionicons name="refresh" size={20} color="#BEC6D3" />
+                )}
+              </Pressable>
+            )}
+            <LinkPressable
+              href="/search?mode=people"
+              accessibilityLabel="Find people"
+              className="h-11 w-11 items-center justify-center rounded-full bg-white/10 active:opacity-70"
             >
-              {refreshing ? (
-                <ActivityIndicator size="small" color="#9BA1B0" />
-              ) : (
-                <Ionicons name="refresh" size={17} color="#9BA1B0" />
-              )}
-            </Pressable>
-          ) : null}
-          <Pressable
-            onPress={() => {
-              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-              router.push("/blend");
-            }}
-            accessibilityRole="button"
-            accessibilityLabel="Make a blend"
-            hitSlop={8}
-            {...(Platform.OS === "web" ? { title: "Make a blend" } : null)}
-            className="h-10 w-10 items-center justify-center rounded-full border border-dark-border bg-dark-card web:transition-colors active:bg-dark-hover hover:bg-dark-hover"
-          >
-            <Ionicons name="color-wand-outline" size={17} color="#9BA1B0" />
-          </Pressable>
-          <Pressable
-            onPress={() => {
-              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-              router.push("/search?mode=people");
-            }}
-            accessibilityRole="button"
-            accessibilityLabel="Find people"
-            hitSlop={8}
-            {...(Platform.OS === "web" ? { title: "Find people" } : null)}
-            className="h-10 w-10 items-center justify-center rounded-full border border-dark-border bg-dark-card web:transition-colors active:bg-dark-hover hover:bg-dark-hover"
-          >
-            <Ionicons name="person-add-outline" size={17} color="#9BA1B0" />
-          </Pressable>
-        </View>
+              <Ionicons name="person-add-outline" size={20} color="#F1F3F7" />
+            </LinkPressable>
+          </View>
+        }
+      />
+      <View className="flex-1 px-6">
+        <LinkPressable
+          href="/blend"
+          accessibilityLabel="Make a blend"
+          className="min-h-[60px] flex-row items-center gap-4 border-b border-dark-border py-3 active:opacity-70"
+        >
+          <View className="flex-1">
+            <Text className="text-[17px] font-semibold text-brand-300">Make a blend</Text>
+            <Text className="mt-0.5 text-sm text-text-secondary">Find a show to watch together.</Text>
+          </View>
+          <Ionicons name="arrow-forward" size={18} color="#BEC6D3" />
+        </LinkPressable>
 
         <View className="mt-4 flex-1">
           {status === "LoadingFirstPage" ? (

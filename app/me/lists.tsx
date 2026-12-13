@@ -1,10 +1,10 @@
+import { ShimmerBlock } from "../../components/ShowDetailSkeleton";
+import { SheetFrame } from "../../components/SheetFrame";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   Alert,
   Keyboard,
-  KeyboardAvoidingView,
   LayoutAnimation,
-  Modal,
   Pressable,
   Text,
   UIManager,
@@ -13,10 +13,9 @@ import {
 } from "react-native";
 import * as Haptics from "expo-haptics";
 import { Ionicons } from "@expo/vector-icons";
-import { useLocalSearchParams, useRouter, type Href } from "expo-router";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useLocalSearchParams, type Href } from "expo-router";
 
-import { PageHeading } from "../../components/PageHeading";
+import { ReadingHeader } from "../../components/ReadingHeader";
 import { ActionSheet, type ActionSheetOption } from "../../components/ActionSheet";
 import { FanPreviewCard } from "../../components/FanPreviewCard";
 import { ListForm } from "../../components/ListForm";
@@ -29,10 +28,8 @@ import { guardedPush } from "../../lib/navigation";
 import { getUserFacingApiErrorMessage } from "../../lib/api/client";
 import { confirmAction, notifyError } from "../../lib/dialogs";
 import {
-  SHOW_BACK_BUTTON,
   useIsDesktopWeb,
   usePosterGridLayout,
-  useWebSheetStyle,
   WEB_PAGE_MAX_WIDTH,
 } from "../../lib/webLayout";
 
@@ -107,10 +104,7 @@ function CardHoverActions({
 
 export default function ListsScreen() {
   const accent = useAccent();
-  const router = useRouter();
-  const insets = useSafeAreaInsets();
   const { create } = useLocalSearchParams<{ create?: string }>();
-  const canGoBack = router.canGoBack();
   const { isAuthenticated } = useAuth();
   const { itemWidth: listCardWidth } = usePosterGridLayout({
     horizontalPadding: 48,
@@ -120,8 +114,6 @@ export default function ListsScreen() {
   });
   // Edit sheet: bottom sheet on phones and iPad, centered dialog on
   // desktop web.
-  const isDesktopWeb = useIsDesktopWeb();
-  const editSheetStyle = useWebSheetStyle(520);
   const me = useQuery(api.users.me);
   const meId = me?._id;
   const listArgs = isAuthenticated && meId ? { userId: meId } : "skip";
@@ -233,13 +225,11 @@ export default function ListsScreen() {
 
   useEffect(() => {
     if (create === "1") {
-      LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
       setShowForm(true);
     }
   }, [create]);
 
   const toggleForm = () => {
-    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
     setShowForm((prev) => !prev);
     if (showForm) {
       setTitle("");
@@ -253,7 +243,7 @@ export default function ListsScreen() {
       // Web sends signed-out users straight to sign-in; the native alert
       // stays exactly as it was.
       if (Platform.OS === "web") {
-        router.push("/sign-in");
+        guardedPush("/sign-in");
       } else {
         Alert.alert("Sign in required", "Create a list after signing in.");
       }
@@ -265,12 +255,7 @@ export default function ListsScreen() {
       return;
     }
     setCreating(true);
-    // Optimistic insert makes the list visible immediately; clear the form
-    // right away so the screen feels instant even on slow connections.
-    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-    setTitle("");
-    setDescription("");
-    setShowForm(false);
+    // Preserve the draft on a failed save, including the privacy controls.
     Keyboard.dismiss();
     try {
       await createList({
@@ -279,13 +264,16 @@ export default function ListsScreen() {
         isPublic,
         commentsEnabled,
       });
+      setShowForm(false);
+      setTitle("");
+      setDescription("");
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     } catch (error) {
       notifyError("Could not create list", getUserFacingApiErrorMessage(error) ?? String(error));
     } finally {
       setCreating(false);
     }
-  }, [commentsEnabled, createList, description, isAuthenticated, isPublic, router, title]);
+  }, [commentsEnabled, createList, description, isAuthenticated, isPublic, title]);
 
   const openEdit = useCallback((list: any) => {
     setEditingList(list);
@@ -480,79 +468,35 @@ export default function ListsScreen() {
 
   return (
     <Screen scroll webMaxWidth={WEB_PAGE_MAX_WIDTH}>
-      <View className="px-6 pt-6 pb-8">
-        {/* ── Header ── */}
-        <View className="flex-row items-center justify-between gap-3">
-          <View className="flex-1 flex-row items-center gap-3">
-            {canGoBack && SHOW_BACK_BUTTON ? (
-              <Pressable
-                onPress={() => {
-                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                  router.back();
-                }}
-                className="h-10 w-10 items-center justify-center rounded-full bg-dark-elevated active:bg-dark-hover"
-              >
-                <Ionicons name="chevron-back" size={22} color="#E8EAED" />
-              </Pressable>
-            ) : null}
-            <View className="flex-1">
-              <PageHeading>Lists</PageHeading>
-              <Text className="mt-0.5 text-sm text-text-tertiary">
-                Curate your favorite shows into shareable lists
-              </Text>
-            </View>
-          </View>
-          <Pressable
-            onPress={() => {
-              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-              toggleForm();
-            }}
-            accessibilityRole="button"
-            accessibilityLabel={showForm ? "Close create list form" : "Create a list"}
-            className={`h-10 w-10 items-center justify-center rounded-full ${
-              showForm ? "bg-dark-elevated" : "bg-brand-500"
-            }`}
-            style={
-              !showForm
-                ? {
-                    boxShadow: `0 0 8px ${accent.rgba(500, 0.3)}`,
-                  }
-                : undefined
-            }
-          >
-            <Ionicons
-              name={showForm ? "close" : "add"}
-              size={22}
-              color={showForm ? "#9BA1B0" : "#fff"}
-            />
-          </Pressable>
-        </View>
-
-        {/* ── Create form (collapsible) ── */}
-        {showForm ? (
-          <View className="mt-5 rounded-2xl border border-dark-border bg-dark-card p-4">
-            <ListForm
-              title={title}
-              description={description}
-              isPublic={isPublic}
-              commentsEnabled={commentsEnabled}
-              saving={creating}
-              submitLabel="Create"
-              savingLabel="Creating..."
-              autoFocus
-              onChangeTitle={setTitle}
-              onChangeDescription={setDescription}
-              onToggleVisibility={() => setIsPublic((prev) => !prev)}
-              onToggleComments={() => setCommentsEnabled((prev) => !prev)}
-              onSubmit={handleCreate}
-            />
-          </View>
-        ) : null}
-
+      <ReadingHeader title="Lists" action={
+        <Pressable onPress={toggleForm} accessibilityRole="button" accessibilityLabel="Create a list"
+          className="min-h-[44px] flex-row items-center gap-1 rounded-full bg-white px-4 active:opacity-75">
+          <Ionicons name="add" size={18} color="#0D0F14" />
+          <Text className="text-[15px] font-bold text-[#0D0F14]">New</Text>
+        </Pressable>
+      } />
+      <SheetFrame title="New list" visible={showForm} onClose={toggleForm} busy={creating}>
+        <ListForm
+          title={title}
+          description={description}
+          isPublic={isPublic}
+          commentsEnabled={commentsEnabled}
+          saving={creating}
+          submitLabel="Create"
+          savingLabel="Creating..."
+          autoFocus
+          onChangeTitle={setTitle}
+          onChangeDescription={setDescription}
+          onToggleVisibility={() => setIsPublic((prev) => !prev)}
+          onToggleComments={() => setCommentsEnabled((prev) => !prev)}
+          onSubmit={handleCreate}
+        />
+      </SheetFrame>
+      <View className="px-6 pb-8">
         {/* ── Your lists ── */}
         <View className="mt-6">
-          <Text className="mb-3 text-xs font-bold uppercase tracking-widest text-text-tertiary">
-            Your Lists
+          <Text className="mb-4 text-[22px] font-bold tracking-tight text-text-primary">
+            Your lists
           </Text>
           {lists.length > 0 ? (
             <>
@@ -576,18 +520,18 @@ export default function ListsScreen() {
           ) : status === "LoadingFirstPage" && isAuthenticated ? (
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
               {[0, 1, 2, 3].map((index) => (
-                <View
-                  key={index}
-                  className="rounded-[20px] border border-dark-border bg-dark-card opacity-50"
-                  style={{ height: LIST_CARD_HEIGHT, width: listCardWidth }}
-                />
+                <View key={index} style={{ width: listCardWidth, height: LIST_CARD_HEIGHT }} className="gap-3">
+                  <ShimmerBlock width="100%" height={104} radius={8} />
+                  <ShimmerBlock width="85%" height={18} radius={4} />
+                  <ShimmerBlock width="48%" height={14} radius={4} />
+                </View>
               ))}
             </View>
           ) : (
             <EmptyState
               icon="albums-outline"
               title="No lists yet"
-              description="Tap + to create your first list and start curating shows."
+              description="Tap New to group shows you want to revisit or share."
             />
           )}
         </View>
@@ -595,7 +539,7 @@ export default function ListsScreen() {
         {/* ── Following ── */}
         {followedLists.length > 0 ? (
           <View className="mt-8">
-            <Text className="mb-3 text-xs font-bold uppercase tracking-widest text-text-tertiary">
+            <Text className="mb-4 text-[22px] font-bold tracking-tight text-text-primary">
               Following
             </Text>
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
@@ -635,60 +579,22 @@ export default function ListsScreen() {
       />
 
       {/* ── Edit sheet ── */}
-      <Modal
-        visible={Boolean(editingList)}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setEditingList(null)}
-      >
-        <KeyboardAvoidingView
-          className={`flex-1 bg-black/50 ${
-            isDesktopWeb ? "justify-center px-6" : "justify-end"
-          }`}
-          behavior={Platform.OS === "ios" ? "padding" : undefined}
-        >
-          <Pressable
-            onPress={() => {
-              Keyboard.dismiss();
-              setEditingList(null);
-            }}
-            className="absolute inset-0"
-          />
-          <View
-            className={`border border-dark-border bg-dark-card px-4 pt-4 ${
-              isDesktopWeb ? "rounded-3xl" : "rounded-t-3xl"
-            }`}
-            style={[
-              { paddingBottom: isDesktopWeb ? 24 : insets.bottom + 24 },
-              editSheetStyle,
-            ]}
-          >
-            {/* Grabber is a bottom-sheet affordance; dialogs drop it. */}
-            {isDesktopWeb ? null : (
-              <View className="mb-4 items-center">
-                <View className="h-1 w-10 rounded-full bg-dark-border" />
-              </View>
-            )}
-            <Text className="mb-4 px-2 text-lg font-semibold text-text-primary">
-              Edit list
-            </Text>
-            <ListForm
-              title={editTitle}
-              description={editDescription}
-              isPublic={editIsPublic}
-              commentsEnabled={editCommentsEnabled}
-              saving={savingEdit}
-              submitLabel="Save"
-              savingLabel="Saving..."
-              onChangeTitle={setEditTitle}
-              onChangeDescription={setEditDescription}
-              onToggleVisibility={() => setEditIsPublic((prev) => !prev)}
-              onToggleComments={() => setEditCommentsEnabled((prev) => !prev)}
-              onSubmit={handleSaveEdit}
-            />
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
+      <SheetFrame title="Edit list" visible={Boolean(editingList)} onClose={() => setEditingList(null)} busy={savingEdit}>
+        <ListForm
+          title={editTitle}
+          description={editDescription}
+          isPublic={editIsPublic}
+          commentsEnabled={editCommentsEnabled}
+          saving={savingEdit}
+          submitLabel="Save"
+          savingLabel="Saving..."
+          onChangeTitle={setEditTitle}
+          onChangeDescription={setEditDescription}
+          onToggleVisibility={() => setEditIsPublic((prev) => !prev)}
+          onToggleComments={() => setEditCommentsEnabled((prev) => !prev)}
+          onSubmit={handleSaveEdit}
+        />
+      </SheetFrame>
     </Screen>
   );
 }

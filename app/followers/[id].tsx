@@ -1,6 +1,6 @@
+import { ReadingHeader } from "../../components/ReadingHeader";
 import { useCallback, useMemo } from "react";
 import { Text, View } from "react-native";
-import { PageHeading } from "../../components/PageHeading";
 import { FlashList } from "../../components/FlashList";
 import { useLocalSearchParams } from "expo-router";
 import { usePaginatedQuery, useQuery } from "../../lib/plotlist/react";
@@ -28,7 +28,7 @@ export default function FollowersScreen() {
     { initialNumItems: 30 },
   );
 
-  const listContentStyle = useMemo(() => ({ paddingVertical: 16 }), []);
+  const listContentStyle = useMemo(() => ({ paddingVertical: 4 }), []);
 
   const renderItem = useCallback(
     ({ item }: { item: any }) => (
@@ -52,15 +52,15 @@ export default function FollowersScreen() {
 
   return (
     <Screen>
-      <View className="flex-1 px-6 pt-6">
-        <PageHeading>Followers</PageHeading>
-        <Text className="mt-1 text-sm text-text-tertiary">
+      <ReadingHeader title="Followers" />
+      <View className="flex-1 px-6">
+        <Text className="mt-1 text-[15px] leading-[22px] text-text-secondary">
           {profileName
             ? `People following ${profileName}`
             : "People following this profile."}
         </Text>
 
-        <View className="mt-6 flex-1">
+        <View className="mt-3 flex-1">
           {status === "LoadingFirstPage" ? (
             <UserListSkeleton />
           ) : followers.length > 0 ? (
@@ -68,9 +68,8 @@ export default function FollowersScreen() {
               data={followers}
               renderItem={renderItem}
               keyExtractor={(item: any) => item.user._id}
-              estimatedItemSize={92}
+              estimatedItemSize={82}
               contentContainerStyle={listContentStyle}
-              ItemSeparatorComponent={() => <View style={{ height: 10 }} />}
               onEndReached={() => {
                 if (status === "CanLoadMore") {
                   loadMore(30);

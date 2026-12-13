@@ -1,24 +1,15 @@
+import { PrimaryButton } from "../../components/PrimaryButton";
+import { SegmentedControl } from "../../components/SegmentedControl";
+import { ReadingHeader } from "../../components/ReadingHeader";
 import { useMemo, useRef, useState } from "react";
-import {
-  ActivityIndicator,
-  Alert,
-  Platform,
-  Pressable,
-  ScrollView,
-  Text,
-  View,
-} from "react-native";
+import { ActivityIndicator, Alert, Platform, Pressable, ScrollView, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { router } from "expo-router";
 import * as Haptics from "expo-haptics";
 import * as Sharing from "expo-sharing";
 
-import { PageHeading } from "../../components/PageHeading";
 import { captureCardToTmpFile, exportCardToPngDataUri } from "../../lib/exportCardImage";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { EmptyState } from "../../components/EmptyState";
-import { GlassPressable } from "../../components/NativeGlass";
 import { Screen } from "../../components/Screen";
 import {
   STORY_CARD_BASE_HEIGHT,
@@ -32,7 +23,7 @@ import { useAccent } from "../../lib/appearanceStore";
 import { notifyError } from "../../lib/dialogs";
 import { useAuth, useQuery } from "../../lib/plotlist/react";
 import type { WatchInsights } from "../../lib/watchInsights";
-import { SHOW_BACK_BUTTON, useIsDesktopWeb } from "../../lib/webLayout";
+import { useIsDesktopWeb } from "../../lib/webLayout";
 
 // Story exports are 1080×1920; the on-screen preview is the same drawing at a
 // smaller width, so captures always match what the user saw.
@@ -41,13 +32,7 @@ const EXPORT_HEIGHT = 1920;
 const CAN_SHARE_IMAGE = Platform.OS !== "web";
 
 // Desktop-web-only hover arrows: mice can't swipe the pager.
-function PagerArrow({
-  direction,
-  onPress,
-}: {
-  direction: 1 | -1;
-  onPress: () => void;
-}) {
+function PagerArrow({ direction, onPress }: { direction: 1 | -1; onPress: () => void }) {
   const label = direction === 1 ? "Next card" : "Previous card";
   return (
     <Pressable
@@ -73,18 +58,13 @@ function PagerArrow({
         ...(direction === 1 ? { right: 16 } : { left: 16 }),
       }}
     >
-      <Ionicons
-        name={direction === 1 ? "chevron-forward" : "chevron-back"}
-        size={20}
-        color="#F1F3F7"
-      />
+      <Ionicons name={direction === 1 ? "chevron-forward" : "chevron-back"} size={20} color="#F1F3F7" />
     </Pressable>
   );
 }
 
 export default function StatsShareScreen() {
   const accent = useAccent();
-  const insets = useSafeAreaInsets();
   const { isAuthenticated, isLoading } = useAuth();
   const utcOffsetMinutes = useMemo(() => -new Date().getTimezoneOffset(), []);
   const insights = useQuery(
@@ -104,6 +84,7 @@ export default function StatsShareScreen() {
   if (isLoading || (isAuthenticated && !insights)) {
     return (
       <Screen webMaxWidth={null}>
+        <ReadingHeader title="Share stats" />
         <View className="flex-1 items-center justify-center">
           <ActivityIndicator color={accent.ramp[400]} />
         </View>
@@ -114,6 +95,7 @@ export default function StatsShareScreen() {
   if (!isAuthenticated || !insights) {
     return (
       <Screen webMaxWidth={null}>
+        <ReadingHeader title="Share stats" />
         <View className="flex-1 justify-center px-6">
           <EmptyState
             icon="stats-chart-outline"
@@ -131,35 +113,30 @@ export default function StatsShareScreen() {
   const cards = !ytd
     ? []
     : [
-    ytd.episodes > 0
-      ? {
-          key: "year",
-          render: (width: number) => (
-            <YearHeroCard ytd={ytd} width={width} username={username} />
-          ),
-        }
-      : null,
-    ytd.topShows.length > 0
-      ? {
-          key: "show",
-          render: (width: number) => (
-            <TopShowCard ytd={ytd} width={width} username={username} />
-          ),
-        }
-      : null,
-    ytd.topGenres.length > 0
-      ? {
-          key: "genre",
-          render: (width: number) => (
-            <TopGenreCard ytd={ytd} width={width} username={username} />
-          ),
-        }
-      : null,
-  ].filter((card): card is NonNullable<typeof card> => card !== null);
+        ytd.episodes > 0
+          ? {
+              key: "year",
+              render: (width: number) => <YearHeroCard ytd={ytd} width={width} username={username} />,
+            }
+          : null,
+        ytd.topShows.length > 0
+          ? {
+              key: "show",
+              render: (width: number) => <TopShowCard ytd={ytd} width={width} username={username} />,
+            }
+          : null,
+        ytd.topGenres.length > 0
+          ? {
+              key: "genre",
+              render: (width: number) => <TopGenreCard ytd={ytd} width={width} username={username} />,
+            }
+          : null,
+      ].filter((card): card is NonNullable<typeof card> => card !== null);
 
   if (!ytd || cards.length === 0) {
     return (
       <Screen webMaxWidth={null}>
+        <ReadingHeader title="Share stats" />
         <View className="flex-1 justify-center px-6">
           <EmptyState
             icon="stats-chart-outline"
@@ -241,41 +218,8 @@ export default function StatsShareScreen() {
 
   return (
     <Screen webMaxWidth={null}>
-      <View className="flex-1" style={{ paddingBottom: insets.bottom + 16 }}>
-        {/* Header */}
-        <View className="flex-row items-center gap-3 px-6 pt-2">
-          {SHOW_BACK_BUTTON ? (
-            <GlassPressable
-              onPress={() => {
-                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                router.back();
-              }}
-              accessibilityRole="button"
-              accessibilityLabel="Go back"
-              radius={20}
-              variant="control"
-              contentStyle={{
-                alignItems: "center",
-                height: 40,
-                justifyContent: "center",
-                width: 40,
-              }}
-            >
-              <Ionicons name="chevron-back" size={20} color="#F1F3F7" />
-            </GlassPressable>
-          ) : null}
-          <View>
-            <PageHeading>{ytd.year} so far</PageHeading>
-            <Text className="text-xs text-text-tertiary">
-              {cards.length > 1
-                ? Platform.OS === "web"
-                  ? "Click through the cards · "
-                  : "Swipe between cards · "
-                : ""}
-              made to post
-            </Text>
-          </View>
-        </View>
+      <View className="flex-1 pb-4">
+        <ReadingHeader title="Share stats" />
 
         {/* Pager */}
         <View
@@ -299,22 +243,18 @@ export default function StatsShareScreen() {
               pagingEnabled
               showsHorizontalScrollIndicator={false}
               onMomentumScrollEnd={(event) => {
-                const next = Math.round(
-                  event.nativeEvent.contentOffset.x / pagerSize.width,
-                );
+                const next = Math.round(event.nativeEvent.contentOffset.x / pagerSize.width);
                 if (next !== page) {
                   setPage(next);
                   Haptics.selectionAsync();
                 }
               }}
-              // Web browsers don't emit momentum-scroll events, so the dots
+              // Web browsers don't emit momentum-scroll events, so the tabs
               // track the live scroll position instead.
               onScroll={
                 Platform.OS === "web"
                   ? (event) => {
-                      const next = Math.round(
-                        event.nativeEvent.contentOffset.x / pagerSize.width,
-                      );
+                      const next = Math.round(event.nativeEvent.contentOffset.x / pagerSize.width);
                       if (next !== page && next >= 0 && next < cards.length) {
                         setPage(next);
                       }
@@ -337,7 +277,7 @@ export default function StatsShareScreen() {
                     style={{
                       borderColor: "rgba(255,255,255,0.1)",
                       borderCurve: "continuous",
-                      borderRadius: 20,
+                      borderRadius: 10,
                       borderWidth: 1,
                       overflow: "hidden",
                     }}
@@ -363,92 +303,25 @@ export default function StatsShareScreen() {
           ) : null}
         </View>
 
-        {/* Dots */}
-        {cards.length > 1 ? (
-          <View className="flex-row items-center justify-center gap-1.5 py-4">
-            {cards.map((card, index) => {
-              const dotStyle = {
-                backgroundColor:
-                  index === page ? accent.ramp[400] : "rgba(255,255,255,0.18)",
-                borderRadius: 3,
-                height: 6,
-                width: index === page ? 18 : 6,
-              };
-              // Dots double as page buttons on web; native keeps them inert.
-              return Platform.OS === "web" ? (
-                <Pressable
-                  key={card.key}
-                  onPress={() => goToPage(index)}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Go to card ${index + 1}`}
-                  hitSlop={6}
-                  style={dotStyle}
-                />
-              ) : (
-                <View key={card.key} style={dotStyle} />
-              );
-            })}
-          </View>
-        ) : (
-          <View style={{ height: 16 }} />
-        )}
-
-        {/* Share */}
-        {CAN_SHARE_IMAGE ? (
-          <View className="px-6">
-            <GlassPressable
-              onPress={shareCard}
-              disabled={isSharing}
-              accessibilityRole="button"
-              accessibilityLabel="Share this card"
-              radius={14}
-              variant="accent"
-              contentStyle={{
-                alignItems: "center",
-                flexDirection: "row",
-                gap: 8,
-                justifyContent: "center",
-                paddingVertical: 15,
-              }}
-            >
-              {isSharing ? (
-                <ActivityIndicator size="small" color="#E0F2FE" />
-              ) : (
-                <Ionicons name="share-outline" size={17} color="#E0F2FE" />
-              )}
-              <Text className="text-[15px] font-bold text-brand-100">
-                {isSharing ? "Preparing…" : "Share card"}
-              </Text>
-            </GlassPressable>
-          </View>
-        ) : (
-          <View className="px-6">
-            <GlassPressable
-              onPress={downloadCard}
-              disabled={isSharing}
-              accessibilityRole="button"
-              accessibilityLabel="Download this card as an image"
-              radius={14}
-              variant="accent"
-              contentStyle={{
-                alignItems: "center",
-                flexDirection: "row",
-                gap: 8,
-                justifyContent: "center",
-                paddingVertical: 15,
-              }}
-            >
-              {isSharing ? (
-                <ActivityIndicator size="small" color="#E0F2FE" />
-              ) : (
-                <Ionicons name="download-outline" size={17} color="#E0F2FE" />
-              )}
-              <Text className="text-[15px] font-bold text-brand-100">
-                {isSharing ? "Preparing…" : "Download image"}
-              </Text>
-            </GlassPressable>
-          </View>
-        )}
+        <View className="w-full max-w-[520px] self-center gap-4 px-6 pt-2">
+          {cards.length > 1 && (
+            <SegmentedControl
+              options={cards.map((card) => ({
+                value: card.key,
+                label: card.key === "year" ? "Year" : card.key === "show" ? "Top show" : "Top genre",
+              }))}
+              value={cards[page]?.key ?? cards[0].key}
+              onChange={(key) => goToPage(cards.findIndex((card) => card.key === key))}
+            />
+          )}
+          <PrimaryButton
+            label={isSharing ? "Preparing…" : CAN_SHARE_IMAGE ? "Share image" : "Download image"}
+            accessibilityLabel={CAN_SHARE_IMAGE ? "Share this card" : "Download this card as an image"}
+            onPress={CAN_SHARE_IMAGE ? shareCard : downloadCard}
+            disabled={!cardWidth}
+            loading={isSharing}
+          />
+        </View>
       </View>
     </Screen>
   );

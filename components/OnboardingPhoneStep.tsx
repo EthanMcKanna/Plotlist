@@ -1,12 +1,10 @@
 import { useEffect, useState } from "react";
 import { Platform, Pressable, ScrollView, Text, View } from "react-native";
 import * as Haptics from "expo-haptics";
-import { Ionicons } from "@expo/vector-icons";
 
 import { PageHeading } from "./PageHeading";
 import { PrimaryButton } from "./PrimaryButton";
 import { TextField } from "./TextField";
-import { useAccent } from "../lib/appearanceStore";
 import { api } from "../lib/plotlist/api";
 import { setStoredSignInPhone } from "../lib/authStorage";
 import { formatPhoneNumber, normalizePhoneNumber } from "../lib/phone";
@@ -35,7 +33,6 @@ export function OnboardingPhoneStep({
   onSkip: () => Promise<void>;
   showSkip?: boolean;
 }) {
-  const accent = useAccent();
   const startVerification = useAction(api.phone.startVerification);
   const attachVerified = useAction(api.phone.attachVerified);
 
@@ -156,21 +153,10 @@ export function OnboardingPhoneStep({
       ) : null}
 
       <View className="gap-3 px-6 pt-2">
-        <PageHeading>Find friends from your contacts</PageHeading>
-        <Text className="text-[15px] leading-[22px] text-text-secondary">
-          Verify your number once so friends who have you in their contacts can
-          find you on Plotlist. We never store your number — only a scrambled
-          code — and we'll never text you again after this.
+        <PageHeading>{step === "phone" ? "Verify your number" : "Check your messages"}</PageHeading>
+        <Text className="text-base leading-[23px] text-text-secondary">
+          {step === "phone" ? "Friends who have your number can find you on Plotlist. We store a one-way hash of your number." : "Enter the six-digit verification code to finish."}
         </Text>
-      </View>
-
-      <View className="items-center pt-8">
-        <View
-          className="items-center justify-center rounded-full bg-brand-500/10"
-          style={{ width: 72, height: 72 }}
-        >
-          <Ionicons name="people" size={30} color={accent.ramp[400]} />
-        </View>
       </View>
 
       {errorMessage ? (

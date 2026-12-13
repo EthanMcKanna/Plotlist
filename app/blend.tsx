@@ -1,21 +1,18 @@
+import { ReadingHeader } from "../components/ReadingHeader";
+import { LinkPressable } from "../components/LinkPressable";
 import { useCallback, useMemo } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
-import { router } from "expo-router";
 
-import { PageHeading } from "../components/PageHeading";
 import { Avatar } from "../components/Avatar";
 import { EmptyState } from "../components/EmptyState";
 import { FlashList } from "../components/FlashList";
-import { GlassPressable } from "../components/NativeGlass";
 import { PageTitle } from "../components/PageTitle";
 import { Screen } from "../components/Screen";
 import { UserListSkeleton } from "../components/UserListSkeleton";
 import { api } from "../lib/plotlist/api";
-import { guardedPush } from "../lib/navigation";
 import { useAuth, usePaginatedQuery, useQuery } from "../lib/plotlist/react";
-import { SHOW_BACK_BUTTON } from "../lib/webLayout";
 
 // Blend picker: choose a watch partner from the people you follow, then
 // jump into the pair's blend page (/profile/[id]/blend).
@@ -29,11 +26,9 @@ export default function BlendPickerScreen() {
     results: following,
     status,
     loadMore,
-  } = usePaginatedQuery(
-    api.follows.listFollowingDetailed,
-    meId ? { userId: meId } : "skip",
-    { initialNumItems: 30 },
-  );
+  } = usePaginatedQuery(api.follows.listFollowingDetailed, meId ? { userId: meId } : "skip", {
+    initialNumItems: 30,
+  });
 
   const listContentStyle = useMemo(() => ({ paddingVertical: 16 }), []);
 
@@ -43,14 +38,12 @@ export default function BlendPickerScreen() {
       item.user.name ??
       (item.user.username ? `@${item.user.username}` : "Someone");
     return (
-      <Pressable
-        onPress={() => {
-          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-          guardedPush(`/profile/${item.user._id}/blend`);
-        }}
+      <LinkPressable
+        href={`/profile/${item.user._id}/blend`}
+        onPress={() => void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)}
         accessibilityRole="button"
         accessibilityLabel={`Blend with ${displayName}`}
-        className="flex-row items-center gap-3 rounded-2xl border border-dark-border bg-dark-card px-4 py-3 active:opacity-80 web:transition-colors hover:bg-dark-hover"
+        className="flex-row items-center gap-3 border-b border-dark-border/70 py-4 active:opacity-80 web:transition-colors hover:bg-dark-hover"
       >
         <Avatar uri={item.avatarUrl} label={displayName} size={44} />
         <View className="flex-1">
@@ -64,7 +57,7 @@ export default function BlendPickerScreen() {
           ) : null}
         </View>
         <Ionicons name="chevron-forward" size={16} color="#6B7280" />
-      </Pressable>
+      </LinkPressable>
     );
   }, []);
 
@@ -85,35 +78,11 @@ export default function BlendPickerScreen() {
   return (
     <Screen>
       <PageTitle title="Blend" />
-      <View className="flex-1 px-6 pt-2">
-        <View className="flex-row items-center gap-3">
-          {SHOW_BACK_BUTTON ? (
-            <GlassPressable
-              onPress={() => {
-                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                router.back();
-              }}
-              accessibilityRole="button"
-              accessibilityLabel="Go back"
-              radius={20}
-              variant="control"
-              contentStyle={{
-                alignItems: "center",
-                height: 40,
-                justifyContent: "center",
-                width: 40,
-              }}
-            >
-              <Ionicons name="chevron-back" size={20} color="#F1F3F7" />
-            </GlassPressable>
-          ) : null}
-          <View className="flex-1">
-            <PageHeading>Blend</PageHeading>
-            <Text className="mt-0.5 text-xs text-text-tertiary">
-              Pick a partner — get shows neither of you has seen
-            </Text>
-          </View>
-        </View>
+      <ReadingHeader title="Blend" />
+      <View className="flex-1 px-6">
+        <Text className="mt-2 text-base leading-[23px] text-text-secondary">
+          Pick a friend to find shows you might both like and neither of you has seen.
+        </Text>
 
         <View className="mt-4 flex-1">
           {status === "LoadingFirstPage" ? (
@@ -125,7 +94,6 @@ export default function BlendPickerScreen() {
               keyExtractor={(item: any) => item.user._id}
               estimatedItemSize={72}
               contentContainerStyle={listContentStyle}
-              ItemSeparatorComponent={() => <View style={{ height: 10 }} />}
               onEndReached={() => {
                 if (status === "CanLoadMore") {
                   loadMore(30);

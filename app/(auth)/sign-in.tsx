@@ -5,7 +5,6 @@ import {
   useImperativeHandle,
   useRef,
   useState,
-  type ReactNode,
 } from "react";
 import {
   Keyboard,
@@ -53,7 +52,7 @@ import Animated, {
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { GlassSurface } from "../../components/NativeGlass";
+import { AppLogo } from "../../components/AppLogo";
 import { PrimaryButton } from "../../components/PrimaryButton";
 import { api } from "../../lib/plotlist/api";
 import type { AccentTheme } from "../../lib/appearance";
@@ -430,15 +429,6 @@ const digitPop: EntryExitAnimationFunction = () => {
 
 const DIGIT_ENTER = Platform.OS === "web" ? undefined : digitPop;
 
-function Kicker({ children }: { children: ReactNode }) {
-  return (
-    <Text className="mb-3 text-xs font-bold uppercase tracking-[3px] text-text-tertiary">
-      {children}
-    </Text>
-  );
-}
-
-// ── BlinkingCaret — insertion point inside the active code cell ──
 function BlinkingCaret() {
   const accent = useAccent();
   const opacity = useSharedValue(1);
@@ -825,31 +815,20 @@ export default function SignInScreen() {
               className="px-7"
               style={[{ paddingBottom: insets.bottom + 20 }, webFormStyle]}
             >
-              {/* ── Brand ── */}
-              <Animated.View
-                entering={
-                  animateOnMount
-                    ? FadeInDown.delay(100).duration(700).springify()
-                    : undefined
-                }
-              >
-                <Text className="mt-2 text-[44px] font-black tracking-tighter text-text-primary">
-                  Plotlist
+              <View className="mb-5">
+                <View className="mb-3 flex-row items-center gap-2">
+                  <AppLogo size={25} />
+                  <Text className="text-[18px] font-bold tracking-tight text-text-primary">Plotlist</Text>
+                </View>
+                <Text accessibilityRole="header" className="text-[33px] font-extrabold leading-[38px] tracking-tight text-text-primary">
+                  {step === "code" ? "Enter your code" : "Your life in TV."}
                 </Text>
-              </Animated.View>
-
-              <EnteringView
-                entering={animateOnMount ? FadeIn.delay(350).duration(500) : undefined}
-                className="my-3 h-[1.5px] w-14 rounded-full bg-brand-500"
-              />
-
-              <Animated.View
-                entering={animateOnMount ? FadeInDown.delay(450).duration(600) : undefined}
-              >
-                <Text className="mb-5 text-[15px] leading-6 text-text-secondary">
-                  Track every show you watch.{"\n"}Review, rate, and share with friends.
-                </Text>
-              </Animated.View>
+                {step !== "code" && (
+                  <Text className="mt-2 text-base leading-[22px] text-text-secondary">
+                    {method === "apple" ? "Sign in or create an account to start your TV diary." : "Sign in or create an account with your phone number."}
+                  </Text>
+                )}
+              </View>
 
               {errorMessage ? (
                 <EnteringView
@@ -868,7 +847,6 @@ export default function SignInScreen() {
               {/* ── Form ── */}
               {method === "apple" ? (
                 <Animated.View key="method-apple" entering={paneEntering}>
-                  <Kicker>Sign in or create account</Kicker>
 
                   {AppleButton && appleButtonProps ? (
                     <View style={{ opacity: loading ? 0.6 : 1 }}>
@@ -882,7 +860,7 @@ export default function SignInScreen() {
                   ) : null}
 
                   <EnteringText
-                    entering={animateOnMount ? FadeIn.delay(700).duration(400) : undefined}
+                    entering={animateOnMount ? FadeIn.duration(220) : undefined}
                     className="mt-5 text-center text-[13px] leading-5 text-text-tertiary"
                   >
                     {loading
@@ -903,23 +881,8 @@ export default function SignInScreen() {
                 </Animated.View>
               ) : step === "phone" ? (
                 <Animated.View key="step-phone" entering={paneEntering}>
-                  <Kicker>Sign in or create account</Kicker>
 
-                  <GlassSurface
-                    radius={16}
-                    variant="surface"
-                    borderColor={
-                      phoneFocused
-                        ? accent.rgba(400, 0.55)
-                        : "rgba(255,255,255,0.12)"
-                    }
-                    fallbackColor="rgba(18,22,30,0.92)"
-                    style={[
-                      styles.phoneField,
-                      phoneFocused ? brandGlow(accent, 0.14, 10) : null,
-                    ]}
-                    contentStyle={styles.phoneFieldContent}
-                  >
+                  <View style={[styles.phoneField, { borderBottomColor: phoneFocused ? accent.ramp[300] : "#596170" }]}>
                     <View style={styles.dialChip}>
                       <Text className="text-[17px] font-semibold text-text-secondary">
                         +1
@@ -949,7 +912,7 @@ export default function SignInScreen() {
                         Platform.OS === "web" ? handleSend : undefined
                       }
                     />
-                  </GlassSurface>
+                  </View>
 
                   <View className="mt-4">
                     <PrimaryButton
@@ -1022,7 +985,6 @@ export default function SignInScreen() {
                 </Animated.View>
               ) : (
                 <Animated.View key="step-code" entering={paneEntering}>
-                  <Kicker>Enter your code</Kicker>
                   <Text className="mb-5 text-[15px] leading-5 text-text-secondary">
                     Sent to{" "}
                     <Text className="font-semibold text-text-primary">
@@ -1108,8 +1070,8 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(255,255,255,0.03)",
     borderColor: "rgba(255,255,255,0.09)",
     borderCurve: "continuous",
-    borderRadius: 14,
-    borderWidth: 1.5,
+    borderRadius: 6,
+    borderBottomWidth: 2,
     flex: 1,
     height: 56,
     justifyContent: "center",
@@ -1126,18 +1088,10 @@ const styles = StyleSheet.create({
   },
   codeRow: {
     flexDirection: "row",
-    gap: 9,
+    gap: 6,
     width: "100%",
   },
-  dialChip: {
-    alignItems: "center",
-    alignSelf: "stretch",
-    backgroundColor: "rgba(255,255,255,0.03)",
-    borderRightColor: "rgba(255,255,255,0.12)",
-    borderRightWidth: StyleSheet.hairlineWidth,
-    justifyContent: "center",
-    paddingHorizontal: 16,
-  },
+  dialChip: { justifyContent: "center" },
   hiddenInput: {
     height: 1,
     left: 0,
@@ -1151,9 +1105,7 @@ const styles = StyleSheet.create({
     opacity: 0,
   },
   phoneField: {
-    borderWidth: 1,
-  },
-  phoneFieldContent: {
+    borderBottomWidth: 1,
     alignItems: "center",
     flexDirection: "row",
   },

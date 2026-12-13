@@ -1,4 +1,4 @@
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Link, usePathname } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 
@@ -6,11 +6,7 @@ import { useAccent } from "../lib/appearanceStore";
 import { api } from "../lib/plotlist/api";
 import { useQuery } from "../lib/plotlist/react";
 import { WEB_ACTIVE_NAV_EVENT } from "../lib/useScrollToTopOnTabPress";
-import {
-  WEB_RAIL_WIDTH,
-  WEB_SIDEBAR_WIDTH,
-  type WebNavMode,
-} from "../lib/webLayout";
+import { WEB_RAIL_WIDTH, WEB_SIDEBAR_WIDTH, type WebNavMode } from "../lib/webLayout";
 import { AppLogo } from "./AppLogo";
 import { Avatar } from "./Avatar";
 
@@ -110,36 +106,43 @@ function SidebarRow({
         testID={`web-sidebar-${item.key}`}
         // DOM tooltip for the icon-only rail; RNW passes `title` through.
         {...(compact ? { title: item.label } : null)}
-        className={`flex-row items-center rounded-xl web:transition-colors ${
-          compact ? "justify-center px-0 py-3" : "gap-3 px-3 py-2.5"
-        } ${active ? "bg-brand-500/15" : "hover:bg-white/5 active:bg-white/10"}`}
+        className={`flex-row items-center rounded-lg web:transition-colors ${
+          compact ? "justify-center px-0 py-3" : "gap-3 px-3 py-3"
+        } ${active ? "bg-transparent" : "hover:bg-white/5 active:bg-white/10"}`}
       >
-      <View style={styles.iconSlot}>
-        <Ionicons
-          name={active ? item.activeIcon : item.icon}
-          size={22}
-          color={active ? accent.ramp[400] : "#9BA1B0"}
-          accessible={false}
-          aria-hidden={true}
-        />
-        {badge ? (
+        {active && (
           <View
-            style={[styles.badge, { backgroundColor: accent.ramp[400] }]}
-            pointerEvents="none"
-          >
-            <Text style={styles.badgeText} accessible={false}>
-              {badge}
-            </Text>
-          </View>
-        ) : null}
-      </View>
+            style={{
+              position: "absolute",
+              left: 0,
+              width: 3,
+              height: 21,
+              borderRadius: 2,
+              backgroundColor: accent.ramp[300],
+            }}
+          />
+        )}
+        <View style={styles.iconSlot}>
+          <Ionicons
+            name={active ? item.activeIcon : item.icon}
+            size={22}
+            color={active ? accent.ramp[400] : "#9BA1B0"}
+            accessible={false}
+            aria-hidden={true}
+          />
+          {badge ? (
+            <View style={[styles.badge, { backgroundColor: accent.ramp[400] }]} pointerEvents="none">
+              <Text style={styles.badgeText} accessible={false}>
+                {badge}
+              </Text>
+            </View>
+          ) : null}
+        </View>
         {compact ? null : (
           <Text
             numberOfLines={1}
-            className={`flex-1 text-[15px] ${
-              active
-                ? "font-bold text-brand-300"
-                : "font-medium text-text-secondary"
+            className={`flex-1 text-[16px] ${
+              active ? "font-bold text-text-primary" : "font-medium text-text-secondary"
             }`}
           >
             {item.label}
@@ -157,15 +160,15 @@ export function WebSidebar({ mode }: { mode: WebNavMode }) {
   const compact = mode === "rail";
   const me = useQuery(api.users.me, {});
   const unread = Number(useQuery(api.notifications.getUnreadCount, {}) ?? 0);
-  const meActive = pathname === "/profile" || pathname?.startsWith("/me/") ||
-    pathname === "/settings" || pathname?.startsWith("/settings/");
+  const meActive =
+    pathname === "/profile" ||
+    pathname?.startsWith("/me/") ||
+    pathname === "/settings" ||
+    pathname?.startsWith("/settings/");
 
   return (
     <View
-      style={[
-        styles.container,
-        { width: compact ? WEB_RAIL_WIDTH : WEB_SIDEBAR_WIDTH },
-      ]}
+      style={[styles.container, { width: compact ? WEB_RAIL_WIDTH : WEB_SIDEBAR_WIDTH }]}
       testID="web-sidebar"
     >
       <Link href="/home" asChild>
@@ -175,28 +178,26 @@ export function WebSidebar({ mode }: { mode: WebNavMode }) {
         >
           <AppLogo size={30} />
           {compact ? null : (
-            <Text className="text-[20px] font-black tracking-tight text-text-primary">
-              Plotlist
-            </Text>
+            <Text className="text-[20px] font-black tracking-tight text-text-primary">Plotlist</Text>
           )}
         </Pressable>
       </Link>
 
-      <View className="gap-1">
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ gap: 6 }}
+        style={{ flexGrow: 0 }}
+      >
         {PRIMARY_ITEMS.map((item) => (
           <SidebarRow
             key={item.key}
             item={item}
             active={isItemActive(item, pathname)}
             compact={compact}
-            badge={
-              item.key === "notifications"
-                ? getNotificationsBadgeLabel(unread)
-                : null
-            }
+            badge={item.key === "notifications" ? getNotificationsBadgeLabel(unread) : null}
           />
         ))}
-      </View>
+      </ScrollView>
 
       <View className="flex-1" />
 
@@ -205,28 +206,18 @@ export function WebSidebar({ mode }: { mode: WebNavMode }) {
           accessibilityLabel="Your profile"
           testID="web-sidebar-profile"
           {...(compact ? { title: "Your profile" } : null)}
-          className={`flex-row items-center rounded-xl web:transition-colors ${
-            compact ? "justify-center px-0 py-3" : "gap-3 px-3 py-2.5"
-          } ${meActive ? "bg-white/10" : "hover:bg-white/5 active:bg-white/10"}`}
+          className={`flex-row items-center rounded-lg web:transition-colors ${
+            compact ? "justify-center px-0 py-3" : "gap-3 px-3 py-3"
+          } ${meActive ? "bg-white/5" : "hover:bg-white/5 active:bg-white/10"}`}
         >
-        <Avatar
-          uri={me?.avatarUrl ?? null}
-          label={me?.displayName ?? me?.name ?? "Me"}
-          size={28}
-        />
+          <Avatar uri={me?.avatarUrl ?? null} label={me?.displayName ?? me?.name ?? "Me"} size={34} />
           {compact ? null : (
             <View className="min-w-0 flex-1">
-              <Text
-                numberOfLines={1}
-                className="text-[14px] font-semibold text-text-primary"
-              >
+              <Text numberOfLines={1} className="text-[14px] font-semibold text-text-primary">
                 {me?.displayName ?? me?.name ?? "You"}
               </Text>
               {me?.username ? (
-                <Text
-                  numberOfLines={1}
-                  className="text-[12px] text-text-tertiary"
-                >
+                <Text numberOfLines={1} className="text-[12px] text-text-tertiary">
                   @{me.username}
                 </Text>
               ) : null}

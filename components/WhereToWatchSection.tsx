@@ -1,9 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
-import { Text, View } from "react-native";
-
-import { HorizontalRail } from "./HorizontalRail";
-import { GlassPressable } from "./NativeGlass";
+import { Pressable, Text, View } from "react-native";
 
 export type WhereToWatchProvider = {
   id?: string;
@@ -35,10 +32,7 @@ export function WhereToWatchSection({ providers, loaded, onPressProvider }: Prop
   return (
     <View className="mt-8 px-6" testID="where-to-watch">
       <View className="mb-3">
-        <Text
-          accessibilityRole="header"
-          className="text-xl font-bold tracking-tight text-text-primary"
-        >
+        <Text accessibilityRole="header" className="text-xl font-bold tracking-tight text-text-primary">
           Where to Watch
         </Text>
         <Text className="mt-2 text-sm text-text-secondary">
@@ -48,47 +42,38 @@ export function WhereToWatchSection({ providers, loaded, onPressProvider }: Prop
         </Text>
       </View>
 
-      {list.length > 0 ? (
-        <HorizontalRail contentContainerStyle={{ paddingRight: 8 }}>
-          {list.map((provider) => (
-            <GlassPressable
-              key={provider.key ?? provider.id ?? provider.name}
-              testID={`where-to-watch-${provider.key ?? provider.id ?? provider.name}`}
-              disabled={!provider.deepLinkUrl}
-              onPress={() => onPressProvider(provider)}
-              radius={999}
-              variant="tinted"
-              fallbackColor="rgba(22,26,34,0.70)"
-              style={{ marginRight: 10 }}
-              surfaceStyle={{ opacity: provider.deepLinkUrl ? 1 : 0.55 }}
-              contentStyle={{
-                alignItems: "center",
-                flexDirection: "row",
-                gap: 8,
-                paddingHorizontal: 12,
-                paddingVertical: 10,
-              }}
-            >
-              {provider.logoUrl ? (
-                <Image
-                  source={{ uri: provider.logoUrl }}
-                  style={{ width: 24, height: 24, borderRadius: 6 }}
-                  contentFit="cover"
-                  transition={200}
-                />
-              ) : (
-                <View className="h-6 w-6 items-center justify-center rounded-md bg-dark-elevated">
-                  <Ionicons name="play-circle-outline" size={14} color="#9BA1B0" />
-                </View>
-              )}
-              <Text className="text-sm font-medium text-text-primary">{provider.name}</Text>
-              {provider.source === "free" ? (
-                <Text className="text-[11px] font-semibold uppercase text-text-tertiary">Free</Text>
-              ) : null}
-            </GlassPressable>
-          ))}
-        </HorizontalRail>
-      ) : null}
+      {list.map((provider) => (
+        <Pressable
+          key={provider.key ?? provider.id ?? provider.name}
+          testID={`where-to-watch-${provider.key ?? provider.id ?? provider.name}`}
+          disabled={!provider.deepLinkUrl}
+          accessibilityRole={provider.deepLinkUrl ? "link" : "text"}
+          onPress={() => onPressProvider(provider)}
+          className="min-h-[58px] flex-row items-center gap-3 border-t border-dark-border/70 py-2.5 active:opacity-70"
+        >
+          {provider.logoUrl ? (
+            <Image
+              source={{ uri: provider.logoUrl }}
+              style={{ width: 36, height: 36, borderRadius: 8 }}
+              contentFit="cover"
+            />
+          ) : (
+            <Ionicons name="play-circle-outline" size={32} color="#9BA1B0" />
+          )}
+          <Text className="flex-1 text-base font-semibold text-text-primary">{provider.name}</Text>
+          {provider.source === "free" && (
+            <Text className="text-sm font-medium text-brand-300">Free</Text>
+          )}
+          {provider.deepLinkUrl && (
+            <Ionicons
+              name="arrow-up-outline"
+              style={{ transform: [{ rotate: "45deg" }] }}
+              size={19}
+              color="#BBC3CF"
+            />
+          )}
+        </Pressable>
+      ))}
 
       <Text className="mt-3 text-xs text-text-tertiary">Availability data by JustWatch.</Text>
     </View>

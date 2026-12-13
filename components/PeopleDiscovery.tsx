@@ -46,23 +46,22 @@ function SectionLine({
     <View className="mb-2 flex-row items-center gap-2">
       <View className="flex-row items-center gap-1.5">
         {icon && <Ionicons name={icon} size={14} color="#8993A6" />}
-        <Text className="text-[15px] font-bold text-text-primary">
+        <Text className="text-[20px] font-bold tracking-tight text-text-primary">
           {label}
         </Text>
       </View>
       {count !== undefined && count > 0 && (
-        <View className="rounded-full bg-dark-elevated px-1.5 py-0.5">
-          <Text className="text-[11px] font-medium text-text-tertiary">{count}</Text>
+        <View className="py-0.5">
+          <Text className="text-sm font-medium text-text-secondary">{count}</Text>
         </View>
       )}
-      <View className="h-px flex-1 bg-dark-border" />
     </View>
   );
 }
 
 function PersonRowSkeleton() {
   return (
-    <View className="flex-row items-center gap-3 rounded-2xl border border-dark-border bg-dark-card px-4 py-3">
+    <View className="flex-row items-center gap-3 border-b border-dark-border/70 py-3">
       <ShimmerBlock width={44} height={44} radius={22} />
       <View className="flex-1 gap-2">
         <ShimmerBlock width="55%" height={14} radius={7} />
@@ -75,7 +74,7 @@ function PersonRowSkeleton() {
 
 function PeopleLoadingRows({ count = 4 }: { count?: number }) {
   return (
-    <View className="gap-3">
+    <View className="gap-0">
       {Array.from({ length: count }, (_, index) => (
         <PersonRowSkeleton key={index} />
       ))}
@@ -111,7 +110,7 @@ function ShareInviteCard({ onShare }: { onShare: () => void }) {
       }}
       accessibilityRole="button"
       accessibilityLabel="Share a Plotlist invite link"
-      className="flex-row items-center gap-3 rounded-2xl border border-dark-border bg-dark-card px-4 py-3.5 active:bg-dark-hover"
+      className="flex-row items-center gap-3 border-b border-dark-border/70 py-3.5 active:bg-dark-hover"
     >
       <View className="h-11 w-11 items-center justify-center rounded-full bg-brand-500/15">
         <Ionicons name="share-outline" size={20} color={accent.ramp[400]} />
@@ -239,7 +238,7 @@ export function PeopleDiscovery({
             <PeopleLoadingRows />
           ) : visiblePeople.length > 0 ? (
             <Animated.View entering={FadeInDown.duration(300)}>
-              <View className="gap-3">
+              <View className="gap-0">
                 {visiblePeople.map((item: any) => (
                   <PersonPreviewRow
                     key={item.user._id}
@@ -264,7 +263,7 @@ export function PeopleDiscovery({
               icon="paper-plane-outline"
               count={searchContactCandidates.length}
             />
-            <View className="gap-3">
+            <View className="gap-0">
               {searchContactCandidates.map((candidate: any) => (
                 <ContactInviteRow
                   key={candidate.entryId}
@@ -313,7 +312,7 @@ export function PeopleDiscovery({
             icon="people"
             count={contactMatches.length}
           />
-          <View className="gap-3">
+          <View className="gap-0">
             {contactMatches.map((item: any) => (
               <PersonPreviewRow
                 key={item.user._id}
@@ -328,7 +327,7 @@ export function PeopleDiscovery({
       {inviteCandidates.length > 0 && (
         <View>
           <SectionLine label="Invite Contacts" icon="paper-plane-outline" />
-          <View className="gap-3">
+          <View className="gap-0">
             {inviteCandidates.map((candidate: any) => (
               <ContactInviteRow
                 key={candidate.entryId}
@@ -347,7 +346,7 @@ export function PeopleDiscovery({
       <View>
         <SectionLine label="People You May Know" icon="sparkles" />
         {suggestedPeople.length > 0 ? (
-          <View className="gap-3">
+          <View className="gap-0">
             {suggestedPeople.map((item: any) => (
               <PersonPreviewRow
                 key={item.user._id}

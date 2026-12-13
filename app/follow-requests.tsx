@@ -1,21 +1,18 @@
+import { ReadingHeader } from "../components/ReadingHeader";
+import { LinkPressable } from "../components/LinkPressable";
 import { useCallback, useMemo, useState } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import * as Haptics from "expo-haptics";
-import { router } from "expo-router";
-import { Ionicons } from "@expo/vector-icons";
 
-import { PageHeading } from "../components/PageHeading";
 import { Avatar } from "../components/Avatar";
 import { EmptyState } from "../components/EmptyState";
 import { FlashList } from "../components/FlashList";
-import { GlassPressable } from "../components/NativeGlass";
 import { Screen } from "../components/Screen";
 import { api } from "../lib/plotlist/api";
 import { notifyError } from "../lib/dialogs";
 import { removeIncomingFollowRequestFromCaches } from "../lib/followOptimistic";
 import { useMutation, usePaginatedQuery } from "../lib/plotlist/react";
 import { queryClient } from "../lib/queryClient";
-import { SHOW_BACK_BUTTON } from "../lib/webLayout";
 
 function FollowRequestRow({
   item,
@@ -31,18 +28,16 @@ function FollowRequestRow({
   if (item.inContacts) subtitleParts.push("In your contacts");
   if (item.isFollowing) subtitleParts.push("You follow them");
   if ((item.mutualCount ?? 0) > 0) {
-    subtitleParts.push(
-      `${item.mutualCount} mutual friend${item.mutualCount === 1 ? "" : "s"}`,
-    );
+    subtitleParts.push(`${item.mutualCount} mutual friend${item.mutualCount === 1 ? "" : "s"}`);
   }
 
   return (
-    <View className="rounded-2xl border border-dark-border bg-dark-card px-4 py-3">
+    <View className="border-b border-dark-border/80 py-4">
       <View className="flex-row items-center gap-3">
-        <Pressable
+        <LinkPressable
+          href={`/profile/${item.user._id}`}
           onPress={() => {
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-            router.push(`/profile/${item.user._id}`);
           }}
           className="flex-1 flex-row items-center gap-3 active:opacity-80"
         >
@@ -62,7 +57,7 @@ function FollowRequestRow({
               </Text>
             ) : null}
           </View>
-        </Pressable>
+        </LinkPressable>
       </View>
       <View className="mt-3 flex-row gap-2.5">
         <Pressable
@@ -70,16 +65,16 @@ function FollowRequestRow({
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
             onAccept(item.user._id);
           }}
-          className="flex-1 items-center justify-center rounded-full bg-brand-500 py-2.5 active:opacity-80"
+          className="flex-1 items-center justify-center min-h-[44px] rounded-full bg-white py-2.5 active:opacity-80"
         >
-          <Text className="text-sm font-semibold text-white">Approve</Text>
+          <Text className="text-sm font-semibold text-dark-bg">Approve</Text>
         </Pressable>
         <Pressable
           onPress={() => {
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
             onDecline(item.user._id);
           }}
-          className="flex-1 items-center justify-center rounded-full border border-dark-border bg-dark-card py-2.5 active:bg-dark-hover"
+          className="flex-1 items-center justify-center min-h-[44px] rounded-full bg-white/10 py-2.5 active:bg-dark-hover"
         >
           <Text className="text-sm font-semibold text-text-primary">Decline</Text>
         </Pressable>
@@ -162,33 +157,8 @@ export default function FollowRequestsScreen() {
 
   return (
     <Screen>
-      <View className="flex-1 px-4 pt-2">
-        <View className="flex-row items-center gap-3 px-2">
-          {SHOW_BACK_BUTTON ? (
-            <GlassPressable
-            onPress={() => {
-              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-              router.back();
-            }}
-            accessibilityRole="button"
-            accessibilityLabel="Go back"
-            radius={20}
-            variant="control"
-            contentStyle={{
-              alignItems: "center",
-              height: 40,
-              justifyContent: "center",
-              width: 40,
-            }}
-          >
-            <Ionicons name="chevron-back" size={20} color="#F1F3F7" />
-          </GlassPressable>
-          ) : null}
-          <View className="flex-1">
-            <PageHeading>Follow requests</PageHeading>
-          </View>
-        </View>
-
+      <ReadingHeader title="Follow requests" />
+      <View className="flex-1 px-6">
         <View className="mt-4 flex-1">
           {status === "LoadingFirstPage" ? (
             <View className="mt-16 items-center">
@@ -201,7 +171,6 @@ export default function FollowRequestsScreen() {
               keyExtractor={(item: any) => item.user._id}
               estimatedItemSize={116}
               contentContainerStyle={listContentStyle}
-              ItemSeparatorComponent={() => <View style={{ height: 10 }} />}
               onEndReached={() => {
                 if (status === "CanLoadMore") {
                   loadMore(30);

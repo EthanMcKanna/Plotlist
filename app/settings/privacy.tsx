@@ -1,11 +1,10 @@
+import { ReadingHeader } from "../../components/ReadingHeader";
+import { LinkPressable } from "../../components/LinkPressable";
 import { useEffect, useState } from "react";
-import { ActivityIndicator, Pressable, Switch, Text, View } from "react-native";
+import { ActivityIndicator, Switch, Text, View } from "react-native";
 import * as Haptics from "expo-haptics";
 import { Ionicons } from "@expo/vector-icons";
-import { useRouter } from "expo-router";
 
-import { PageHeading } from "../../components/PageHeading";
-import { GlassSurface } from "../../components/NativeGlass";
 import { Screen } from "../../components/Screen";
 import { SegmentedControl } from "../../components/SegmentedControl";
 import { useAccent } from "../../lib/appearanceStore";
@@ -42,14 +41,10 @@ const SECTION_COPY: Record<ProfileSectionKey, { title: string; description: stri
 };
 
 function SectionHeader({ title }: { title: string }) {
-  return (
-    <Text className="mb-2 text-xs font-bold uppercase tracking-widest text-text-tertiary">
-      {title}
-    </Text>
-  );
+  return <Text className="mb-3 text-[22px] font-bold tracking-tight text-text-primary">{title}</Text>;
 }
 
-function VisibilityCard({
+function VisibilityRow({
   section,
   value,
   disabled,
@@ -62,23 +57,25 @@ function VisibilityCard({
 }) {
   const copy = SECTION_COPY[section];
   return (
-    <GlassSurface radius={16} variant="surface" contentStyle={{ padding: 16 }}>
-      <Text className="text-sm font-semibold text-text-primary">{copy.title}</Text>
-      <Text className="mt-1 text-sm leading-5 text-text-tertiary">{copy.description}</Text>
-      <View className={`mt-3 ${disabled ? "opacity-50" : ""}`} pointerEvents={disabled ? "none" : "auto"}>
+    <View>
+      <Text className="text-[17px] font-semibold text-text-primary">{copy.title}</Text>
+      <Text className="mt-1 text-[15px] leading-[22px] text-text-secondary">{copy.description}</Text>
+      <View
+        className={`mt-3 ${disabled ? "opacity-50" : ""}`}
+        pointerEvents={disabled ? "none" : "auto"}
+      >
         <SegmentedControl
           options={VISIBILITY_OPTIONS}
           value={value}
           onChange={(next) => onChange(next as ProfileVisibilityValue)}
         />
       </View>
-    </GlassSurface>
+    </View>
   );
 }
 
 export default function PrivacySettingsScreen() {
   const accent = useAccent();
-  const router = useRouter();
   const me = useQuery(api.users.me);
   const hasProfile = Boolean(me?._id);
   const incomingRequestCount = useQuery(
@@ -89,9 +86,7 @@ export default function PrivacySettingsScreen() {
 
   const [loaded, setLoaded] = useState(false);
   const [isPrivate, setIsPrivate] = useState(false);
-  const [visibility, setVisibility] = useState<ProfileVisibilitySettings>(
-    DEFAULT_PROFILE_VISIBILITY,
-  );
+  const [visibility, setVisibility] = useState<ProfileVisibilitySettings>(DEFAULT_PROFILE_VISIBILITY);
   const [savingPrivate, setSavingPrivate] = useState(false);
 
   useEffect(() => {
@@ -155,17 +150,12 @@ export default function PrivacySettingsScreen() {
 
   return (
     <Screen scroll>
-      <View className="px-6 pt-6 pb-12">
-        <PageHeading>Privacy</PageHeading>
-        <Text className="mt-1 text-sm leading-5 text-text-tertiary">
-          Control who can follow you and what people see on your profile.
-        </Text>
-
+      <ReadingHeader title="Privacy" />
+      <View className="px-6 pb-12">
         {/* ── Private account ── */}
-        <View className="mt-8">
-          <SectionHeader title="Account" />
-          <GlassSurface radius={16} variant="surface" contentStyle={{ padding: 16 }}>
-            <View className="flex-row items-center gap-3">
+        <View className="mt-3">
+          <View className="border-t border-dark-border/80">
+            <View className="flex-row items-center gap-3 py-4">
               <View className="h-9 w-9 items-center justify-center rounded-full bg-dark-elevated">
                 <Ionicons
                   name={isPrivate ? "lock-closed" : "lock-open-outline"}
@@ -174,15 +164,14 @@ export default function PrivacySettingsScreen() {
                 />
               </View>
               <View className="flex-1">
-                <Text className="text-base font-medium text-text-primary">
-                  Private account
-                </Text>
+                <Text className="text-base font-medium text-text-primary">Private account</Text>
                 <Text className="mt-0.5 text-[13px] leading-[18px] text-text-secondary">
-                  New followers must be approved by you. Your shows, reviews, lists,
-                  and followers are only visible to approved followers.
+                  New followers must be approved by you. Your shows, reviews, lists, and followers are
+                  only visible to approved followers.
                 </Text>
               </View>
               <Switch
+                accessibilityLabel="Private account"
                 value={isPrivate}
                 disabled={savingPrivate}
                 onValueChange={handleTogglePrivate}
@@ -190,45 +179,39 @@ export default function PrivacySettingsScreen() {
                 thumbColor="#F1F3F7"
               />
             </View>
-          </GlassSurface>
+          </View>
 
           {isPrivate || (incomingRequestCount ?? 0) > 0 ? (
-            <GlassSurface radius={16} variant="surface" style={{ marginTop: 10 }}>
-              <Pressable
-                onPress={() => {
-                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                  router.push("/follow-requests");
-                }}
-                className="flex-row items-center gap-3 rounded-2xl px-4 py-3.5 active:bg-dark-hover hover:bg-dark-hover web:transition-colors"
+            <View className="border-t border-dark-border/80">
+              <LinkPressable
+                href="/follow-requests"
+                onPress={() => void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)}
+                className="flex-row items-center gap-3 py-4 active:opacity-65"
               >
                 <Ionicons name="person-add-outline" size={20} color={accent.ramp[400]} />
-                <Text className="flex-1 text-base font-medium text-text-primary">
-                  Follow requests
-                </Text>
+                <Text className="flex-1 text-base font-medium text-text-primary">Follow requests</Text>
                 {(incomingRequestCount ?? 0) > 0 ? (
                   <View className="min-w-[22px] items-center rounded-full bg-brand-500 px-1.5 py-0.5">
-                    <Text className="text-xs font-bold text-white">
-                      {incomingRequestCount}
-                    </Text>
+                    <Text className="text-xs font-bold text-white">{incomingRequestCount}</Text>
                   </View>
                 ) : null}
                 <Ionicons name="chevron-forward" size={16} color="#8993A6" />
-              </Pressable>
-            </GlassSurface>
+              </LinkPressable>
+            </View>
           ) : null}
         </View>
 
         {/* ── Profile sections ── */}
         <View className="mt-10">
           <SectionHeader title="Profile sections" />
-          <Text className="mb-4 text-sm leading-5 text-text-tertiary">
+          <Text className="mb-4 text-[15px] leading-[22px] text-text-secondary">
             {isPrivate
               ? "Your account is private, so everything below is already limited to approved followers. These settings let you restrict sections even further."
               : "Choose who can see each section of your profile. Followers means only people who follow you."}
           </Text>
-          <View className="gap-3">
+          <View className="gap-6">
             {(Object.keys(SECTION_COPY) as ProfileSectionKey[]).map((section) => (
-              <VisibilityCard
+              <VisibilityRow
                 key={section}
                 section={section}
                 value={visibility[section]}
@@ -242,24 +225,20 @@ export default function PrivacySettingsScreen() {
         {/* ── Blocked accounts ── */}
         <View className="mt-10">
           <SectionHeader title="Moderation" />
-          <GlassSurface radius={16} variant="surface">
-            <Pressable
-              onPress={() => {
-                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                router.push("/settings/blocked");
-              }}
-              className="flex-row items-center gap-3 rounded-2xl px-4 py-3.5 active:bg-dark-hover hover:bg-dark-hover web:transition-colors"
+          <View className="border-t border-dark-border/80">
+            <LinkPressable
+              href="/settings/blocked"
+              onPress={() => void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)}
+              className="flex-row items-center gap-3 py-4 active:opacity-65"
             >
               <Ionicons name="remove-circle-outline" size={20} color="#EF4444" />
-              <Text className="flex-1 text-base font-medium text-text-primary">
-                Blocked accounts
-              </Text>
+              <Text className="flex-1 text-base font-medium text-text-primary">Blocked accounts</Text>
               <Ionicons name="chevron-forward" size={16} color="#8993A6" />
-            </Pressable>
-          </GlassSurface>
+            </LinkPressable>
+          </View>
           <Text className="mt-2 text-[13px] leading-[18px] text-text-secondary">
-            Blocked accounts can't follow you or interact with your content, and their
-            activity is hidden from you.
+            Blocked accounts can't follow you or interact with your content, and their activity is
+            hidden from you.
           </Text>
         </View>
       </View>

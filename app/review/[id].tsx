@@ -26,7 +26,7 @@ import { GlassPressable } from "../../components/NativeGlass";
 import { api } from "../../lib/plotlist/api";
 import type { Id } from "../../lib/plotlist/types";
 import { formatDate, formatEpisodeCode } from "../../lib/format";
-import { notify, notifyError } from "../../lib/dialogs";
+import { notify } from "../../lib/dialogs";
 import { sharePlotlistLink } from "../../lib/share";
 import { ReportModal } from "../../components/ReportModal";
 import { Avatar } from "../../components/Avatar";
@@ -323,12 +323,8 @@ export default function ReviewScreen() {
         visible={showReport}
         onClose={() => setShowReport(false)}
         onSubmit={async (reason) => {
-          try {
-            await report({ targetType: "review", targetId: review._id, reason });
-            notify("Report submitted", "Thanks for letting us know.");
-          } catch (error) {
-            notifyError("Could not report", String(error));
-          }
+          await report({ targetType: "review", targetId: review._id, reason });
+          notify("Report submitted", "Thanks for letting us know.");
         }}
       />
     </Screen>

@@ -1,41 +1,28 @@
-import { useCallback, useEffect, useState } from "react";
-import {
-  ActivityIndicator,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from "react-native";
+import { ReadingHeader } from "../../../components/ReadingHeader";
+import { LinkPressable } from "../../../components/LinkPressable";
+import { useEffect, useState } from "react";
+import { ActivityIndicator, ScrollView, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useLocalSearchParams } from "expo-router";
 import * as Haptics from "expo-haptics";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { PageHeading } from "../../../components/PageHeading";
-import { GlassPressable } from "../../../components/NativeGlass";
 import { HorizontalRail } from "../../../components/HorizontalRail";
 import { PageTitle } from "../../../components/PageTitle";
 import { Poster } from "../../../components/Poster";
 import { TasteMatchMeter } from "../../../components/TasteMatchSummary";
 import { useAccent } from "../../../lib/appearanceStore";
 import { useAction, useAuth, useQuery } from "../../../lib/plotlist/react";
-import { guardedPush } from "../../../lib/navigation";
 import { api } from "../../../lib/plotlist/api";
 import { tasteMatchTier } from "../../../lib/plotlist/recsRanking";
 import { seedShowPreview } from "../../../lib/showPreview";
-import { SHOW_BACK_BUTTON, usePosterGridLayout,
-  useWebPageStyle,
-  WEB_PAGE_MAX_WIDTH } from "../../../lib/webLayout";
+import { usePosterGridLayout, useWebPageStyle, WEB_PAGE_MAX_WIDTH } from "../../../lib/webLayout";
 
 const GAP = 12;
 
-function pressShow(show: any) {
-  const showId = show?._id ?? show?.id;
-  if (!showId) return;
-  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-  seedShowPreview(showId, show);
-  guardedPush(`/show/${showId}`);
+function prepareShow(show: any) {
+  void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+  seedShowPreview(show._id ?? show.showId ?? show.id, show);
 }
 
 // Full taste-match breakdown between the viewer and another user: calibrated
@@ -44,7 +31,6 @@ function pressShow(show: any) {
 export default function TasteBreakdownScreen() {
   const accent = useAccent();
   const params = useLocalSearchParams();
-  const router = useRouter();
   const insets = useSafeAreaInsets();
   const { isAuthenticated } = useAuth();
   const userIdValue = typeof params.id === "string" ? params.id : "";
@@ -66,7 +52,11 @@ export default function TasteBreakdownScreen() {
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
-    if (!isAuthenticated || !userIdValue) return;
+    if (!isAuthenticated || !userIdValue) {
+      setExperience(null);
+      setIsLoading(false);
+      return;
+    }
     let cancelled = false;
     setIsLoading(true);
     getProfileTasteExperience({ userId: userIdValue })
@@ -84,11 +74,6 @@ export default function TasteBreakdownScreen() {
     };
   }, [getProfileTasteExperience, isAuthenticated, userIdValue]);
 
-  const handlePressFacet = useCallback((facetKey: string) => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    guardedPush(`/facet/${facetKey}`);
-  }, []);
-
   const match = experience?.tasteMatch;
   const tier = match ? tasteMatchTier(match.percent) : null;
   const profileUser = (profile as any)?.user;
@@ -96,49 +81,24 @@ export default function TasteBreakdownScreen() {
     profileUser?.displayName ??
     profileUser?.name ??
     (profileUser?.username ? `@${profileUser.username}` : null);
-  const sharedShows: any[] = match?.sharedFavoriteShows ?? [];
+  const sharedShows: any[] = (match?.sharedFavoriteShows ?? []).filter(
+    (show: any) => show?._id ?? show?.showId ?? show?.id,
+  );
   const sharedFacets: any[] = match?.sharedFacets ?? [];
   const picks: any[] = (match?.picksForViewer ?? [])
     .map((pick: any) => pick.show)
-    .filter(Boolean);
+    .filter((show: any) => show?._id ?? show?.showId ?? show?.id);
 
   return (
     <View className="flex-1 bg-dark-bg">
       <PageTitle title="Taste match" />
       {/* Header (band is full-bleed; inner content tracks the page column) */}
-      <View
-        className="pb-4 border-b border-dark-border"
-        style={{ paddingTop: insets.top + 8 }}
-      >
-        <View className="px-6" style={pageStyle}>
-          <View className="flex-row items-center gap-3">
-            {SHOW_BACK_BUTTON ? (
-              <GlassPressable
-              onPress={() => {
-                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                router.back();
-              }}
-              accessibilityRole="button"
-              accessibilityLabel="Go back"
-              radius={20}
-              variant="control"
-              contentStyle={{
-                alignItems: "center",
-                height: 40,
-                justifyContent: "center",
-                width: 40,
-              }}
-            >
-              <Ionicons name="chevron-back" size={20} color="#F1F3F7" />
-            </GlassPressable>
-            ) : null}
-            <View className="flex-1">
-              <PageHeading>Taste match</PageHeading>
-              <Text className="text-xs font-semibold text-text-tertiary" numberOfLines={1}>
-                {displayName ? `You and ${displayName}` : "The two of you"}
-              </Text>
-            </View>
-          </View>
+      <View className="pb-2" style={{ paddingTop: insets.top + 8 }}>
+        <View style={pageStyle}>
+          <ReadingHeader
+            title="Taste match"
+            subtitle={displayName ? `You and ${displayName}` : "The two of you"}
+          />
         </View>
       </View>
 
@@ -149,62 +109,52 @@ export default function TasteBreakdownScreen() {
       ) : !match ? (
         <View className="flex-1 items-center justify-center px-8">
           <Ionicons name="sparkles" size={28} color="#6B7280" />
-          <Text className="mt-4 text-center text-[16px] font-bold text-text-primary">
+          <Text className="mt-4 text-center text-[18px] font-bold tracking-tight text-text-primary">
             Not enough history yet
           </Text>
-          <Text className="mt-2 text-center text-[13px] leading-5 text-text-tertiary">
+          <Text className="mt-2 text-center text-[15px] leading-[22px] text-text-tertiary">
             Taste match appears once you both have a few shows watched, rated, or favorited.
           </Text>
         </View>
       ) : (
-        <ScrollView
-          contentContainerStyle={{ paddingBottom: insets.bottom + 48, ...pageStyle }}
-        >
+        <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 48, ...pageStyle }}>
           {/* Hero */}
           <View className="px-6 pt-6">
             <View className="flex-row flex-wrap items-baseline gap-x-3 gap-y-1">
-              <Text className="text-[52px] font-black leading-[56px] text-text-primary">
+              <Text className="text-[48px] font-extrabold leading-[52px] tracking-tight text-text-primary">
                 {match.percent}%
               </Text>
               <Text className="text-lg font-bold text-brand-300">{tier?.label}</Text>
             </View>
             <Text className="mt-1 text-sm leading-5 text-text-secondary">{tier?.blurb}</Text>
             <View className="mt-4">
-              <TasteMatchMeter percent={match.percent} height={8} />
+              <TasteMatchMeter percent={match.percent} height={5} />
             </View>
             <Text className="mt-2 text-[13px] leading-[19px] text-text-secondary">
-              Calibrated against real watcher pairs — 50 is an average pair, not a failing
-              grade. The tick marks average.
+              The tick at 50% marks the average match between two viewers.
             </Text>
           </View>
 
           {/* Shared facets */}
           {sharedFacets.length > 0 ? (
             <View className="mt-7 px-6">
-              <Text className="text-[17px] font-bold tracking-tight text-text-primary">
+              <Text className="text-[22px] font-bold tracking-tight text-text-primary">
                 You both gravitate to
               </Text>
-              <View className="mt-3 flex-row flex-wrap gap-2">
+              <View className="mt-2">
                 {sharedFacets.map((facet: any) => (
-                  <Pressable
+                  <LinkPressable
                     key={facet.key}
-                    onPress={() => handlePressFacet(facet.key)}
-                    accessibilityRole="button"
+                    href={`/facet/${facet.key}`}
+                    onPress={() => void Haptics.selectionAsync()}
                     accessibilityLabel={`Browse ${facet.title}`}
-                    style={[
-                      styles.facetChip,
-                      {
-                        backgroundColor: accent.rgba(400, 0.12),
-                        borderColor: accent.rgba(400, 0.4),
-                      },
-                    ]}
-                    className="active:opacity-75"
+                    className="min-h-[48px] flex-row items-center gap-4 border-b border-dark-border/60 py-2 active:opacity-70"
                   >
-                    <Text className="text-[13px] font-semibold text-brand-300">
+                    <Text className="flex-1 text-base font-medium text-text-primary">
                       {facet.title}
                     </Text>
-                    <Ionicons name="chevron-forward" size={12} color={accent.ramp[300]} />
-                  </Pressable>
+                    <Ionicons name="chevron-forward" size={16} color={accent.ramp[300]} />
+                  </LinkPressable>
                 ))}
               </View>
             </View>
@@ -214,22 +164,21 @@ export default function TasteBreakdownScreen() {
           {picks.length > 0 ? (
             <View className="mt-7">
               <View className="px-6">
-                <Text className="text-[17px] font-bold tracking-tight text-text-primary">
+                <Text className="text-[22px] font-bold tracking-tight text-text-primary">
                   From their shelf, for you
                 </Text>
-                <Text className="mt-1 text-[13px] leading-5 text-text-secondary">
+                <Text className="mt-1 text-[15px] leading-[22px] text-text-secondary">
                   {displayName
                     ? `Shows ${displayName} loves that you haven't seen — sorted by your taste.`
                     : "Shows they love that you haven't seen — sorted by your taste."}
                 </Text>
               </View>
-              <HorizontalRail
-                contentContainerStyle={{ paddingHorizontal: 24, paddingTop: 12 }}
-              >
+              <HorizontalRail contentContainerStyle={{ paddingHorizontal: 24, paddingTop: 12 }}>
                 {picks.map((show: any) => (
-                  <Pressable
-                    key={show._id}
-                    onPress={() => pressShow(show)}
+                  <LinkPressable
+                    href={`/show/${show._id ?? show.showId ?? show.id}`}
+                    key={show._id ?? show.showId ?? show.id}
+                    onPress={() => prepareShow(show)}
                     className="mr-3 w-[118px] active:opacity-80 hover:opacity-90 web:transition-opacity"
                   >
                     <Poster uri={show.posterUrl ?? undefined} width={118} alt={show.title} />
@@ -242,7 +191,7 @@ export default function TasteBreakdownScreen() {
                     {show.year ? (
                       <Text className="mt-0.5 text-[11px] text-text-tertiary">{show.year}</Text>
                     ) : null}
-                  </Pressable>
+                  </LinkPressable>
                 ))}
               </HorizontalRail>
             </View>
@@ -251,16 +200,17 @@ export default function TasteBreakdownScreen() {
           {/* Shared shows grid */}
           {sharedShows.length > 0 ? (
             <View className="mt-7 px-6">
-              <Text className="text-[17px] font-bold tracking-tight text-text-primary">
+              <Text className="text-[22px] font-bold tracking-tight text-text-primary">
                 Shows you share
               </Text>
               <View className="mt-3 flex-row flex-wrap">
                 {sharedShows.map((show: any, index: number) => {
                   const isLastInRow = index % numColumns === numColumns - 1;
                   return (
-                    <Pressable
+                    <LinkPressable
+                      href={`/show/${show._id ?? show.showId ?? show.id}`}
                       key={show._id ?? `${show.title}-${index}`}
-                      onPress={() => pressShow(show)}
+                      onPress={() => prepareShow(show)}
                       className="active:opacity-80"
                       style={{
                         width: itemWidth,
@@ -275,7 +225,7 @@ export default function TasteBreakdownScreen() {
                       >
                         {show.title}
                       </Text>
-                    </Pressable>
+                    </LinkPressable>
                   );
                 })}
               </View>
@@ -286,15 +236,3 @@ export default function TasteBreakdownScreen() {
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  facetChip: {
-    alignItems: "center",
-    borderRadius: 999,
-    borderWidth: StyleSheet.hairlineWidth,
-    flexDirection: "row",
-    gap: 4,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-  },
-});

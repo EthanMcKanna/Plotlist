@@ -5,7 +5,6 @@ import * as Haptics from "expo-haptics";
 
 import { PrimaryButton } from "./PrimaryButton";
 import { SecondaryButton } from "./SecondaryButton";
-import { GlassSurface } from "./NativeGlass";
 
 type ContactsSyncCardProps = {
   title: string;
@@ -45,14 +44,7 @@ export function ContactsSyncCard({
   }
 
   return (
-    <GlassSurface
-      radius={compact ? 8 : 24}
-      variant="surface"
-      fallbackColor="rgba(22,26,34,0.78)"
-      contentStyle={{
-        paddingHorizontal: 20,
-        paddingVertical: compact ? 16 : 20,
-      }}
+    <View className="border-b border-dark-border pb-6 pt-2"
       onLayout={(event) => {
         const nextWidth = event.nativeEvent.layout.width;
         if (!Number.isFinite(nextWidth) || nextWidth <= 0) return;
@@ -70,7 +62,7 @@ export function ContactsSyncCard({
               style={styles.title}
               numberOfLines={compact ? 2 : undefined}
               className={`font-semibold text-text-primary ${
-                compact ? "text-base" : "text-lg"
+                compact ? "text-lg" : "text-[22px] tracking-tight"
               }`}
             >
               {title}
@@ -99,14 +91,14 @@ export function ContactsSyncCard({
             ) : null}
           </View>
           <Text
-            className={`mt-2 text-text-tertiary ${
+            className={`mt-1.5 text-text-secondary ${
               compact ? "text-[13px] leading-5" : "text-sm leading-6"
             }`}
           >
             {description}
           </Text>
           {meta ? (
-            <Text className="mt-3 text-xs font-semibold uppercase tracking-wide text-brand-400">
+            <Text className="mt-3 text-sm font-medium text-brand-300">
               {meta}
             </Text>
           ) : null}
@@ -133,7 +125,7 @@ export function ContactsSyncCard({
           ) : null}
         </View>
       </View>
-    </GlassSurface>
+    </View>
   );
 }
 

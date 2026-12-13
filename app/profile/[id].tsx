@@ -39,8 +39,9 @@ import type { Id } from "../../lib/plotlist/types";
 import { PrimaryButton } from "../../components/PrimaryButton";
 import { SecondaryButton } from "../../components/SecondaryButton";
 import { Avatar } from "../../components/Avatar";
+import { ReadingBackButton } from "../../components/ReadingHeader";
+import { GlassPressable } from "../../components/NativeGlass";
 import { PageTitle } from "../../components/PageTitle";
-import { GlassSurface } from "../../components/NativeGlass";
 import { ShimmerBlock } from "../../components/ShowDetailSkeleton";
 import { TasteMatchSummary, TasteMatchSummarySkeleton } from "../../components/TasteMatchSummary";
 
@@ -116,6 +117,35 @@ function ShowPosterCard({
   );
 }
 
+function ProfileControls({ onOptions }: { onOptions?: () => void }) {
+  const insets = useSafeAreaInsets();
+  return (
+    <View
+      pointerEvents="box-none"
+      className="absolute inset-x-0 z-10 flex-row items-center px-6"
+      style={[Platform.OS === "web" && styles.webHeaderColumn, { top: insets.top + 12 }]}
+    >
+      <ReadingBackButton />
+      <View pointerEvents="none" className="flex-1" />
+      {onOptions ? (
+        <GlassPressable
+          accessibilityRole="button"
+          accessibilityLabel="Profile options"
+          {...(Platform.OS === "web" ? { title: "Profile options" } : {})}
+          onPress={() => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+            onOptions();
+          }}
+          radius={22}
+          contentStyle={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
+        >
+          <Ionicons name="ellipsis-horizontal" size={20} color="#F1F3F7" />
+        </GlassPressable>
+      ) : null}
+    </View>
+  );
+}
+
 // Instant placeholder mirroring the real layout (gradient header, centered
 // avatar/name, stats bar, poster rail) so opening a profile never flashes an
 // empty screen while queries resolve.
@@ -131,6 +161,7 @@ function ProfileSkeleton() {
         end={{ x: 0.5, y: 1 }}
         style={{ paddingTop: insets.top + 16, paddingBottom: 16 }}
       >
+        <ProfileControls />
         <View className="items-center px-6">
           <ShimmerBlock width={88} height={88} radius={44} />
           <ShimmerBlock width={170} height={24} radius={16} style={{ marginTop: 14 }} />
@@ -439,12 +470,8 @@ export default function ProfileScreen() {
 
   const handleSubmitReport = useCallback(
     async (reason?: string) => {
-      try {
-        await createReport({ targetType: "user", targetId: userIdValue, reason });
-        notify("Report submitted", "Thanks — we'll take a look.");
-      } catch (error) {
-        notifyError("Could not submit report", String(error));
-      }
+      await createReport({ targetType: "user", targetId: userIdValue, reason });
+      notify("Report submitted", "Thanks — we'll take a look.");
     },
     [createReport, userIdValue],
   );
@@ -539,6 +566,7 @@ export default function ProfileScreen() {
     return (
       <View className="flex-1 bg-dark-bg">
         <StatusBar barStyle="light-content" translucent backgroundColor="transparent" />
+        <ProfileControls />
         <View className="flex-1 items-center justify-center px-10">
           <EmptyState
             title="Profile unavailable"
@@ -598,46 +626,7 @@ export default function ProfileScreen() {
             end={{ x: 0.5, y: 1 }}
             style={StyleSheet.absoluteFill}
           />
-          {me ? (
-            Platform.OS === "web" ? (
-              // The gradient band is full-bleed; keep the options control
-              // inside the centered content column instead of pinned to the
-              // window edge on wide viewports.
-              <View
-                pointerEvents="box-none"
-                className="absolute inset-x-0 z-10"
-                style={[styles.webHeaderColumn, { top: insets.top + 12 }]}
-              >
-                <Pressable
-                  onPress={() => {
-                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                    setMenuVisible(true);
-                  }}
-                  accessibilityRole="button"
-                  accessibilityLabel="Profile options"
-                  hitSlop={10}
-                  {...({ title: "Profile options" } as object)}
-                  className="absolute right-4 top-0 h-9 w-9 items-center justify-center rounded-full bg-black/30 web:transition-colors active:bg-black/50 hover:bg-black/50"
-                >
-                  <Ionicons name="ellipsis-horizontal" size={18} color="#F1F3F7" />
-                </Pressable>
-              </View>
-            ) : (
-              <Pressable
-                onPress={() => {
-                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                  setMenuVisible(true);
-                }}
-                accessibilityRole="button"
-                accessibilityLabel="Profile options"
-                hitSlop={10}
-                className="absolute right-4 z-10 h-9 w-9 items-center justify-center rounded-full bg-black/30 active:bg-black/50"
-                style={{ top: insets.top + 12 }}
-              >
-                <Ionicons name="ellipsis-horizontal" size={18} color="#F1F3F7" />
-              </Pressable>
-            )
-          ) : null}
+          <ProfileControls onOptions={me ? () => setMenuVisible(true) : undefined} />
           <View className="items-center px-6">
             <Avatar
               uri={profile?.avatarUrl}
@@ -726,11 +715,7 @@ export default function ProfileScreen() {
 
         <View className="px-6" style={webPageStyle}>
           {/* ── Stats Bar ── */}
-          <GlassSurface
-            radius={16}
-            variant="surface"
-            contentStyle={{ alignItems: "center", flexDirection: "row" }}
-          >
+          <View className="flex-row items-center border-y border-dark-border/70 py-2">
             <MiniStat
               label="Followers"
               value={profile?.counts.followers ?? 0}
@@ -758,12 +743,12 @@ export default function ProfileScreen() {
             ) : (
               <MiniStat label="Reviews" value={profile?.counts.reviews ?? 0} />
             )}
-          </GlassSurface>
+          </View>
 
           {/* ── Blocked banner ── */}
           {isBlockedByViewer ? (
             <View className="mt-4">
-              <GlassSurface radius={16} variant="surface" contentStyle={{ padding: 16 }}>
+              <View className="border-b border-dark-border py-4">
                 <View className="flex-row items-center gap-2">
                   <Ionicons name="remove-circle" size={18} color="#EF4444" />
                   <Text className="flex-1 text-sm font-semibold text-text-primary">
@@ -775,7 +760,7 @@ export default function ProfileScreen() {
                   from you.
                 </Text>
                 <SecondaryButton label="Unblock" onPress={handleUnblock} className="mt-3" />
-              </GlassSurface>
+              </View>
             </View>
           ) : null}
 
@@ -799,7 +784,7 @@ export default function ProfileScreen() {
           {/* ── Private account lock ── */}
           {contentLocked ? (
             <View className="mt-4">
-              <GlassSurface radius={16} variant="surface" contentStyle={{ padding: 20 }}>
+              <View className="border-y border-dark-border py-8">
                 <View className="items-center">
                   <View className="h-12 w-12 items-center justify-center rounded-full bg-dark-elevated">
                     <Ionicons name="lock-closed" size={22} color="#9BA1B0" />
@@ -813,7 +798,7 @@ export default function ProfileScreen() {
                       : "Follow this account to see their shows, reviews, and lists."}
                   </Text>
                 </View>
-              </GlassSurface>
+              </View>
             </View>
           ) : null}
 
@@ -838,14 +823,10 @@ export default function ProfileScreen() {
               {/* Blend: shared picks neither of you has watched. Only shown
                   when a taste match exists — that's the proof both sides
                   have a usable taste profile. */}
-              <Pressable
-                onPress={() => {
-                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                  guardedPush(`/profile/${userIdValue}/blend`);
-                }}
+              <LinkPressable href={`/profile/${userIdValue}/blend`} onPress={() => void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)}
                 accessibilityRole="button"
                 accessibilityLabel="Make a blend — shared picks for you two"
-                className="mt-2.5 flex-row items-center gap-3 rounded-2xl border border-dark-border bg-dark-card px-4 py-3 active:opacity-80"
+                className="mt-2.5 flex-row items-center gap-3 border-b border-dark-border py-3 active:opacity-80"
               >
                 <Ionicons name="people" size={18} color={accent.ramp[400]} />
                 <View className="flex-1">
@@ -857,7 +838,7 @@ export default function ProfileScreen() {
                   </Text>
                 </View>
                 <Ionicons name="chevron-forward" size={16} color="#6B7280" />
-              </Pressable>
+              </LinkPressable>
             </View>
           ) : null}
 
@@ -868,18 +849,14 @@ export default function ProfileScreen() {
                 title="Favorite Shows"
                 action={
                   isOwnProfile ? (
-                    <Pressable
-                      onPress={() => {
-                        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                        router.push("/me/favorites");
-                      }}
-                      className="flex-row items-center gap-1.5 rounded-full border border-dark-border bg-dark-card px-3 py-1.5 active:bg-dark-hover"
+                    <LinkPressable href={"/me/favorites"} onPress={() => void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)}
+                      className="flex-row items-center gap-1.5 min-h-[44px] px-3 py-1.5 active:bg-dark-hover"
                     >
                       <Ionicons name="pencil" size={14} color="#9BA1B0" />
                       <Text className="text-xs font-semibold text-text-secondary">
                         Edit
                       </Text>
-                    </Pressable>
+                    </LinkPressable>
                   ) : null
                 }
               />

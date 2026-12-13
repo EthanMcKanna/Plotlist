@@ -1,8 +1,8 @@
+import { ReadingHeader } from "../../components/ReadingHeader";
 import { useCallback, useMemo, useState } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import * as Haptics from "expo-haptics";
 
-import { PageHeading } from "../../components/PageHeading";
 import { Avatar } from "../../components/Avatar";
 import { EmptyState } from "../../components/EmptyState";
 import { FlashList } from "../../components/FlashList";
@@ -23,7 +23,7 @@ function BlockedUserRow({
 }) {
   const nameLabel = item.user.displayName ?? item.user.username ?? "User";
   return (
-    <View className="flex-row items-center justify-between rounded-2xl border border-dark-border bg-dark-card px-4 py-3">
+    <View className="flex-row items-center justify-between border-b border-dark-border/70 py-3">
       <LinkPressable
         href={`/profile/${item.user._id}`}
         onPress={() => {
@@ -48,7 +48,7 @@ function BlockedUserRow({
           Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
           onUnblock(item.user._id);
         }}
-        className="items-center justify-center rounded-full border border-dark-border bg-dark-card px-4 py-2 active:bg-dark-hover hover:bg-dark-hover web:transition-colors"
+        className="items-center justify-center min-h-[44px] rounded-full bg-white/10 px-4 py-2 active:opacity-70 web:transition-colors"
       >
         <Text className="text-xs font-semibold text-text-primary">Unblock</Text>
       </Pressable>
@@ -105,14 +105,14 @@ export default function BlockedAccountsScreen() {
 
   return (
     <Screen>
-      <View className="flex-1 px-6 pt-6">
-        <PageHeading>Blocked accounts</PageHeading>
-        <Text className="mt-1 text-sm text-text-tertiary">
+      <ReadingHeader title="Blocked accounts" />
+      <View className="flex-1 px-6 pt-2">
+        <Text className="text-[15px] leading-[22px] text-text-secondary">
           Blocked accounts can't follow you or see your activity, and you won't see
           theirs. They aren't notified when you block them.
         </Text>
 
-        <View className="mt-6 flex-1">
+        <View className="mt-4 flex-1">
           {status === "LoadingFirstPage" ? (
             <View className="mt-16 items-center">
               <ActivityIndicator color="#8993A6" />
@@ -124,7 +124,7 @@ export default function BlockedAccountsScreen() {
               keyExtractor={(item: any) => item.user._id}
               estimatedItemSize={72}
               contentContainerStyle={listContentStyle}
-              ItemSeparatorComponent={() => <View style={{ height: 10 }} />}
+
               onEndReached={() => {
                 if (status === "CanLoadMore") {
                   loadMore(30);

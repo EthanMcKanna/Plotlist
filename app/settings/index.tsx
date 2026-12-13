@@ -1,3 +1,4 @@
+import { ReadingHeader } from "../../components/ReadingHeader";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Alert, Platform, Pressable, Share, Switch, Text, View } from "react-native";
 import * as Haptics from "expo-haptics";
@@ -8,12 +9,10 @@ import { Ionicons } from "@expo/vector-icons";
 import { useRouter, type Href } from "expo-router";
 import * as Sharing from "expo-sharing";
 
-import { PageHeading } from "../../components/PageHeading";
 import { ActionSheet } from "../../components/ActionSheet";
 import { AvatarCropModal } from "../../components/AvatarCropModal";
 import { ContactsSyncCard } from "../../components/ContactsSyncCard";
 import { LinkPressable } from "../../components/LinkPressable";
-import { GlassSurface } from "../../components/NativeGlass";
 import { PrimaryButton } from "../../components/PrimaryButton";
 import { Screen } from "../../components/Screen";
 import { TextField } from "../../components/TextField";
@@ -78,7 +77,7 @@ function SettingsRow({
   loading?: boolean;
 }) {
   const rowClassName =
-    "flex-row items-center gap-3 rounded-2xl px-4 py-3.5 active:bg-dark-hover hover:bg-dark-hover web:transition-colors";
+    "flex-row items-center min-h-[54px] gap-4 border-b border-dark-border/60 py-3.5 active:opacity-60 hover:opacity-80";
   const content = (
     <>
       <Ionicons
@@ -149,7 +148,7 @@ function NotificationToggleRow({
   const accent = useAccent();
   return (
     <View
-      className={`flex-row items-center gap-3 px-4 py-3.5 ${
+      className={`flex-row items-center gap-3 py-3.5 ${
         isLast ? "" : "border-b border-dark-border"
       }`}
     >
@@ -158,6 +157,7 @@ function NotificationToggleRow({
         <Text className="mt-0.5 text-[13px] leading-[18px] text-text-secondary">{description}</Text>
       </View>
       <Switch
+        accessibilityLabel={label}
         value={value}
         onValueChange={(next) => {
           Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -189,7 +189,7 @@ function AccentThemeRow({
   };
 
   return (
-    <View className="flex-row items-start justify-between px-4 py-3.5">
+    <View className="flex-row flex-wrap items-start justify-between gap-y-4 py-4">
       {ACCENT_THEMES.map((theme) => {
         const selected = theme.key === accent.key;
         const locked = theme.pro && !isPro;
@@ -270,7 +270,7 @@ function AppIconRow({
   };
 
   return (
-    <View className="flex-row items-start justify-between px-4 py-3.5">
+    <View className="flex-row flex-wrap items-start justify-between gap-y-4 py-4">
       {options.map((option) => {
         const selected = option.key === currentIcon;
         const locked = option.key !== null && !isPro;
@@ -315,7 +315,7 @@ function AppIconRow({
 
 function SectionHeader({ title }: { title: string }) {
   return (
-    <Text className="mb-2 text-xs font-bold uppercase tracking-widest text-text-tertiary">
+    <Text className="mb-3 text-[22px] font-bold tracking-tight text-text-primary">
       {title}
     </Text>
   );
@@ -390,6 +390,7 @@ export default function SettingsScreen() {
   const [displayName, setDisplayName] = useState("");
   const [bio, setBio] = useState("");
   const [username, setUsername] = useState("");
+  const [editingProfile, setEditingProfile] = useState(false);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [syncingContacts, setSyncingContacts] = useState(false);
@@ -801,7 +802,8 @@ export default function SettingsScreen() {
 
   return (
     <Screen scroll>
-      <View className="px-6 pt-6 pb-8">
+      <ReadingHeader title="Settings" />
+      <View className="px-6 pb-8 pt-4">
         <AvatarCropModal
           visible={cropImage !== null}
           imageUri={cropImage?.uri ?? null}
@@ -811,11 +813,7 @@ export default function SettingsScreen() {
           onCancel={() => setCropImage(null)}
         />
 
-        <View className="mb-5">
-          <PageHeading>Settings</PageHeading>
-        </View>
-        {/* ── Profile header ── */}
-        <View className="items-center gap-1.5">
+        <View className="flex-row items-center gap-4">
           <Pressable
             onPress={() => {
               Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -829,13 +827,13 @@ export default function SettingsScreen() {
             {avatarUrl ? (
               <Image
                 source={{ uri: avatarUrl }}
-                style={{ width: 96, height: 96, borderRadius: 48 }}
+                style={{ width: 72, height: 72, borderRadius: 36 }}
                 contentFit="cover"
               />
             ) : (
               <View
                 className="items-center justify-center rounded-full bg-dark-elevated"
-                style={{ width: 96, height: 96 }}
+                style={{ width: 72, height: 72 }}
               >
                 <Text className="text-2xl font-semibold text-text-secondary">
                   {(me?.displayName ?? me?.name ?? "?")[0]?.toUpperCase()}
@@ -853,171 +851,158 @@ export default function SettingsScreen() {
               )}
             </View>
           </Pressable>
-          <Text className="text-[13px] leading-[18px] text-text-secondary">
-            {uploading
-              ? "Uploading..."
-              : Platform.OS === "web"
-                ? "Click to change photo"
-                : "Tap to change photo"}
-          </Text>
-        </View>
-
-        {/* ── Pro backdrop ── */}
-        <View className="mt-5">
-          <Pressable
-            onPress={() => {
-              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-              void handleChangeBackdrop();
-            }}
-            disabled={backdropBusy}
-            accessibilityRole="button"
-            accessibilityLabel={
-              backdropUrl ? "Change profile backdrop" : "Add a profile backdrop"
-            }
-            className="active:opacity-80"
-          >
-            <View
-              className="overflow-hidden rounded-2xl border border-white/10"
-              style={{ height: 96 }}
-            >
-              {backdropUrl ? (
-                <Image
-                  source={{ uri: backdropUrl }}
-                  style={{ flex: 1 }}
-                  contentFit="cover"
-                  transition={150}
-                />
-              ) : (
-                <View className="flex-1 items-center justify-center bg-dark-elevated">
-                  <Ionicons name="image-outline" size={20} color="#8993A6" />
-                  <Text className="mt-1 text-[13px] leading-[18px] text-text-secondary">
-                    Add a profile backdrop
-                  </Text>
-                </View>
-              )}
-              <View className="absolute right-2 top-2 flex-row items-center gap-1 rounded-full bg-black/55 px-2 py-1">
-                {backdropBusy ? (
-                  <ActivityIndicator size={10} color="#FACC15" />
-                ) : (
-                  <Ionicons
-                    name={isPro ? "sparkles" : "lock-closed"}
-                    size={10}
-                    color="#FACC15"
-                  />
-                )}
-                <Text className="text-[10px] font-bold text-text-primary">PRO</Text>
-              </View>
-            </View>
-          </Pressable>
-          {backdropUrl ? (
-            <Pressable
-              onPress={handleRemoveBackdrop}
-              accessibilityRole="button"
-              accessibilityLabel="Remove profile backdrop"
-              className="mt-1.5 self-start active:opacity-70"
-            >
-              <Text className="text-xs font-medium text-status-danger">
-                Remove backdrop
+          <Pressable accessibilityRole="button" accessibilityLabel="Edit profile"
+            accessibilityState={{ expanded: editingProfile }}
+            onPress={() => setEditingProfile(open => !open)}
+            className="min-h-[68px] flex-1 flex-row items-center gap-2 active:opacity-70">
+            <View className="flex-1">
+              <Text className="text-[21px] font-bold tracking-tight text-text-primary" numberOfLines={2}>
+                {me?.displayName || me?.name || "Your profile"}
               </Text>
-            </Pressable>
-          ) : (
-            <Text className="mt-1.5 text-xs leading-4 text-text-tertiary">
-              Shown across the top of your public profile.
-              {isPro ? "" : " A Plotlist Pro perk."}
-            </Text>
-          )}
+              <Text className="mt-1 text-[15px] font-semibold text-brand-300">
+                {uploading ? "Uploading…" : editingProfile ? "Hide editor" : isDirty ? "Resume editing" : "Edit profile"}
+              </Text>
+            </View>
+            <Ionicons name={editingProfile ? "chevron-up" : "chevron-down"} size={18} color="#A8B0BE" />
+          </Pressable>
         </View>
+        {editingProfile && (
+          <>
+            {/* ── Pro backdrop ── */}
+            <View className="mt-5">
+              <Pressable
+                onPress={() => {
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                  void handleChangeBackdrop();
+                }}
+                disabled={backdropBusy}
+                accessibilityRole="button"
+                accessibilityLabel={
+                  backdropUrl ? "Change profile backdrop" : "Add a profile backdrop"
+                }
+                className="active:opacity-80"
+              >
+                <View
+                  className="overflow-hidden rounded-2xl border border-white/10"
+                  style={{ height: 96 }}
+                >
+                  {backdropUrl ? (
+                    <Image
+                      source={{ uri: backdropUrl }}
+                      style={{ flex: 1 }}
+                      contentFit="cover"
+                      transition={150}
+                    />
+                  ) : (
+                    <View className="flex-1 items-center justify-center bg-dark-elevated">
+                      <Ionicons name="image-outline" size={20} color="#8993A6" />
+                      <Text className="mt-1 text-[13px] leading-[18px] text-text-secondary">
+                        Add a profile backdrop
+                      </Text>
+                    </View>
+                  )}
+                  <View className="absolute right-2 top-2 flex-row items-center gap-1 rounded-full bg-black/55 px-2 py-1">
+                    {backdropBusy ? (
+                      <ActivityIndicator size={10} color="#FACC15" />
+                    ) : (
+                      <Ionicons
+                        name={isPro ? "sparkles" : "lock-closed"}
+                        size={10}
+                        color="#FACC15"
+                      />
+                    )}
+                    <Text className="text-[10px] font-bold text-text-primary">PRO</Text>
+                  </View>
+                </View>
+              </Pressable>
+              {backdropUrl ? (
+                <Pressable
+                  onPress={handleRemoveBackdrop}
+                  accessibilityRole="button"
+                  accessibilityLabel="Remove profile backdrop"
+                  className="mt-1.5 self-start active:opacity-70"
+                >
+                  <Text className="text-xs font-medium text-status-danger">
+                    Remove backdrop
+                  </Text>
+                </Pressable>
+              ) : (
+                <Text className="mt-1.5 text-xs leading-4 text-text-tertiary">
+                  Shown across the top of your public profile.
+                  {isPro ? "" : " A Plotlist Pro perk."}
+                </Text>
+              )}
+            </View>
 
-        {/* ── Profile fields ── */}
+            {/* ── Profile fields ── */}
+            <View className="mt-8">
+              <SectionHeader title="Profile" />
+              <View className="mt-1 gap-5">
+                <TextField
+                  label="Display name"
+                  value={displayName}
+                  onChangeText={setDisplayName}
+                  placeholder={me?.displayName ?? "Your name"}
+                  autoCapitalize="words"
+                  maxLength={40}
+                />
+                <TextField
+                  label="Username"
+                  value={username}
+                  onChangeText={handleUsernameChange}
+                  placeholder={me?.username ?? "username"}
+                  autoCapitalize="none"
+                  autoComplete="username"
+                  prefix="@"
+                  maxLength={20}
+                  error={username.length > 0 ? usernameError : undefined}
+                  hint={
+                    !usernameError && username.length > 0
+                      ? "Letters, numbers, and underscores only"
+                      : undefined
+                  }
+                />
+                <TextField
+                  label="Bio"
+                  value={bio}
+                  onChangeText={setBio}
+                  placeholder="Tell people about yourself..."
+                  autoCapitalize="sentences"
+                  multiline
+                  maxLength={160}
+                  hint={bio.length > 0 ? `${bio.length}/160` : undefined}
+                />
+              </View>
+
+              {/* Save */}
+              <PrimaryButton
+                label={saving ? "Saving..." : isDirty ? "Save changes" : "No changes"}
+                onPress={handleSave}
+                disabled={!canSave}
+                loading={saving}
+                className="mt-6"
+              />
+            </View>
+
+          </>
+        )}
+
         <View className="mt-8">
-          <SectionHeader title="Profile" />
-          <View className="mt-1 gap-5">
-            <TextField
-              label="Display name"
-              value={displayName}
-              onChangeText={setDisplayName}
-              placeholder={me?.displayName ?? "Your name"}
-              autoCapitalize="words"
-              maxLength={40}
-            />
-            <TextField
-              label="Username"
-              value={username}
-              onChangeText={handleUsernameChange}
-              placeholder={me?.username ?? "username"}
-              autoCapitalize="none"
-              autoComplete="username"
-              prefix="@"
-              maxLength={20}
-              error={username.length > 0 ? usernameError : undefined}
-              hint={
-                !usernameError && username.length > 0
-                  ? "Letters, numbers, and underscores only"
-                  : undefined
-              }
-            />
-            <TextField
-              label="Bio"
-              value={bio}
-              onChangeText={setBio}
-              placeholder="Tell people about yourself..."
-              autoCapitalize="sentences"
-              multiline
-              maxLength={160}
-              hint={bio.length > 0 ? `${bio.length}/160` : undefined}
-            />
+          <SectionHeader title="Preferences" />
+          <View className="border-t border-dark-border">
+            <SettingsRow icon={me?.isPrivate ? "lock-closed-outline" : "shield-outline"}
+              label="Privacy & blocked accounts" href="/settings/privacy" />
+            <SettingsRow icon="tv-outline" label="My streaming services" href="/settings/streaming" />
           </View>
-
-          {/* Save */}
-          <PrimaryButton
-            label={saving ? "Saving..." : isDirty ? "Save changes" : "No changes"}
-            onPress={handleSave}
-            disabled={!canSave}
-            loading={saving}
-            className="mt-6"
-          />
-        </View>
-
-        <View className="mt-10">
-          <SectionHeader title="Privacy" />
-          <GlassSurface radius={16} variant="surface" style={{ marginTop: 8 }}>
-            <SettingsRow
-              icon={me?.isPrivate ? "lock-closed-outline" : "shield-outline"}
-              iconColor={accent.ramp[400]}
-              label="Privacy & blocked accounts"
-              href="/settings/privacy"
-            />
-          </GlassSurface>
-          <Text className="mt-2 text-xs leading-4 text-text-tertiary">
-            {me?.isPrivate
-              ? "Your account is private — new followers need your approval."
-              : "Private account, per-section profile visibility, and blocked accounts."}
-          </Text>
-        </View>
-
-        {/* ── Streaming ── */}
-        <View className="mt-10">
-          <SectionHeader title="Streaming" />
-          <GlassSurface radius={16} variant="surface" style={{ marginTop: 8 }}>
-            <SettingsRow
-              icon="tv-outline"
-              iconColor={accent.ramp[400]}
-              label="My streaming services"
-              href="/settings/streaming"
-            />
-          </GlassSurface>
-          <Text className="mt-2 text-xs leading-4 text-text-tertiary">
-            Home and search filter streaming rooms and lean picks toward services you have.
-          </Text>
         </View>
 
         {/* ── Plotlist Pro ── */}
         {/* Purchases are native-only; web billing ships separately, so the
             section stays hidden on web (also keeps App Store review happy). */}
         {PURCHASES_SUPPORTED ? (
-          <View className="mt-10">
+          <View className="mt-8">
             <SectionHeader title="Plotlist Pro" />
-            <GlassSurface radius={16} variant="surface" style={{ marginTop: 8 }}>
+            <View className="border-t border-dark-border/80">
               {isPro ? (
                 <SettingsRow
                   icon="sparkles"
@@ -1049,8 +1034,8 @@ export default function SettingsScreen() {
                   loading={restoringPurchases}
                 />
               ) : null}
-            </GlassSurface>
-            <Text className="mt-2 text-xs leading-4 text-text-tertiary">
+            </View>
+            <Text className="mt-2 text-[13px] leading-[19px] text-text-secondary">
               {isPro
                 ? proStatus.expirationDate
                   ? `Subscribed — ${proStatus.willRenew ? "renews" : "active until"} ${new Date(
@@ -1067,28 +1052,28 @@ export default function SettingsScreen() {
         ) : null}
 
         {/* ── Appearance ── */}
-        <View className="mt-10">
+        <View className="mt-8">
           <SectionHeader title="Appearance" />
-          <GlassSurface radius={16} variant="surface" style={{ marginTop: 8 }}>
+          <View className="border-t border-dark-border/80">
             <AccentThemeRow isPro={isPro} ensurePro={ensurePro} />
-          </GlassSurface>
+          </View>
           {APP_ICONS_SUPPORTED ? (
-            <GlassSurface radius={16} variant="surface" style={{ marginTop: 8 }}>
+            <View className="border-t border-dark-border/80">
               <AppIconRow isPro={isPro} ensurePro={ensurePro} />
-            </GlassSurface>
+            </View>
           ) : null}
-          <Text className="mt-2 text-xs leading-4 text-text-tertiary">
+          <Text className="mt-2 text-[13px] leading-[19px] text-text-secondary">
             {APP_ICONS_SUPPORTED
-              ? "Accent recolors buttons, links, and highlights; the icon swaps on your Home Screen."
+              ? "Choose a highlight color and a Home Screen icon."
               : "Recolors buttons, links, and highlights across Plotlist."}
-            {isPro ? "" : " Beyond the defaults, a Plotlist Pro perk."}
+            {isPro ? "" : " More options are available with Plotlist Pro."}
           </Text>
         </View>
 
         {/* ── Notifications ── */}
-        <View className="mt-10">
+        <View className="mt-8">
           <SectionHeader title="Notifications" />
-          <GlassSurface radius={16} variant="surface" style={{ marginTop: 8 }}>
+          <View className="border-t border-dark-border/80">
             <NotificationToggleRow
               label="New episodes"
               description="A heads-up the evening a show you're watching drops an episode."
@@ -1132,8 +1117,8 @@ export default function SettingsScreen() {
               onChange={toggleProNotificationPref("recaps")}
               isLast
             />
-          </GlassSurface>
-          <GlassSurface radius={16} variant="surface" style={{ marginTop: 8 }}>
+          </View>
+          <View className="border-t border-dark-border/80">
             <Pressable
               onPress={() => {
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -1141,7 +1126,7 @@ export default function SettingsScreen() {
               }}
               accessibilityRole="button"
               accessibilityLabel="Change episode alert time"
-              className="flex-row items-center gap-3 rounded-2xl px-4 py-3.5 active:bg-dark-hover hover:bg-dark-hover web:transition-colors"
+              className="flex-row items-center min-h-[54px] gap-4 border-b border-dark-border/60 py-3.5 active:opacity-60 hover:opacity-80"
             >
               <Ionicons name="time-outline" size={20} color="#FACC15" />
               <View className="flex-1">
@@ -1165,8 +1150,8 @@ export default function SettingsScreen() {
               }
               href={"/settings/muted" as Href}
             />
-          </GlassSurface>
-          <Text className="mt-2 text-xs leading-4 text-text-tertiary">
+          </View>
+          <Text className="mt-2 text-[13px] leading-[19px] text-text-secondary">
             Applies to push notifications on this account. Everything still appears in your
             in-app inbox.
           </Text>
@@ -1189,19 +1174,19 @@ export default function SettingsScreen() {
         {/* Address-book sync is native-only; on web the section only appears
             while the verify-phone row is relevant. */}
         {Platform.OS !== "web" || (me && me.hasVerifiedPhone === false) ? (
-        <View className="mt-10">
+        <View className="mt-8">
           <SectionHeader title="Contacts" />
           {me && me.hasVerifiedPhone === false ? (
             <>
-              <GlassSurface radius={16} variant="surface" style={{ marginTop: 8 }}>
+              <View className="border-t border-dark-border/80">
                 <SettingsRow
                   icon="call-outline"
                   iconColor={accent.ramp[400]}
                   label="Verify your number to be found by friends"
                   href="/settings/verify-phone"
                 />
-              </GlassSurface>
-              <Text className="mb-1 mt-2 text-xs leading-4 text-text-tertiary">
+              </View>
+              <Text className="mb-1 mt-2 text-[13px] leading-[19px] text-text-secondary">
                 One-time verification so friends who have your number can find you.
                 We only keep a scrambled hash and never text you afterward.
               </Text>
@@ -1227,9 +1212,9 @@ export default function SettingsScreen() {
         ) : null}
 
         {/* ── Help ── */}
-        <View className="mt-10">
+        <View className="mt-8">
           <SectionHeader title="Help" />
-          <GlassSurface radius={16} variant="surface" style={{ marginTop: 8 }}>
+          <View className="border-t border-dark-border/80">
             <SettingsRow
               icon="sparkles-outline"
               iconColor={accent.ramp[500]}
@@ -1242,37 +1227,35 @@ export default function SettingsScreen() {
               label="Share feedback"
               onPress={() => showFeedbackForm()}
             />
-          </GlassSurface>
+          </View>
         </View>
 
         {/* ── Legal ── */}
-        <View className="mt-10">
+        <View className="mt-8">
           <SectionHeader title="Legal" />
-          <GlassSurface radius={16} variant="surface" style={{ marginTop: 8 }}>
+          <View className="border-t border-dark-border/80">
             <SettingsRow
               icon="document-text-outline"
               label="Terms of Service"
               href="/legal/terms"
             />
-            <View className="mx-4 h-px bg-dark-border" />
             <SettingsRow
               icon="lock-closed-outline"
               label="Privacy Policy"
               href="/legal/privacy"
             />
-            <View className="mx-4 h-px bg-dark-border" />
             <SettingsRow
               icon="people-outline"
               label="Community Guidelines"
               href="/legal/guidelines"
             />
-          </GlassSurface>
+          </View>
         </View>
 
         {/* ── Account ── */}
-        <View className="mt-10">
+        <View className="mt-8">
           <SectionHeader title="Account" />
-          <GlassSurface radius={16} variant="surface" style={{ marginTop: 8 }}>
+          <View className="border-t border-dark-border/80">
             {me?.isAdmin ? (
               <>
                 <SettingsRow
@@ -1281,7 +1264,6 @@ export default function SettingsScreen() {
                   label="Admin reports"
                   href="/admin/reports"
                 />
-                <View className="mx-4 h-px bg-dark-border" />
               </>
             ) : null}
             <SettingsRow
@@ -1290,32 +1272,30 @@ export default function SettingsScreen() {
               label="Import from Trakt"
               href="/settings/import-trakt"
             />
-            <View className="mx-4 h-px bg-dark-border" />
             <SettingsRow
               icon="download-outline"
               label="Export my data"
               onPress={handleExport}
               loading={exporting}
             />
-            <View className="mx-4 h-px bg-dark-border" />
             <SettingsRow
               icon="log-out-outline"
               label="Sign out"
               onPress={handleSignOut}
             />
-          </GlassSurface>
+          </View>
         </View>
 
         {/* ── Danger zone ── */}
-        <View className="mt-10">
-          <GlassSurface radius={16} variant="surface">
+        <View className="mt-8">
+          <View className="border-t border-dark-border/80">
             <SettingsRow
               icon="trash-outline"
               label="Delete my account"
               onPress={handleDelete}
               destructive
             />
-          </GlassSurface>
+          </View>
         </View>
 
         {/* Footer */}
