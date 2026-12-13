@@ -24,23 +24,17 @@ type HomeTopBarProps = {
 
 export const HOME_TOP_BAR_HEIGHT = 48;
 export const HOME_TOP_BAR_SCROLL_GUARD_HEIGHT = 18;
-export const HOME_TOP_BAR_TITLE_FADE_START = 24;
-export const HOME_TOP_BAR_TITLE_FADE_END = 88;
+export const HOME_TOP_BAR_TITLE_SCALE_START = 24;
+export const HOME_TOP_BAR_TITLE_SCALE_END = 88;
 
-function clampUnit(value: number) {
-  return Math.min(Math.max(value, 0), 1);
-}
-
-export function getHomeTopBarTitleChromeState(scrollOffset: number) {
-  const fadeProgress = clampUnit(
-    (scrollOffset - HOME_TOP_BAR_TITLE_FADE_START) /
-      (HOME_TOP_BAR_TITLE_FADE_END - HOME_TOP_BAR_TITLE_FADE_START),
+export function getHomeTopBarTitleScale(scrollOffset: number) {
+  "worklet";
+  return interpolate(
+    scrollOffset,
+    [HOME_TOP_BAR_TITLE_SCALE_START, HOME_TOP_BAR_TITLE_SCALE_END],
+    [1, 0.84],
+    Extrapolation.CLAMP,
   );
-
-  return {
-    opacity: fadeProgress,
-    translateY: 3 * (1 - fadeProgress),
-  };
 }
 
 export function getHomeTopBarGreeting(now: Date) {
@@ -97,22 +91,7 @@ export function HomeTopBar({
     opacity: interpolate(scrollY.value, [0, 80], [0, 1], Extrapolation.CLAMP),
   }));
   const titleStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(
-      scrollY.value,
-      [HOME_TOP_BAR_TITLE_FADE_START, HOME_TOP_BAR_TITLE_FADE_END],
-      [0, 1],
-      Extrapolation.CLAMP,
-    ),
-    transform: [
-      {
-        translateY: interpolate(
-          scrollY.value,
-          [HOME_TOP_BAR_TITLE_FADE_START, HOME_TOP_BAR_TITLE_FADE_END],
-          [3, 0],
-          Extrapolation.CLAMP,
-        ),
-      },
-    ],
+    transform: [{ scale: getHomeTopBarTitleScale(scrollY.value) }],
   }));
 
   return (
@@ -144,7 +123,7 @@ export function HomeTopBar({
           href="/profile"
           onPress={() => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)}
           testID="home-topbar-profile"
-          style={styles.profileButton}
+          style={styles.actionButton}
           accessibilityRole="button"
           accessibilityLabel="Open profile"
           className="active:opacity-80 hover:opacity-80 web:transition-opacity"
@@ -171,8 +150,20 @@ export function HomeTopBar({
           </Animated.View>
         </View>
 
-        {/* Search lives on the tab bar; the header keeps a single quiet
-            action so its chrome matches the avatar's scale. */}
+        {/* The release rail disappears on a quiet week. Keep Calendar
+            reachable even when there is nothing scheduled. */}
+        <LinkPressable
+          href="/calendar"
+          onPress={() => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)}
+          testID="home-topbar-calendar"
+          accessibilityRole="button"
+          accessibilityLabel="Open release calendar"
+          {...(Platform.OS === "web" ? { title: "Release calendar" } : null)}
+          style={styles.actionButton}
+          className="active:opacity-70 hover:opacity-70 web:transition-opacity"
+        >
+          <Ionicons name="calendar-outline" size={22} color="#F1F3F7" accessible={false} />
+        </LinkPressable>
         <LinkPressable
           href="/notifications"
           onPress={() => Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)}
@@ -180,7 +171,7 @@ export function HomeTopBar({
           accessibilityRole="button"
           accessibilityLabel={getHomeTopBarNotificationsAccessibilityLabel(notificationCount)}
           {...(Platform.OS === "web" ? { title: "Notifications" } : null)}
-          style={styles.notificationsButton}
+          style={styles.actionButton}
           className="active:opacity-70 hover:opacity-70 web:transition-opacity"
         >
           <Ionicons
@@ -231,28 +222,25 @@ const styles = StyleSheet.create({
   row: {
     alignItems: "center",
     flexDirection: "row",
-    gap: 12,
+    gap: 4,
     height: HOME_TOP_BAR_HEIGHT,
     paddingHorizontal: 18,
   },
   middle: {
+    // Balance the additional action and gap on the trailing side.
+    paddingStart: 48,
+    alignItems: "center",
     flex: 1,
     height: HOME_TOP_BAR_HEIGHT,
     justifyContent: "center",
   },
   title: {
     color: "#F1F3F7",
-    fontSize: 15,
+    fontSize: 21,
     fontWeight: "900",
-    letterSpacing: 0,
+    letterSpacing: -0.8,
   },
-  profileButton: {
-    alignItems: "center",
-    height: 44,
-    justifyContent: "center",
-    width: 44,
-  },
-  notificationsButton: {
+  actionButton: {
     alignItems: "center",
     height: 44,
     justifyContent: "center",

@@ -122,7 +122,7 @@ describe("SearchCommandCenter", () => {
     });
   });
 
-  it("keeps the input at native mobile search height", () => {
+  it("keeps the search field tall and rounded for touch input", () => {
     render(
       <SearchCommandCenter
         mode="shows"
@@ -139,7 +139,8 @@ describe("SearchCommandCenter", () => {
     const searchField = screen.getByTestId("search-command-input-frame");
     const style = StyleSheet.flatten(searchField?.props.style);
 
-    expect(style.minHeight).toBe(48);
+    expect(style.minHeight).toBe(52);
+    expect(style.borderRadius).toBe(16);
   });
 
   it("shows non-layout-shifting busy feedback while results refresh", () => {

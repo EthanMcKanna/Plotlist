@@ -532,7 +532,7 @@ function ScheduleCard({
       <View style={styles.bottomContent}>
         {item.show?.title ? (
           <Text
-            className="text-[10px] font-semibold text-white/60 uppercase"
+            className="text-[11px] font-bold text-white/85 uppercase"
             style={{ letterSpacing: 1 }}
             numberOfLines={1}
           >
@@ -544,7 +544,7 @@ function ScheduleCard({
         </Text>
         {metaLine ? (
           <Text
-            className="mt-0.5 text-[11px] font-semibold text-white/60"
+            className="mt-0.5 text-[12px] font-medium text-white/80"
             numberOfLines={1}
           >
             {metaLine}

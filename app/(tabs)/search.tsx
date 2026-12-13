@@ -134,14 +134,14 @@ function SectionLine({
   return (
     <View className="mb-2 flex-row items-center gap-2">
       <View className="flex-row items-center gap-1.5">
-        {icon && <Ionicons name={icon} size={14} color="#5A6070" />}
-        <Text className="text-[11px] font-bold uppercase text-text-tertiary">
+        {icon && <Ionicons name={icon} size={14} color="#8993A6" />}
+        <Text className="text-[15px] font-bold text-text-primary">
           {label}
         </Text>
       </View>
       {count !== undefined && count > 0 && (
         <View className="rounded-full bg-dark-elevated px-1.5 py-0.5">
-          <Text className="text-[11px] font-medium text-text-tertiary">
+          <Text className="text-[12px] font-semibold text-text-secondary">
             {count}
           </Text>
         </View>
@@ -580,7 +580,7 @@ function SearchScreenContent() {
     >
       {/* 100 clears the floating tab bar; desktop web has no tab bar. */}
       <View style={{ paddingBottom: isDesktopWeb ? 24 : 100 }}>
-        <View className="px-5 pt-2">
+        <View className="px-6 pt-2">
           <SearchCommandCenter
             mode={mode}
             query={query}
@@ -634,8 +634,9 @@ function SearchScreenContent() {
                 />
               ))
             ) : (
-              <View className="px-5">
+              <View className="px-6">
                 <EmptyState
+                  icon="search-outline"
                   title="Discover something new"
                   description="Start typing to search your library or the full catalog."
                 />
@@ -646,7 +647,7 @@ function SearchScreenContent() {
 
         {/* ── Shows: Search results ───────────────────────────── */}
         {showCatalogPanel && (
-          <View className="mt-4 px-5">
+          <View className="mt-4 px-6">
             <SectionLine
               label="Results"
               count={
@@ -672,23 +673,11 @@ function SearchScreenContent() {
                       }}
                       accessibilityRole="button"
                       accessibilityState={{ selected: isActive }}
-                      className="rounded-full px-3 py-1.5"
-                      style={(state) => [
-                        {
-                          backgroundColor: isActive
-                            ? accent.rgba(400, 0.16)
-                            : "rgba(255,255,255,0.06)",
-                          borderColor: isActive
-                            ? accent.rgba(400, 0.55)
-                            : "rgba(255,255,255,0.09)",
-                          borderWidth: StyleSheet.hairlineWidth,
-                        },
-                        Platform.OS === "web" &&
-                        (state as any).hovered &&
-                        !isActive
-                          ? { backgroundColor: "rgba(255,255,255,0.1)" }
-                          : null,
-                      ]}
+                      className={`min-h-[42px] justify-center rounded-full border px-3 py-2 active:opacity-75 web:transition-colors ${
+                        isActive
+                          ? "border-brand-400/50 bg-brand-500/15"
+                          : "border-dark-border bg-dark-card hover:bg-dark-hover"
+                      }`}
                     >
                       <Text
                         className="text-xs font-semibold"
@@ -715,6 +704,7 @@ function SearchScreenContent() {
 
             {catalogViewState.surface === "sign-in" ? (
               <EmptyState
+                icon="search-outline"
                 title="Sign in to search the catalog"
                 description="Create an account to search every TV series."
               />
@@ -745,6 +735,7 @@ function SearchScreenContent() {
               </View>
             ) : showCatalogEmptyState ? (
               <EmptyState
+                icon="search-outline"
                 title="No catalog results"
                 description="Try a different search term."
               />
@@ -756,9 +747,10 @@ function SearchScreenContent() {
 
         {/* ── Vibe search ────────────────────────────────────── */}
         {mode === "vibe" && (
-          <View className="mt-4 px-5">
+          <View className="mt-4 px-6">
             {!isAuthenticated ? (
               <EmptyState
+                icon="search-outline"
                 title="Sign in to search by vibe"
                 description="Describe a mood or premise and we'll find shows that match."
               />
@@ -793,7 +785,7 @@ function SearchScreenContent() {
                       <Ionicons
                         name="arrow-forward"
                         size={14}
-                        color="#5A6070"
+                        color="#8993A6"
                         accessible={false}
                         accessibilityElementsHidden
                         aria-hidden={true}
@@ -835,7 +827,7 @@ function SearchScreenContent() {
                   <Ionicons
                     name="chevron-forward"
                     size={16}
-                    color="#5A6070"
+                    color="#8993A6"
                     accessible={false}
                     accessibilityElementsHidden
                     aria-hidden={true}
@@ -893,6 +885,7 @@ function SearchScreenContent() {
                   </View>
                 ) : vibeResultsQuery === debouncedQuery && !isSearchingVibe ? (
                   <EmptyState
+                    icon="search-outline"
                     title="No matches for that vibe"
                     description="Try describing it differently — mood, plot, or era all work."
                   />

@@ -133,7 +133,7 @@ function ScopeAction({
       className={
         isDesktopWeb
           ? "flex-row items-center gap-3 rounded-2xl border border-dark-border bg-dark-card px-3.5 py-3 hover:bg-dark-hover active:bg-dark-hover web:transition-colors"
-          : "flex-row items-center gap-2.5 rounded-2xl border border-dark-border bg-dark-card px-3 py-2.5 hover:bg-dark-hover active:bg-dark-hover web:transition-colors"
+          : "flex-row items-center gap-2 rounded-2xl border border-dark-border bg-dark-card px-2.5 py-2.5 hover:bg-dark-hover active:bg-dark-hover web:transition-colors"
       }
       // Phones split the row 50/50; the desktop column is wide enough that
       // stretched cards look empty, so they hug their content instead.
@@ -149,7 +149,7 @@ function ScopeAction({
       >
         <Ionicons
           name={icon}
-          size={isDesktopWeb ? 17 : 15}
+          size={18}
           color={accent}
           accessible={false}
           accessibilityElementsHidden
@@ -164,26 +164,18 @@ function ScopeAction({
               ? "text-[14px] font-bold text-text-primary"
               : "text-[13px] font-bold text-text-primary"
           }
-          numberOfLines={1}
         >
           {title}
         </Text>
-        <Text
-          className={
-            isDesktopWeb
-              ? "mt-0.5 text-[12px] text-text-tertiary"
-              : "text-[11px] text-text-tertiary"
-          }
-          numberOfLines={1}
-        >
-          {subtitle}
-        </Text>
+        {isDesktopWeb ? (
+          <Text className="mt-0.5 text-[13px] text-text-secondary">{subtitle}</Text>
+        ) : null}
       </View>
       {isDesktopWeb ? (
         <Ionicons
           name="chevron-forward"
           size={14}
-          color="#5A6070"
+          color="#8993A6"
           accessible={false}
           accessibilityElementsHidden
           aria-hidden={true}
@@ -230,8 +222,8 @@ export function SearchCommandCenter({
     <View style={styles.container}>
       <Text
         accessibilityRole="header"
-        className="text-[28px] font-black leading-[32px] text-text-primary"
-        style={{ letterSpacing: 0 }}
+        className="text-[28px] font-extrabold leading-[34px] text-text-primary"
+        style={{ letterSpacing: -0.7 }}
       >
         Search
       </Text>
@@ -263,12 +255,13 @@ export function SearchCommandCenter({
         )}
         <TextInput
           ref={inputRef}
+          selectionColor={scopeAccent}
           value={query}
           onChangeText={onQueryChange}
           onFocus={onFocus}
           onBlur={onBlur}
           placeholder={copy.placeholder}
-          placeholderTextColor="#6D7484"
+          placeholderTextColor="#8993A6"
           accessibilityLabel={copy.accessibilityLabel}
           className="ml-2.5 flex-1 py-3 text-[16px] text-text-primary"
           // The frame's accent border is the focus treatment; without this the
@@ -315,7 +308,7 @@ export function SearchCommandCenter({
               accessibilityRole="button"
               accessibilityLabel="Clear search"
               {...(Platform.OS === "web" ? { title: "Clear search" } : null)}
-              className="h-8 w-8 items-center justify-center rounded-lg bg-white/10 hover:bg-white/20 active:opacity-70 web:transition-colors"
+              className="h-9 w-9 items-center justify-center rounded-full bg-white/10 hover:bg-white/20 active:opacity-70 web:transition-colors"
             >
               <Ionicons
                 name="close"
@@ -376,6 +369,7 @@ const styles = StyleSheet.create({
   },
   scopeActionFill: {
     flex: 1,
+    minHeight: 56,
   },
   scopeRow: {
     flexDirection: "row",
@@ -392,9 +386,9 @@ const styles = StyleSheet.create({
   },
   searchField: {
     backgroundColor: "rgba(255,255,255,0.055)",
-    borderRadius: 8,
-    borderWidth: StyleSheet.hairlineWidth,
-    minHeight: 48,
+    borderRadius: 16,
+    borderWidth: 1,
+    minHeight: 52,
   },
   trailingControls: {
     alignItems: "center",

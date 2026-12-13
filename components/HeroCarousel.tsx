@@ -679,7 +679,7 @@ function ActiveContent({
           now,
           carouselPosition,
         )}
-        className="text-[34px] font-black leading-[37px] text-white"
+        className="text-[34px] font-extrabold leading-[38px] tracking-tight text-white"
         numberOfLines={3}
       >
         {slide.title}
@@ -833,7 +833,7 @@ const styles = StyleSheet.create({
   primaryCta: {
     alignItems: "center",
     backgroundColor: "#F1F3F7",
-    borderRadius: 8,
+    borderRadius: 14,
     flexDirection: "row",
     justifyContent: "center",
     height: HERO_CTA_TOUCH_TARGET,
@@ -846,7 +846,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     backgroundColor: "rgba(255,255,255,0.12)",
     borderColor: "rgba(255,255,255,0.18)",
-    borderRadius: 8,
+    borderRadius: 14,
     borderWidth: 1,
     flexDirection: "row",
     height: HERO_CTA_TOUCH_TARGET,
@@ -878,7 +878,7 @@ const styles = StyleSheet.create({
   },
   fallbackBadge: {
     alignItems: "center",
-    borderRadius: 8,
+    borderRadius: 14,
     height: 44,
     justifyContent: "center",
     width: 44,

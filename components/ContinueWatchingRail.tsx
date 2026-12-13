@@ -442,7 +442,7 @@ export const ContinueWatchingRail = memo(function ContinueWatchingRail({
 
   if (items.length === 0) {
     return (
-      <View className="mt-8">
+      <View className="mt-4">
         <HomeSectionHeader
           index={index}
           kicker="Resume"
@@ -516,7 +516,7 @@ export const ContinueWatchingRail = memo(function ContinueWatchingRail({
 
   if (activeItems.length === 0) {
     return (
-      <View className="mt-8">
+      <View className="mt-4">
         <HomeSectionHeader
           index={index}
           kicker="Resume"
@@ -566,7 +566,7 @@ export const ContinueWatchingRail = memo(function ContinueWatchingRail({
   }
 
   return (
-    <View className="mt-8">
+    <View className="mt-4">
       <HomeSectionHeader
         index={index}
         kicker="Resume"
@@ -676,10 +676,10 @@ export const ContinueWatchingCard = memo(function ContinueWatchingCard({
             colors={[
               "rgba(13,15,20,0.34)",
               "rgba(13,15,20,0.02)",
-              "rgba(13,15,20,0.42)",
-              "rgba(13,15,20,0.92)",
+              "rgba(5,8,14,0.60)",
+              "rgba(5,8,14,0.98)",
             ]}
-            locations={[0, 0.3, 0.62, 1]}
+            locations={[0, 0.26, 0.59, 1]}
             style={[StyleSheet.absoluteFill, styles.pointerNone]}
           />
 
@@ -689,7 +689,7 @@ export const ContinueWatchingCard = memo(function ContinueWatchingCard({
               style={styles.epBadge}
             >
               <Text
-                className="text-[10px] font-bold text-white/85"
+                className="text-[11px] font-bold text-white"
                 style={{ letterSpacing: 0.2 }}
               >
                 {epLabel}
@@ -714,19 +714,19 @@ export const ContinueWatchingCard = memo(function ContinueWatchingCard({
             ]}
           >
             <Text
-              className="text-[11px] font-semibold text-white/60 uppercase"
+              className="text-[12px] font-bold text-white/90 uppercase"
               style={{ letterSpacing: 1 }}
               numberOfLines={1}
             >
               {item.show.title}
             </Text>
             <Text
-              className="text-[16px] font-black text-white mt-1"
+              className="text-[20px] font-extrabold tracking-tight text-white mt-0.5"
               numberOfLines={1}
             >
               {episodeTitle}
             </Text>
-            <Text className="text-[12px] font-semibold text-white/60 mt-0.5" numberOfLines={1}>
+            <Text className="text-[13px] font-medium text-white/85 mt-0.5" numberOfLines={1}>
               {metaLine}
             </Text>
           </View>
@@ -792,7 +792,7 @@ const styles = StyleSheet.create({
   rail: {
     gap: CARD_GAP,
     paddingHorizontal: 24,
-    paddingTop: 14,
+    paddingTop: 6,
   },
   cardWrap: {
     position: "relative",
@@ -842,7 +842,7 @@ const styles = StyleSheet.create({
   progressTrack: {
     backgroundColor: "rgba(255,255,255,0.22)",
     bottom: 0,
-    height: 3,
+    height: 4,
     left: 0,
     position: "absolute",
     right: 0,

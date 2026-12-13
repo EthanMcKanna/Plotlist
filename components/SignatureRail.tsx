@@ -563,7 +563,7 @@ function PosterFallback({
       </Text>
       {metaLine ? (
         <Text
-          className="mt-1 text-[10px] font-semibold leading-[13px] text-white/60"
+          className="mt-1 text-[12px] font-medium leading-4 text-white/80"
           numberOfLines={2}
         >
           {metaLine}
@@ -612,7 +612,7 @@ const styles = StyleSheet.create({
   featureCard: {
     backgroundColor: "#161A22",
     borderColor: "rgba(255,255,255,0.08)",
-    borderRadius: 8,
+    borderRadius: 16,
     borderWidth: 1,
     height: FEATURE_CARD_HEIGHT,
     overflow: "hidden",
@@ -625,7 +625,7 @@ const styles = StyleSheet.create({
   featureContent: {
     bottom: 0,
     left: 0,
-    padding: 10,
+    padding: 14,
     position: "absolute",
     right: 0,
   },
@@ -654,7 +654,7 @@ const styles = StyleSheet.create({
   posterFrame: {
     backgroundColor: "#161A22",
     borderColor: "rgba(255,255,255,0.06)",
-    borderRadius: 8,
+    borderRadius: 12,
     borderWidth: 1,
     height: POSTER_HEIGHT,
     overflow: "hidden",

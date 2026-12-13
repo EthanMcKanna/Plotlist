@@ -237,11 +237,10 @@ export function GenreExplorer() {
   );
 
   return (
-    <View className="mt-7">
+    <View className="mt-5">
       <HomeSectionHeader
         kicker="Explore"
         title="Explore by category"
-        subtitle="Moods, genres, and rabbit holes from across the catalog"
         accent={group.accent}
         actionLabel="All"
         actionHref="/explore"
@@ -321,13 +320,13 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     gap: 6,
     marginRight: 8,
-    minHeight: 36,
+    minHeight: 42,
     paddingHorizontal: 12,
     paddingVertical: 7,
   },
   pillRow: {
     paddingHorizontal: 24,
-    paddingTop: 14,
+    paddingTop: 6,
   },
   pillScroller: {
     flexGrow: 0,

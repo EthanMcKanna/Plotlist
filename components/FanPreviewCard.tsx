@@ -86,7 +86,7 @@ export const FanPreviewCard = memo(function FanPreviewCard({
     onLongPress,
     accessibilityRole: "button" as const,
     accessibilityLabel,
-    style: [styles.card, { height, width }, style],
+    style: [styles.card, { minHeight: height, width }, style],
     className: "active:opacity-85 hover:opacity-90 web:transition-opacity",
   };
 
@@ -115,7 +115,7 @@ export const FanPreviewCard = memo(function FanPreviewCard({
       </View>
       <View style={styles.cardFooter}>
         <Text
-          className="text-[14px] font-extrabold leading-[18px] text-text-primary"
+          className="text-[15px] font-bold leading-[19px] text-text-primary"
           numberOfLines={2}
         >
           {title}
@@ -139,7 +139,7 @@ export const FanPreviewCard = memo(function FanPreviewCard({
             />
           </View>
         ) : meta ? (
-          <Text className="mt-1.5 text-[11px] font-semibold text-text-tertiary" numberOfLines={1}>
+          <Text className="mt-1 text-[12px] font-medium leading-4 text-text-secondary" numberOfLines={2}>
             {meta}
           </Text>
         ) : null}
@@ -186,7 +186,8 @@ const styles = StyleSheet.create({
   cardFooter: {
     flex: 1,
     justifyContent: "flex-end",
-    paddingBottom: 12,
+    paddingBottom: 14,
+    paddingTop: 8,
     paddingHorizontal: 12,
   },
   cornerBadge: {
@@ -204,12 +205,13 @@ const styles = StyleSheet.create({
   },
   fanArea: {
     alignItems: "center",
-    height: 112,
+    height: 108,
     justifyContent: "flex-start",
     marginTop: 14,
   },
   fanFront: {
     top: 6,
+    boxShadow: "0 4px 12px rgba(0,0,0,0.35)",
   },
   fanPoster: {
     backgroundColor: "#1C2028",

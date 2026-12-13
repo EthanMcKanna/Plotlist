@@ -1013,6 +1013,8 @@ export function HomeSurface({
               radius={16}
               variant="tinted"
               accessibilityRole="button"
+              fallbackColor={accent.rgba(500, 0.09)}
+              borderColor={accent.rgba(400, 0.22)}
               accessibilityLabel="Ask Plotlist what to watch tonight"
               contentStyle={styles.askCardContent}
             >
@@ -1036,14 +1038,14 @@ export function HomeSurface({
                 <Text className="text-[15px] font-bold text-text-primary">
                   Ask Plotlist
                 </Text>
-                <Text className="mt-0.5 text-[12px] text-text-tertiary" numberOfLines={1}>
-                  Tell me what you're in the mood for
+                <Text className="mt-0.5 text-[13px] leading-[18px] text-text-secondary">
+                  Find a show for your mood
                 </Text>
               </View>
               <Ionicons
                 name="chevron-forward"
                 size={15}
-                color="#5A6070"
+                color={accent.ramp[400]}
                 accessible={false}
                 accessibilityElementsHidden
                 aria-hidden={true}

@@ -27,13 +27,13 @@ jest.mock("react-native-safe-area-context", () => ({
 import {
   HOME_TOP_BAR_HEIGHT,
   HOME_TOP_BAR_SCROLL_GUARD_HEIGHT,
-  HOME_TOP_BAR_TITLE_FADE_END,
-  HOME_TOP_BAR_TITLE_FADE_START,
+  HOME_TOP_BAR_TITLE_SCALE_END,
+  HOME_TOP_BAR_TITLE_SCALE_START,
   getHomeTopBarFirstName,
   getHomeTopBarGreetingLine,
   getHomeTopBarNotificationsAccessibilityLabel,
   getHomeTopBarNotificationsBadgeLabel,
-  getHomeTopBarTitleChromeState,
+  getHomeTopBarTitleScale,
   HomeTopBar,
 } from "../components/HomeTopBar";
 
@@ -92,8 +92,9 @@ describe("home top bar copy", () => {
 
     expect(screen.UNSAFE_getByProps({ testID: "home-topbar" })).toBeTruthy();
     expect(screen.UNSAFE_getByProps({ testID: "home-topbar-profile" })).toBeTruthy();
-    // Search moved to the tab bar; the header carries one quiet action.
+    // Search lives on the tab bar. Calendar remains reachable on quiet weeks.
     expect(screen.UNSAFE_queryByProps({ testID: "home-topbar-search" })).toBeNull();
+    expect(screen.getByLabelText("Open release calendar")).toBeTruthy();
     expect(screen.UNSAFE_getByProps({ testID: "home-topbar-notifications" })).toBeTruthy();
     const title = screen.UNSAFE_getByProps({ testID: "home-topbar-title" });
     expect(title.props.accessibilityElementsHidden).toBe(true);
@@ -113,6 +114,9 @@ describe("home top bar copy", () => {
     fireEvent.press(screen.getByTestId("home-topbar-notifications"));
     resetNavigationLock();
     fireEvent.press(screen.getByTestId("home-topbar-profile"));
+    resetNavigationLock();
+    fireEvent.press(screen.getByTestId("home-topbar-calendar"));
+    expect(router.push).toHaveBeenCalledWith("/calendar");
 
     expect(router.push).toHaveBeenCalledWith("/notifications");
     expect(router.push).toHaveBeenCalledWith("/profile");
@@ -127,6 +131,7 @@ describe("home top bar copy", () => {
 
     [
       "home-topbar-profile",
+      "home-topbar-calendar",
       "home-topbar-notifications",
     ].forEach((testID) => {
       const action = screen.UNSAFE_getByProps({ testID });
@@ -155,18 +160,10 @@ describe("home top bar copy", () => {
     ).toBeTruthy();
   });
 
-  it("keeps the wordmark quiet until the hero starts scrolling away", () => {
-    expect(getHomeTopBarTitleChromeState(0)).toEqual({
-      opacity: 0,
-      translateY: 3,
-    });
-    expect(getHomeTopBarTitleChromeState(HOME_TOP_BAR_TITLE_FADE_START)).toEqual({
-      opacity: 0,
-      translateY: 3,
-    });
-    expect(getHomeTopBarTitleChromeState(HOME_TOP_BAR_TITLE_FADE_END)).toEqual({
-      opacity: 1,
-      translateY: 0,
-    });
+  it("keeps the wordmark visible and gently scales it down while scrolling", () => {
+    expect(getHomeTopBarTitleScale(0)).toBe(1);
+    expect(getHomeTopBarTitleScale(HOME_TOP_BAR_TITLE_SCALE_START)).toBe(1);
+    expect(getHomeTopBarTitleScale(HOME_TOP_BAR_TITLE_SCALE_END)).toBeCloseTo(0.84);
+    expect(getHomeTopBarTitleScale(500)).toBeCloseTo(0.84);
   });
 });
