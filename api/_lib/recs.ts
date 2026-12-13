@@ -23,7 +23,6 @@ import {
 import { deferBackgroundWork } from "./background";
 import { db } from "./db";
 import { createId } from "./ids";
-import { embedText } from "./gemini";
 import { getVectorizeIndex } from "../../worker/vectorize";
 import { EMBEDDING_VERSION } from "../../lib/plotlist/embeddingDoc";
 import {
@@ -35,6 +34,8 @@ import {
 import {
   accumulateSignals,
   aggregateProfileFacets,
+  normalizeSemanticScores,
+  rankCandidates,
   tasteMatchPercent,
 } from "../../lib/plotlist/recsRanking";
 
@@ -58,6 +59,10 @@ export function vectorsAvailable() {
   return getVectorizeIndex() !== null;
 }
 
+function isValidVector(vector: number[] | undefined): vector is number[] {
+  return Array.isArray(vector) && vector.every(Number.isFinite) && vector.some((value) => value !== 0);
+}
+
 export async function fetchShowVectors(showIds: string[]): Promise<Map<string, number[]>> {
   const index = getVectorizeIndex();
   const result = new Map<string, number[]>();
@@ -71,12 +76,24 @@ export async function fetchShowVectors(showIds: string[]): Promise<Map<string, n
   const batches = await Promise.all(chunks.map((chunk) => index.getByIds(chunk)));
   for (const vectors of batches) {
     for (const vector of vectors ?? []) {
-      if (Array.isArray(vector?.values) && vector.values.length > 0) {
+      if (isValidVector(vector?.values)) {
         result.set(vector.id, vector.values);
       }
     }
   }
   return result;
+}
+
+// Interactive Ask can use the same recent profile as Home without building
+// a centroid or reading the entire watch history on each refinement.
+export async function getCachedTasteFacets(userId: string) {
+  const [profile] = await db.select({ facets: userTasteProfiles.topFacets })
+    .from(userTasteProfiles).where(and(
+      eq(userTasteProfiles.userId, userId),
+      eq(userTasteProfiles.embeddingVersion, EMBEDDING_VERSION),
+      gte(userTasteProfiles.updatedAt, Date.now() - PROFILE_CACHE_TTL_MS),
+    )).limit(1);
+  return new Map((profile?.facets ?? []).map(({ key, score }) => [key, score]));
 }
 
 export async function gatherSignals(userId: string) {
@@ -171,7 +188,7 @@ export async function getTasteProfile(
     cached[0].signalFingerprint === fingerprint &&
     cached[0].embeddingVersion === EMBEDDING_VERSION &&
     now - cached[0].updatedAt < PROFILE_CACHE_TTL_MS &&
-    cached[0].profileVector.length > 0
+    isValidVector(cached[0].profileVector)
   ) {
     return {
       userId,
@@ -257,9 +274,11 @@ export async function getTasteProfile(
   // The profile is already in hand; persisting it is a cache fill that
   // rides past the response.
   deferBackgroundWork(
-    cached[0]
-      ? db.update(userTasteProfiles).set(row).where(eq(userTasteProfiles.id, cached[0].id))
-      : db.insert(userTasteProfiles).values({ id: profileId, createdAt: now, ...row }),
+    db.insert(userTasteProfiles).values({ id: profileId, createdAt: now, ...row })
+      .onConflictDoUpdate({
+        target: userTasteProfiles.userId, set: row,
+        setWhere: sql`${userTasteProfiles.updatedAt} <= ${now}`,
+      }),
     "taste profile upsert",
   );
 
@@ -271,15 +290,19 @@ export async function queryVectorCandidates(
   options: { topK?: number; excludeIds?: Set<string> } = {},
 ): Promise<Array<{ showId: string; score: number }>> {
   const index = getVectorizeIndex();
-  if (!index || vector.length === 0) return [];
+  if (!index || !isValidVector(vector)) return [];
   const { matches } = await index.query(vector, {
-    topK: options.topK ?? 100,
+    topK: Math.min(100, options.topK ?? 100),
     returnMetadata: "none",
     returnValues: false,
   });
-  return (matches ?? [])
-    .filter((match) => !options.excludeIds?.has(match.id))
-    .map((match) => ({ showId: match.id, score: match.score }));
+  const best = new Map<string, number>();
+  for (const match of matches ?? []) {
+    if (!match.id || !Number.isFinite(match.score) || options.excludeIds?.has(match.id)) continue;
+    best.set(match.id, Math.max(best.get(match.id) ?? -Infinity, match.score));
+  }
+  return Array.from(best, ([showId, score]) => ({ showId, score }))
+    .sort((a, b) => b.score - a.score || a.showId.localeCompare(b.showId));
 }
 
 // ANN neighbors of an already-embedded show. Returns null (not []) when the
@@ -297,18 +320,6 @@ export async function getSimilarShowIdsByVector(
   return matches.filter((match) => match.showId !== showId).slice(0, topK);
 }
 
-// Free-text vibe search: embed the query (RETRIEVAL_QUERY side) and return
-// nearest shows. Requires GEMINI_API_KEY + the Vectorize binding.
-export async function searchShowIdsByVibe(
-  query: string,
-  topK = 30,
-): Promise<Array<{ showId: string; score: number }> | null> {
-  const index = getVectorizeIndex();
-  if (!index || !process.env.GEMINI_API_KEY) return null;
-  const vector = await embedText(query, { taskType: "RETRIEVAL_QUERY" });
-  return await queryVectorCandidates(vector, { topK });
-}
-
 // Percent-only variant for list surfaces (people discovery chips) — skips
 // the shared-show hydration and picks ranking that profile pages need.
 export async function computeTasteMatchPercent(viewerId: string, targetUserId: string) {
@@ -320,29 +331,39 @@ export async function computeTasteMatchPercent(viewerId: string, targetUserId: s
   return tasteMatchPercent(cosineSimilarity(viewerProfile.vector, targetProfile.vector));
 }
 
-// Same percent for many targets against one viewer. The viewer's profile is
-// built once and shared; the per-target builds run together. Targets whose
-// profile can't be built (no signals, no vectors) are simply absent.
+// Discovery needs only percentages. Read recent target vectors in one
+// statement, rebuilding a bounded number of misses. Profile detail still
+// validates the complete signal fingerprint on every request.
 export async function computeTasteMatchPercentsForViewer(
   viewerId: string,
   targetUserIds: string[],
+  maxBuilds = 3,
 ): Promise<Map<string, number>> {
   const percents = new Map<string, number>();
-  const targets = Array.from(new Set(targetUserIds)).filter((id) => id !== viewerId);
-  if (targets.length === 0) return percents;
-  const [viewerProfile, targetProfiles] = await Promise.all([
+  const targets = Array.from(new Set(targetUserIds)).filter((id) => id !== viewerId).slice(0, 80);
+  if (!targets.length || !vectorsAvailable()) return percents;
+  const [viewer, cached] = await Promise.all([
     getTasteProfile(viewerId),
-    Promise.all(targets.map((targetId) => getTasteProfile(targetId))),
+    db.select({ id: userTasteProfiles.userId, vector: userTasteProfiles.profileVector })
+      .from(userTasteProfiles).where(and(
+        inArray(userTasteProfiles.userId, targets),
+        eq(userTasteProfiles.embeddingVersion, EMBEDDING_VERSION),
+        gte(userTasteProfiles.updatedAt, Date.now() - PROFILE_CACHE_TTL_MS),
+      )),
   ]);
-  if (!viewerProfile) return percents;
-  targets.forEach((targetId, index) => {
-    const targetProfile = targetProfiles[index];
-    if (!targetProfile) return;
-    percents.set(
-      targetId,
-      tasteMatchPercent(cosineSimilarity(viewerProfile.vector, targetProfile.vector)),
-    );
-  });
+  if (!viewer) return percents;
+  const vectors = new Map(cached
+    .filter(({ vector }) => vector.length === viewer.vector.length && isValidVector(vector))
+    .map((item) => [item.id, item.vector]));
+  const missing = targets.filter((id) => !vectors.has(id)).slice(0, maxBuilds);
+  await Promise.all(missing.map(async (id) => {
+    const profile = await getTasteProfile(id).catch(() => null);
+    if (profile) vectors.set(id, profile.vector);
+  }));
+  for (const [id, vector] of vectors) {
+    if (vector.length !== viewer.vector.length) continue;
+    percents.set(id, tasteMatchPercent(cosineSimilarity(viewer.vector, vector)));
+  }
   return percents;
 }
 
@@ -350,12 +371,9 @@ export async function computeTasteMatchPercentsForViewer(
 // Returns the calibrated percent plus the two things that make it feel real:
 // WHY (shared facets + shared shows) and WHAT NOW (the target's loved shows
 // the viewer hasn't seen, ranked by the viewer's own taste vector).
-export async function computeTasteMatch(viewerId: string, targetUserId: string) {
-  const [viewerProfile, targetProfile] = await Promise.all([
-    getTasteProfile(viewerId),
-    getTasteProfile(targetUserId),
-  ]);
-  if (!viewerProfile || !targetProfile) return null;
+export async function computeTasteMatch(viewerId: string, targetProfile: TasteProfile) {
+  const viewerProfile = await getTasteProfile(viewerId);
+  if (!viewerProfile) return null;
 
   const percent = tasteMatchPercent(
     cosineSimilarity(viewerProfile.vector, targetProfile.vector),
@@ -386,10 +404,6 @@ export async function computeTasteMatch(viewerId: string, targetUserId: string) 
     )
     .map((seed) => seed.showId)
     .slice(0, 12);
-  const sharedShows = sharedSeedIds.length
-    ? await db.select().from(shows).where(inArray(shows.id, sharedSeedIds))
-    : [];
-
   // WHAT NOW: their strongest positives the viewer hasn't touched, ordered by
   // a blend of how much THEY love it and how close it sits to the VIEWER's
   // taste vector — "picks from their shelf, sorted for you".
@@ -400,34 +414,34 @@ export async function computeTasteMatch(viewerId: string, targetUserId: string) 
         !viewerProfile.negativeShowIds.includes(seed.showId),
     )
     .slice(0, 40);
-  let picksForViewer: Array<{ show: typeof shows.$inferSelect; theirWeight: number }> = [];
-  if (unseenSeeds.length > 0) {
-    const seedVectors = await fetchShowVectors(unseenSeeds.map((seed) => seed.showId));
-    const maxWeight = Math.max(...unseenSeeds.map((seed) => seed.weight), 1e-6);
-    const scored = unseenSeeds
-      .map((seed) => {
-        const vector = seedVectors.get(seed.showId);
-        const affinity = vector ? cosineSimilarity(viewerProfile.vector, vector) : 0;
-        return {
-          showId: seed.showId,
-          theirWeight: seed.weight,
-          blended: (seed.weight / maxWeight) * 0.45 + affinity * 0.55,
-        };
-      })
-      .sort((left, right) => right.blended - left.blended)
-      .slice(0, 10);
-    const pickRows = scored.length
-      ? await db.select().from(shows).where(inArray(shows.id, scored.map((pick) => pick.showId)))
-      : [];
-    const rowById = new Map(pickRows.map((row) => [row.id, row]));
-    picksForViewer = scored
-      .map((pick) => {
-        const show = rowById.get(pick.showId);
-        return show && show.posterUrl ? { show, theirWeight: pick.theirWeight } : null;
-      })
-      .filter((pick): pick is NonNullable<typeof pick> => pick !== null)
-      .slice(0, 8);
-  }
+  const ids = unseenSeeds.map((seed) => seed.showId);
+  const allIds = [...sharedSeedIds, ...ids];
+  const [rows, vectors] = await Promise.all([
+    allIds.length ? db.select().from(shows).where(inArray(shows.id, allIds)) : [],
+    fetchShowVectors(ids),
+  ]);
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const sharedShows = sharedSeedIds.flatMap((id) => byId.get(id) ?? []);
+  const weights = new Map(unseenSeeds.map((seed) => [seed.showId, seed.weight]));
+  const maxWeight = Math.max(...weights.values(), 1e-6);
+  // Raw cosines are tightly clustered. Normalize before mixing the two
+  // opinions or the partner's favorite order dominates every result.
+  const normalized = normalizeSemanticScores(ids.flatMap((id) => {
+    const vector = vectors.get(id);
+    return vector && byId.get(id)?.posterUrl
+      ? [{ showId: id, semanticScore: cosineSimilarity(viewerProfile.vector, vector) }] : [];
+  }));
+  const affinity = new Map(normalized.map((item) => [item.showId, item.semanticScore]));
+  const picksForViewer = rankCandidates(unseenSeeds.flatMap(({ showId, weight }) => {
+    const row = byId.get(showId);
+    if (!row?.posterUrl) return [];
+    return [{
+      showId, semanticScore: 0.62 * (affinity.get(showId) ?? 0.35) + 0.38 * weight / maxWeight,
+      year: row.year, voteCount: row.tmdbVoteCount, voteAverage: row.tmdbVoteAverage, genreIds: row.genreIds,
+    }];
+  }), { limit: 8, semanticWeight: 0.86, diversityStrength: 0.12 }).map(({ showId }) => ({
+    show: byId.get(showId)!, theirWeight: weights.get(showId)!,
+  }));
 
   return { percent, sharedFacets, sharedShows, picksForViewer };
 }

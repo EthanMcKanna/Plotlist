@@ -205,6 +205,7 @@ import {
 } from "./privacy";
 import {
   canViewProfileSection,
+  canViewTasteHistory,
   canViewPrivateProfileContent,
   PROFILE_VISIBILITY_VALUES,
   resolveProfileVisibility,
@@ -293,6 +294,19 @@ const unfollowArgs = z.object({
 
 const optionalLimitArgs = z.object({
   limit: z.number().int().positive().optional(),
+});
+
+const askConstraintsSchema = z.object({
+  semanticQuery: z.string().trim().min(1).max(500),
+  similarToShowId: z.string().min(1).max(128).optional(),
+  maxEpisodeMinutes: z.number().nullish(),
+  finishedOnly: z.boolean().optional(),
+  airingOnly: z.boolean().optional(),
+  yearMin: z.number().nullish(),
+  yearMax: z.number().nullish(),
+  excludeTerms: z.array(z.string().max(60)).max(12).optional(),
+  onMyServices: z.boolean().optional(),
+  moods: z.array(z.string().max(40)).max(8).optional(),
 });
 
 const homeRecommendationsArgs = optionalLimitArgs.extend({
@@ -4098,7 +4112,8 @@ async function getSimilarTasteUserPreviews(userId: string, limit: number) {
   const sharedWatchedShowIdsByUser = new Map<string, string[]>();
   const candidateRows: Array<typeof users.$inferSelect> = [];
   for (const { user: candidate, sharedWatchedShowIds } of candidatePool) {
-    if (excludedIds.has(candidate.id) || !candidate.username) continue;
+    if (excludedIds.has(candidate.id) || !candidate.username || candidate.isPrivate) continue;
+    if (!canViewTasteHistory(candidate.profileVisibility, { isOwnProfile: false, viewerFollowsProfile: false })) continue;
     candidateRows.push(candidate);
     sharedWatchedShowIdsByUser.set(candidate.id, sharedWatchedShowIds);
   }
@@ -7512,17 +7527,7 @@ export const mutationHandlers: Record<string, RpcHandler> = {
     const parsed = z
       .object({
         query: z.string().min(2).max(300),
-        constraints: z.object({
-          semanticQuery: z.string().min(2).max(500),
-          maxEpisodeMinutes: z.number().nullish(),
-          finishedOnly: z.boolean().optional(),
-          airingOnly: z.boolean().optional(),
-          yearMin: z.number().nullish(),
-          yearMax: z.number().nullish(),
-          excludeTerms: z.array(z.string().max(60)).max(12).optional(),
-          onMyServices: z.boolean().optional(),
-          moods: z.array(z.string().max(40)).max(8).optional(),
-        }),
+        constraints: askConstraintsSchema,
         title: z.string().max(100).optional(),
       })
       .parse(args ?? {});
@@ -8435,27 +8440,22 @@ export const actionHandlers: Record<string, RpcHandler> = {
   "embeddings:getSimilarTasteUsers": async ({ args, req }) => {
     const user = await requireAuthUser(req);
     const parsed = optionalLimitArgs.parse(args ?? {});
-    const previews = await getSimilarTasteUserPreviews(user.id, Math.min(parsed.limit ?? 10, 30));
-    // Attach a calibrated taste-match percent per person (recs v2). Capped so
-    // a long list can't trigger a pile of profile builds in one request;
-    // the viewer's own profile is built once for all of them. Failures
-    // leave the heuristic previews intact.
+    const limit = Math.min(parsed.limit ?? 10, 30);
+    const previews = await getSimilarTasteUserPreviews(user.id, Math.min(30, limit * 2));
     try {
-      const targets = previews.slice(0, 8) as any[];
-      const percents = await computeTasteMatchPercentsForViewer(
-        user.id,
-        targets
-          .map((preview) => preview?.user?._id ?? preview?.user?.id)
-          .filter((targetId): targetId is string => typeof targetId === "string"),
-      );
-      for (const preview of targets) {
-        const percent = percents.get(preview?.user?._id ?? preview?.user?.id);
-        if (percent !== undefined) preview.tasteMatchPercent = percent;
-      }
+      // Rank the shortlist before trimming. Compare all warm profiles in
+      // one read and bound cold builds independently of the requested size.
+      const percents = await computeTasteMatchPercentsForViewer(user.id, previews.map((p) => p.user._id));
+      return previews.map((preview) => {
+        const percent = percents.get(preview.user._id);
+        const score = Math.log1p(preview.sharedShowCount) * 0.65 +
+          Math.min(4, preview.sharedGenreCount) * 0.14 + ((percent ?? 50) - 50) / 50;
+        return { preview: { ...preview, tasteMatchPercent: percent }, score };
+      }).sort((a, b) => b.score - a.score).slice(0, limit).map((item) => item.preview);
     } catch (error) {
       console.warn("[recs] similar-taste percent enrichment failed", error);
+      return previews.slice(0, limit);
     }
-    return previews;
   },
   "embeddings:getListsFromSimilarTasteUsers": async ({ args, req }) => {
     const viewer = await getOptionalAuthUser(req);
@@ -8470,16 +8470,37 @@ export const actionHandlers: Record<string, RpcHandler> = {
       .where(eq(lists.isPublic, true))
       .orderBy(desc(lists.updatedAt))
       .limit(limit + 20);
-    const rows = (
-      await filterRowsByBlockedAuthors(viewer?.id ?? null, candidateRows, (row) => row.ownerId)
-    ).slice(0, limit);
+    const rows = await filterRowsByBlockedAuthors(viewer?.id ?? null, candidateRows, (row) => row.ownerId);
     const ownerIds = Array.from(new Set(rows.map((list) => list.ownerId)));
     const ownerRows = ownerIds.length
       ? await db.select().from(users).where(inArray(users.id, ownerIds))
       : [];
     const ownersById = new Map(ownerRows.map((owner) => [owner.id, toClientUser(owner)]));
+    // Blocked authors have already been removed. Resolve approval for all
+    // private accounts together, without a profile query per list.
+    const approved = viewer && ownerIds.length
+      ? await db.select({ id: follows.followeeId }).from(follows)
+          .where(and(eq(follows.followerId, viewer.id), inArray(follows.followeeId, ownerIds)))
+      : [];
+    const following = new Set(approved.map((row) => row.id));
+    const context = (id: string) => ({
+      isOwnProfile: viewer?.id === id,
+      viewerFollowsProfile: following.has(id),
+    });
+    const visibleOwners = new Set(ownerRows
+      .filter((owner) => canViewPrivateProfileContent(owner.isPrivate, context(owner.id)))
+      .map((owner) => owner.id));
+    const comparable = ownerRows.filter((owner) => visibleOwners.has(owner.id) &&
+      canViewTasteHistory(owner.profileVisibility, context(owner.id)));
+    const percents = viewer
+      ? await computeTasteMatchPercentsForViewer(viewer.id, comparable.map((owner) => owner.id), 0)
+          .catch(() => new Map<string, number>())
+      : new Map<string, number>();
+    const ranked = rows.filter((list) => visibleOwners.has(list.ownerId)).map((list, index) => ({
+      list, score: 1 / (1 + index / 10) + ((percents.get(list.ownerId) ?? 50) - 50) / 100,
+    })).sort((a, b) => b.score - a.score).slice(0, limit);
 
-    return rows.map((list) => {
+    return ranked.map(({ list }) => {
       const owner = ownersById.get(list.ownerId) ?? null;
       return {
         ...listToDoc(list),
@@ -8526,14 +8547,11 @@ export const actionHandlers: Record<string, RpcHandler> = {
 
     // Vector path first (recs v2): ANN neighbors blended with TMDB co-watch.
     // Falls through to the TMDB-recommendations path for un-embedded shows.
-    try {
-      const vectorSimilar = await getSimilarShowsV2(source, limit);
-      if (vectorSimilar && vectorSimilar.length >= Math.min(limit, 6)) {
-        return vectorSimilar;
-      }
-    } catch (error) {
+    const vectorSimilar = await getSimilarShowsV2(source, limit).catch((error) => {
       console.warn("[recs] similar-shows vector path failed; using fallback", error);
-    }
+      return null;
+    }) ?? [];
+    if (vectorSimilar.length >= limit) return vectorSimilar;
 
     const cachedRows = await db
       .select()
@@ -8553,7 +8571,8 @@ export const actionHandlers: Record<string, RpcHandler> = {
     let candidates: any[] = Array.isArray(cachedPayload?.recommendations?.results)
       ? cachedPayload.recommendations.results
       : [];
-    if (candidates.length === 0) {
+    if (Array.isArray(cachedPayload?.similar?.results)) candidates = [...candidates, ...cachedPayload.similar.results];
+    if (candidates.length === 0 && vectorSimilar.length < Math.min(6, limit)) {
       try {
         const fetched = await tmdb(`/tv/${source.externalId}/recommendations`);
         candidates = Array.isArray(fetched?.results) ? fetched.results : [];
@@ -8561,11 +8580,7 @@ export const actionHandlers: Record<string, RpcHandler> = {
         candidates = [];
       }
     }
-    if (candidates.length === 0 && Array.isArray(cachedPayload?.similar?.results)) {
-      candidates = cachedPayload.similar.results;
-    }
-
-    const seenExternalIds = new Set<string>([source.externalId]);
+    const seenExternalIds = new Set<string>([source.externalId, ...vectorSimilar.map((item) => item.externalId)]);
     const picks: any[] = [];
     for (const candidate of candidates) {
       const externalId = candidate?.id != null ? String(candidate.id) : "";
@@ -8574,13 +8589,9 @@ export const actionHandlers: Record<string, RpcHandler> = {
       }
       seenExternalIds.add(externalId);
       picks.push(candidate);
-      if (picks.length >= limit) {
-        break;
-      }
+      if (vectorSimilar.length + picks.length >= limit) break;
     }
-    if (picks.length === 0) {
-      return [];
-    }
+    if (picks.length === 0) return vectorSimilar;
 
     const localRows = await db
       .select()
@@ -8619,7 +8630,7 @@ export const actionHandlers: Record<string, RpcHandler> = {
       }
     }
 
-    return picks.map((candidate) => {
+    const supplements = picks.map((candidate) => {
       const local = localByExternalId.get(String(candidate.id));
       const genreIds: number[] = Array.isArray(candidate.genre_ids) ? candidate.genre_ids : [];
       const sharedGenres = sourceGenres
@@ -8641,6 +8652,7 @@ export const actionHandlers: Record<string, RpcHandler> = {
         show: showToDoc(local) ?? undefined,
       };
     });
+    return [...vectorSimilar, ...supplements];
   },
   "embeddings:getShowTasteSocialProof": async () => {
     return { matchingFriends: [], favoriteMatches: [], themeMatches: [] };
@@ -8649,7 +8661,11 @@ export const actionHandlers: Record<string, RpcHandler> = {
     const parsed = z.object({ userId: z.string().optional() }).parse(args ?? {});
     const viewer = await getOptionalAuthUser(req);
     const targetUserId = parsed.userId ?? viewer?.id;
-    if (!targetUserId) {
+    const visible = targetUserId ? await getVisibleProfileAudience(viewer?.id ?? null, targetUserId) : null;
+    if (!targetUserId || !visible || !canViewTasteHistory(visible.profileUser.profileVisibility, {
+      isOwnProfile: visible.audience.isSelf,
+      viewerFollowsProfile: visible.audience.viewerFollowsProfile,
+    })) {
       return { topGenres: [], favoriteShows: [], tasteSummary: null, tasteMatch: null };
     }
     try {
@@ -8680,6 +8696,7 @@ export const actionHandlers: Record<string, RpcHandler> = {
           })
           .optional(),
         refinement: z.string().max(40).optional(),
+        priorConstraints: askConstraintsSchema.optional(),
         sessionId: z.string().max(500).optional(),
         excludeShowIds: z.array(z.string()).max(24).optional(),
       })
@@ -8731,7 +8748,7 @@ export const actionHandlers: Record<string, RpcHandler> = {
   // Recs v2 surfaces: free-text semantic search and facet/category browsing.
   "embeddings:searchByVibe": async ({ args }) => {
     const parsed = z
-      .object({ query: z.string().min(2).max(300), limit: z.number().optional() })
+      .object({ query: z.string().trim().min(2).max(300), limit: z.number().int().positive().optional() })
       .parse(args ?? {});
     const limit = Math.min(parsed.limit ?? 20, 40);
     const results = await vibeSearchShows(parsed.query, limit);

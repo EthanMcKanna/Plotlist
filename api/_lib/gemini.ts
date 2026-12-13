@@ -21,6 +21,7 @@ type EmbedOptions = {
   model?: string;
   dimensions?: number;
   maxAttempts?: number;
+  interactive?: boolean;
 };
 
 function resolveApiKey(explicit?: string) {
@@ -41,39 +42,37 @@ async function sleep(ms: number) {
   await new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function callWithRetry(url: string, body: unknown, maxAttempts: number) {
-  let lastError: Error | null = null;
-  let rateLimited = false;
-  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+async function callWithRetry(url: string, body: unknown, maxAttempts: number, interactive: boolean) {
+  const payload = JSON.stringify(body);
+  for (let attempt = 1; ; attempt++) {
+    let response: Response | undefined;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), interactive ? 4500 : 30_000);
     try {
-      const response = await fetch(url, {
+      response = await fetch(url, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
+        body: payload,
+        signal: controller.signal,
       });
-      if (response.ok) {
-        return (await response.json()) as any;
-      }
-      const text = await response.text();
-      rateLimited = response.status === 429;
-      const retryable = rateLimited || response.status >= 500;
-      lastError = new Error(`Gemini embed failed (${response.status}): ${text.slice(0, 300)}`);
-      if (!retryable || attempt === maxAttempts) {
-        throw lastError;
-      }
+      if (response.ok) return await response.json() as any;
+      await response.body?.cancel();
     } catch (error) {
-      lastError = error instanceof Error ? error : new Error(String(error));
-      if (attempt === maxAttempts) {
-        throw lastError;
-      }
+      if (attempt >= maxAttempts || (interactive && controller.signal.aborted)) throw error;
+    } finally {
+      clearTimeout(timer);
     }
-    // Per-minute quota exhaustion needs a real cool-down, not a fast retry.
-    const backoff = rateLimited
+    const status = response?.status;
+    const quota = status === 429;
+    if (attempt >= maxAttempts || (status && status < 500 && status !== 408 && !quota) ||
+        (interactive && quota)) {
+      throw new Error(`Gemini embed failed (${status ?? "network"})`);
+    }
+    const backoff = interactive ? 150 : quota
       ? Math.min(20_000 * attempt, 120_000)
       : Math.min(1000 * 2 ** (attempt - 1), 15_000);
-    await sleep(backoff + Math.floor(Math.random() * 500));
+    await sleep(backoff + Math.floor(Math.random() * (interactive ? 100 : 500)));
   }
-  throw lastError ?? new Error("Gemini embed failed");
 }
 
 // Embeds up to GEMINI_EMBED_BATCH_LIMIT texts per API call and returns unit
@@ -96,11 +95,13 @@ export async function embedTexts(texts: string[], options: EmbedOptions): Promis
       requests: chunk.map((text) => ({
         model: `models/${model}`,
         content: { parts: [{ text }] },
-        taskType: options.taskType,
+        // Embedding 2 uses instructions in the input. Keep stored v2
+        // documents and calibrated facet texts byte-for-byte stable.
+        ...(model === "gemini-embedding-2" ? {} : { taskType: options.taskType }),
         outputDimensionality: dimensions,
       })),
     };
-    const result = await callWithRetry(url, payload, maxAttempts);
+    const result = await callWithRetry(url, payload, maxAttempts, options.interactive === true);
     const embeddings = Array.isArray(result?.embeddings) ? result.embeddings : [];
     if (embeddings.length !== chunk.length) {
       throw new Error(
@@ -108,9 +109,12 @@ export async function embedTexts(texts: string[], options: EmbedOptions): Promis
       );
     }
     for (const embedding of embeddings) {
-      const values = Array.isArray(embedding?.values) ? embedding.values.map(Number) : [];
+      const values: number[] = Array.isArray(embedding?.values) ? embedding.values : [];
       if (values.length !== dimensions) {
         throw new Error(`Gemini embed returned ${values.length} dims (expected ${dimensions})`);
+      }
+      if (!values.every(Number.isFinite) || !values.some((value) => value !== 0)) {
+        throw new Error("Gemini returned an invalid embedding");
       }
       vectors.push(normalizeVector(values));
     }
@@ -121,6 +125,16 @@ export async function embedTexts(texts: string[], options: EmbedOptions): Promis
 export async function embedText(text: string, options: EmbedOptions) {
   const [vector] = await embedTexts([text], options);
   return vector;
+}
+
+// Apply the search instruction only at query time. The stored v2 facet
+// vectors have their own calibration against the existing catalog.
+export function embedSearchQuery(query: string) {
+  const text = query.replace(/\s+/g, " ").trim();
+  if (!text) throw new Error("Empty embedding query");
+  return embedText(`task: search result | query: ${text}`, {
+    taskType: "RETRIEVAL_QUERY", interactive: true, maxAttempts: 2,
+  });
 }
 
 // ── Structured generation (Ask Plotlist) ────────────────────────────────────
@@ -163,36 +177,28 @@ export async function generateJson<T>(args: {
     },
   };
 
+  // Parsing and explanations are optional. Bound the total time spent on
+  // them, including retries, so a stalled response cannot strand the picks.
+  // Long-form catch-up generation explicitly supplies its own model.
+  const signal = AbortSignal.timeout(args.model ? 30_000 : 6_000);
+  const payload = JSON.stringify(body);
+  const request = (model: string) => fetch(
+    `${GEMINI_BASE_URL}/models/${model}:generateContent?key=${apiKey}`,
+    { method: "POST", headers: { "content-type": "application/json" }, body: payload, signal },
+  );
   let lastError: Error | null = null;
+  let model = args.model ?? GENERATION_MODEL;
   for (let attempt = 1; attempt <= 2; attempt += 1) {
-    let model = args.model ?? GENERATION_MODEL;
-    let response = await fetch(
-      `${GEMINI_BASE_URL}/models/${model}:generateContent?key=${apiKey}`,
-      {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
-      },
-    );
-    if (response.status === 404) {
+    let response = await request(model);
+    if (response.status === 404 && model !== GENERATION_FALLBACK_MODEL) {
+      await response.body?.cancel();
       model = GENERATION_FALLBACK_MODEL;
-      response = await fetch(
-        `${GEMINI_BASE_URL}/models/${model}:generateContent?key=${apiKey}`,
-        {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(body),
-        },
-      );
+      response = await request(model);
     }
     if (!response.ok) {
-      const text = await response.text();
-      lastError = new Error(
-        `Gemini generate failed (${response.status}): ${text.slice(0, 300)}`,
-      );
-      if (response.status === 429 || response.status >= 500) {
-        continue;
-      }
+      await response.body?.cancel();
+      lastError = new Error(`Gemini generate failed (${response.status})`);
+      if (response.status >= 500) continue;
       break;
     }
     const result = (await response.json()) as any;
@@ -206,8 +212,8 @@ export async function generateJson<T>(args: {
     );
     try {
       return JSON.parse(extractJsonText(result)) as T;
-    } catch (error) {
-      lastError = error instanceof Error ? error : new Error(String(error));
+    } catch {
+      lastError = new Error("Invalid structured response");
     }
   }
   throw new ApiError(

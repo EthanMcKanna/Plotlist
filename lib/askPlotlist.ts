@@ -13,6 +13,7 @@ export type AskConstraints = {
   onMyServices?: boolean;
   moods?: string[];
   semanticQuery: string;
+  similarToShowId?: string;
 };
 
 export type AskTimeChipId = "quick" | "full" | "binge";
@@ -135,7 +136,7 @@ export function mergeParsedConstraints(
         : base.semanticQuery,
     maxEpisodeMinutes: base.maxEpisodeMinutes ?? parsed.maxEpisodeMinutes ?? null,
     finishedOnly: base.finishedOnly || parsed.finishedOnly === true,
-    airingOnly: base.airingOnly || parsed.airingOnly === true,
+    airingOnly: !base.finishedOnly && !parsed.finishedOnly && (base.airingOnly || parsed.airingOnly === true),
     yearMin: base.yearMin ?? parsed.yearMin ?? null,
     yearMax: base.yearMax ?? parsed.yearMax ?? null,
     excludeTerms: [
@@ -143,9 +144,10 @@ export function mergeParsedConstraints(
       ...(parsed.excludeTerms ?? []).filter(
         (term) => typeof term === "string" && term.trim().length > 0,
       ),
-    ],
+    ].slice(0, 12).map((term) => term.trim().slice(0, 60)),
     onMyServices: base.onMyServices || parsed.onMyServices === true,
-    moods: [...new Set([...(base.moods ?? []), ...(parsed.moods ?? [])])],
+    moods: [...new Set([...(base.moods ?? []), ...(parsed.moods ?? [])])]
+      .filter((mood) => typeof mood === "string").slice(0, 8).map((mood) => mood.slice(0, 40)),
   };
 }
 
@@ -169,14 +171,15 @@ const RUNTIME_GRACE_MINUTES = 5;
 // Post-retrieval constraint filter. Unknown metadata PASSES every filter
 // except onMyServices, which requires a known provider match — "only my
 // services" is a promise to the user, not a preference.
-export function applyConstraintFilters(
-  candidates: AskCandidate[],
+export function applyConstraintFilters<T extends AskCandidate>(
+  candidates: T[],
   constraints: AskConstraints,
   userProviderKeys?: string[] | null,
-): AskCandidate[] {
+): T[] {
   const services = new Set(userProviderKeys ?? []);
+  const normalizeWords = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
   const excludeTerms = (constraints.excludeTerms ?? [])
-    .map((term) => term.trim().toLowerCase())
+    .map(normalizeWords)
     .filter(Boolean);
 
   return candidates.filter((candidate) => {
@@ -201,8 +204,8 @@ export function applyConstraintFilters(
       if (candidate.year > constraints.yearMax) return false;
     }
     if (excludeTerms.length > 0 && candidate.text) {
-      const haystack = candidate.text.toLowerCase();
-      if (excludeTerms.some((term) => haystack.includes(term))) return false;
+      const haystack = " " + normalizeWords(candidate.text) + " ";
+      if (excludeTerms.some((term) => haystack.includes(" " + term + " "))) return false;
     }
     if (constraints.onMyServices) {
       const keys = candidate.providerKeys ?? [];
@@ -229,17 +232,23 @@ export const REFINEMENT_CHIPS: Record<
   shorter: {
     label: "Shorter",
     text: "with shorter episodes",
-    adjust: (constraints) => ({ ...constraints, maxEpisodeMinutes: 35 }),
+    adjust: (constraints) => ({ ...constraints, maxEpisodeMinutes: Math.min(35, constraints.maxEpisodeMinutes ?? 35) }),
   },
   newer: {
     label: "Newer",
     text: "more recent shows",
-    adjust: (constraints, nowYear) => ({ ...constraints, yearMin: nowYear - 5 }),
+    adjust: (constraints, nowYear) => ({
+      ...constraints, yearMin: Math.max(constraints.yearMin ?? 0, nowYear - 5),
+      yearMax: (constraints.yearMax ?? nowYear) < nowYear - 5 ? null : constraints.yearMax,
+    }),
   },
   older: {
     label: "Older",
     text: "older shows, classics included",
-    adjust: (constraints, nowYear) => ({ ...constraints, yearMax: nowYear - 10 }),
+    adjust: (constraints, nowYear) => ({
+      ...constraints, yearMax: Math.min(constraints.yearMax ?? nowYear, nowYear - 10),
+      yearMin: (constraints.yearMin ?? 0) > nowYear - 10 ? null : constraints.yearMin,
+    }),
   },
   more_like_1: { label: "More like #1", text: "more shows like {firstPick}" },
 };
@@ -263,16 +272,16 @@ export function applyRefinement(
   options: { firstPickTitle?: string | null; nowYear?: number } = {},
 ): AskConstraints {
   const chip = REFINEMENT_CHIPS[refinementId];
-  if (!chip) return constraints;
+  if (!chip || !Object.hasOwn(REFINEMENT_CHIPS, refinementId)) return constraints;
   const nowYear = options.nowYear ?? new Date().getUTCFullYear();
   const text = chip.text.replace(
     "{firstPick}",
-    options.firstPickTitle?.trim() || "the first pick",
+    options.firstPickTitle?.trim().slice(0, 150) || "the first pick",
   );
   const adjusted = chip.adjust ? chip.adjust(constraints, nowYear) : constraints;
   return {
     ...adjusted,
-    semanticQuery: `${adjusted.semanticQuery}, ${text}`,
+    semanticQuery: `${adjusted.semanticQuery.slice(0, 498 - text.length)}, ${text}`.slice(0, 500),
   };
 }
 

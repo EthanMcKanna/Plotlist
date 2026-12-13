@@ -677,6 +677,7 @@ export default function AskPlotlistScreen() {
   const [saving, setSaving] = useState(false);
   const [remainingOverride, setRemainingOverride] = useState<number | null | undefined>(undefined);
   const busyRef = useRef(false);
+  const lastAsk = useRef<{ input: string; constraints?: AskConstraintsPayload; excluded: string[] } | null>(null);
   const scrollRef = useRef<ScrollView>(null);
   const inputRef = useRef<TextInput>(null);
   // Set when a fresh ask/search succeeds so the results block scrolls itself
@@ -716,11 +717,18 @@ export default function AskPlotlistScreen() {
         setLoading(true);
       }
       try {
+        const request = { text: text.trim() || undefined, chips: { time, mood, onMyServices } };
+        const input = JSON.stringify(request);
+        const prior = isRefinement && lastAsk.current?.input === input ? lastAsk.current : null;
+        // Current picks come first so "More like #1" always refers to
+        // the card on screen. Retain exclusions across successive rounds.
+        const excluded = [...new Set([...(args.excludeShowIds ?? []), ...(prior?.excluded ?? [])])].slice(0, 24);
         const response = (await askPlotlist({
-          text: text.trim() || undefined,
-          chips: { time, mood, onMyServices },
-          ...args,
+          ...request, ...args,
+          excludeShowIds: excluded,
+          priorConstraints: prior?.constraints,
         })) as AskResult;
+        lastAsk.current = { input, constraints: response.constraints, excluded };
         setResult(response);
         setSavedList(null);
         setRemainingOverride(response.remaining);
@@ -799,7 +807,7 @@ export default function AskPlotlistScreen() {
     setSaving(true);
     try {
       const saved = (await createFromVibe({
-        query: result.displayQuery ?? text.trim() ?? "My vibe",
+        query: (result.displayQuery || text.trim() || "My vibe").slice(0, 300),
         constraints: result.constraints,
       })) as { listId: string; added: number; title: string };
       setSavedList({ listId: saved.listId, title: saved.title });

@@ -21,17 +21,18 @@ TMDB ingest (existing minute cron)
       ▼
 show_embedding_state (D1)         ← doc hash decides staleness
       │  stale rows drained by EMBEDDING_REFRESH_CRON (worker)
-      │  bulk backfill by scripts/embed-catalog.mjs (local, resumable)
+      │  bulk backfill by scripts/embed-catalog.ts (local, resumable)
       ▼
 embedding doc (lib/plotlist/embeddingDoc.ts)
-      │  gemini-embedding-2, taskType RETRIEVAL_DOCUMENT,
+      │  gemini-embedding-2, versioned document text,
       │  outputDimensionality 1536, L2-normalized client-side
       ▼
 Vectorize index `plotlist-shows-v2` (1536 dims, cosine)   ← the ONLY vector store
       +
 show_facets (D1)                  ← top facets per show, from facet_defs taxonomy
       ▼
-api/_lib/recs.ts                  ← profiles, ranking, rails, similar, vibe search
+api/_lib/recs.ts                  ← profiles and candidate retrieval
+api/_lib/discovery.ts             ← shared retrieval for Ask, vibes and saved lists
 ```
 
 ### Why this shape
@@ -41,15 +42,16 @@ api/_lib/recs.ts                  ← profiles, ranking, rails, similar, vibe se
   also eat gigabytes of the 10 GB cap. Vectorize is on the paid plan already,
   does real ANN, and `getByIds` returns raw values when we need to do local
   math (centroids, attribution).
-- **One vector per show**: document embeddings compared doc↔doc for
-  similarity and query↔doc (RETRIEVAL_QUERY) for search/profile text. The old
-  two-column design (similarity + retrieval) doubled cost for no measurable
-  gain.
+- **One vector per show** serves similarity and search. Live queries use
+  `task: search result | query: {text}`, following
+  [Google's Embedding 2 guidance](https://ai.google.dev/gemini-api/docs/embeddings).
+  Document and facet inputs retain their versioned text. Changing those
+  inputs requires a version bump, re-embedding and facet recalibration.
 - **1536 dims**: Vectorize's max; MRL truncation from 3072→1536 loses ~1% on
   retrieval benchmarks. Vectors are re-normalized after truncation (Gemini
   only pre-normalizes the full 3072).
 - **Facets as first-class data**: a curated 119-entry taxonomy across 8 groups
-  (`lib/plotlist/facets.ts`) is embedded once (RETRIEVAL_QUERY side) and every
+  (`lib/plotlist/facets.ts`) is embedded once and every
   show gets its top facets stored in D1. This gives deterministic, indexable
   category browsing and human-readable reasons ("Cozy Crime") without
   running vector math at request time. Per-facet z-score calibration stats
@@ -150,37 +152,51 @@ freshness and query counts. Real-world quality still needs evaluation
 against held-out viewing or engagement data.
 
 ```sh
-npm test -- 'tests/(homeRecommendationQuality|recsHomeRails|recsRanking|rpcPerformance)'
+npm test -- 'tests/(homeRecommendationQuality|recsHomeRails|recsRanking|rpcPerformance|embeddingDiscovery|embeddingRefresh|geminiEmbeddings)'
 ```
 
 ## Request-time surfaces
 
-- `embeddings:getSimilarShows` — hybrid: ANN neighbors of the show's vector
-  (Vectorize `queryById`) blended with TMDB's co-watch recommendations;
-  agreement between the two ranks first. Falls back to TMDB-only when the
-  show isn't embedded yet. Non-local picks are still batch-ingested so cards
-  navigate instantly.
-- `embeddings:getPersonalizedRecommendations` / `getHomeRecommendationRails`
-  — profile-driven as above; anonymous users get the quality/trending path.
-- `embeddings:getSmartLists` — facet-driven browse rows from `show_facets`.
-- `shows:searchByVibe` — embeds free text (RETRIEVAL_QUERY) and returns ANN
-  matches; powers "shows about grief but funny".
-- `embeddings:getProfileTasteExperience` — real top genres/facets/summary
-  from the profile.
+- **Home** ranks the vector neighborhood once and retrieves the viewer's
+  strongest categories in parallel. If the viewer has exhausted the
+  neighborhood, the combined response interleaves unseen category picks
+  before deduplicating the remaining rails.
+- **Similar Shows** combines relative vector scores, shared categories
+  and cached TMDB co-watch signals. A partial result keeps its vector
+  matches and fills empty slots with distinct recommendations.
+- **Vibe search, Ask and saved vibes** share a candidate pool of up to 80
+  vector neighbors, 12 indexed text hits and 20 explicit category matches.
+  Apply constraints before calibrating scores. Exact titles and category
+  matches can surface even without a vector. Only personal Ask uses recent
+  profile facets as a tiebreaker and excludes watched shows. An active
+  refinement can reuse the previous constraints and mix in the selected
+  show's vector. Saved lists reuse their stored query vector, exclude
+  removals before ranking and skip retrieval at capacity.
+- **Memory** loads up to 500 shows from the viewer's own history, giving
+  priority to the requested dates. Date-only searches stay in D1. Descriptive
+  searches compare exact vectors and recover missing embeddings through
+  the title, original title, overview and genres.
+- **Blend** compares every eligible match against each partner's own
+  similarity distribution. The weaker match has the most influence.
+  Ask and Blend validate model explanations against the eligible IDs,
+  cap their effect on rank and fill missing picks deterministically.
+- **Profile and social discovery** enforce visibility before comparing
+  profiles. Discovery reads recent cached vectors in one batch and limits
+  cold builds. Opening a profile validates its full signal fingerprint.
 
 ## Freshness
 
-- `markShowsEmbeddingStale` runs inside the ingest upsert path: recompute the
-  doc hash from the fresh row; if changed (or row missing) upsert a stale
-  `show_embedding_state` row.
-- `EMBEDDING_REFRESH_CRON` (worker, every 5 min) drains up to 40 stale rows:
-  enrich → doc → embed (one `batchEmbedContents` call) → Vectorize upsert →
-  facet assign (cosine vs `facet_defs` vectors in-process) → state update.
-- TMDB 404s / repeated failures park rows in `status='failed'` with backoff.
+The ingest loop calls `markStaleEmbeddingsFromIngest` to nominate new and
+changed shows. Every five minutes the refresh job enriches stale rows,
+checks the document hashes, embeds changed documents and upserts the
+vectors. D1 commits each show's category replacements and completion
+marker together. A TMDB 404 parks the row. Transient enrichment failures
+leave it queued and preserve the last successful document. Missing or
+incompatible facet calibration stops the batch before paid embedding.
 
 ## Operational notes
 
-- Backfill: `node scripts/embed-catalog.mjs --wave 1` (resumable; checkpoints
+- Backfill: `npx tsx scripts/embed-catalog.ts --wave 1` (resumable; checkpoints
   in `scratch/embed-catalog.sqlite`; `--dry-run` prints token/cost estimates;
   hard `--max-spend-usd` guard).
 - Worker secret: `GEMINI_API_KEY` (wrangler secret). Local dev: `.dev.vars`.

@@ -28,6 +28,7 @@ export type MemoryTimeWindow = {
 
 export type ParsedMemoryQuery = {
   semanticQuery: string;
+  timeOnly?: boolean;
   window: MemoryTimeWindow | null;
 };
 
@@ -220,13 +221,16 @@ export function parseMemoryQuery(
     }
   }
 
-  const semanticQuery = cleanupSemanticQuery(stripped) || text;
-  return { semanticQuery, window };
+  const content = cleanupSemanticQuery(stripped);
+  const timeOnly = Boolean(window && /^(?:what|what did|shows?|which shows?)?[?.!\s]*$/i.test(content));
+  return { semanticQuery: content || text, window, timeOnly };
 }
 
 export type MemoryCandidate = {
   showId: string;
-  semanticScore: number;
+  semanticScore?: number;
+  coverage?: number;
+  exact?: boolean;
   lastWatchedAt: number | null;
   // Most recent watch timestamp inside the (grace-padded) window, when known.
   inWindowWatchedAt?: number | null;
@@ -239,24 +243,24 @@ export function rankMemoryCandidates(
   window: MemoryTimeWindow | null,
   limit = MEMORY_RESULT_LIMIT,
 ): RankedMemoryCandidate[] {
-  const normalized = normalizeSemanticScores(
-    candidates.map((candidate) => ({ ...candidate })),
-  );
-  return normalized
+  const scores = new Map(normalizeSemanticScores(candidates.flatMap(({ showId, semanticScore }) =>
+    semanticScore == null ? [] : [{ showId, semanticScore }],
+  )).map((item) => [item.showId, item.semanticScore]));
+  return candidates
     .map((candidate) => {
-      const inWindow =
-        window !== null &&
-        typeof candidate.inWindowWatchedAt === "number" &&
-        candidate.inWindowWatchedAt !== null;
-      return {
-        ...candidate,
-        finalScore: candidate.semanticScore + (inWindow ? IN_WINDOW_BOOST : 0),
-      };
+      const when = candidate.inWindowWatchedAt;
+      const timeBoost = window && when != null
+        ? IN_WINDOW_BOOST * (when >= window.startMs && when < window.endMs ? 1 : 0.45)
+        : 0;
+      const semanticScore = scores.get(candidate.showId);
+      const coverage = candidate.coverage ?? 0;
+      const score = semanticScore === undefined ? 0.25 + coverage * 0.46 : semanticScore + coverage * 0.24;
+      return { ...candidate, finalScore: score + timeBoost + (candidate.exact ? 1.5 : 0) };
     })
     .sort(
       (left, right) =>
         right.finalScore - left.finalScore ||
-        (right.lastWatchedAt ?? 0) - (left.lastWatchedAt ?? 0) ||
+        (right.inWindowWatchedAt ?? right.lastWatchedAt ?? 0) - (left.inWindowWatchedAt ?? left.lastWatchedAt ?? 0) ||
         left.showId.localeCompare(right.showId),
     )
     .slice(0, limit);

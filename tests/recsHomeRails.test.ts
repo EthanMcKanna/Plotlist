@@ -122,6 +122,31 @@ describeSqlite("getHomeRecommendationRailsV2", () => {
     expect(new Set(facetIds).size).toBe(facetIds.length);
   });
 
+  it("fills sparse neighbor results with unseen profile facets using the same reads", async () => {
+    const profile = await getTasteProfile("viewer");
+    await flush();
+    calls = { query: 0, getByIds: 0 };
+    initVectorizeIndex({
+      async query() {
+        calls.query++;
+        return { matches: ["show_000", "show_011"].map((id) => ({ id, score: 0.64 })) };
+      },
+      async getByIds() { calls.getByIds++; return []; },
+      async upsert() {},
+      async deleteByIds() {},
+    });
+    const sections = await getHomeRecommendationsV2("viewer", 12, 8);
+    expect(calls).toEqual({ query: 1, getByIds: 0 });
+    expect(sections?.forYou).toHaveLength(12);
+    expect(sections?.forYou?.[0]._id).toBe("show_011");
+    const ids = [
+      ...sections!.forYou!.map((item) => item._id),
+      ...sections!.rails!.flatMap((rail) => (rail.items as { _id: string }[]).map((item) => item._id)),
+    ];
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids.some((id) => profile!.seenShowIds.has(id))).toBe(false);
+  });
+
   it("returns only facet rails, still deduped against the For You picks", async () => {
     const limit = 8;
     const rails = await getHomeRecommendationRailsV2("viewer", limit);

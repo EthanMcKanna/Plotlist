@@ -14,7 +14,6 @@ import {
   buildBlendExplainPrompt,
   intersectProviderKeys,
   MAX_BLEND_PICKS,
-  MIN_BLEND_PICKS,
   scoreBlendCandidates,
   type BlendExplainCandidate,
   type BlendPairCandidate,
@@ -24,6 +23,8 @@ import {
   mapGenreIdsToNames,
   normalizeVector,
 } from "../../lib/plotlist/embeddingUtils";
+import { explainedPicks } from "../../lib/plotlist/discoveryRanking";
+import { canViewTasteHistory } from "../../lib/profilePrivacy";
 import { facetByKey } from "../../lib/plotlist/facets";
 import {
   normalizeSemanticScores,
@@ -34,7 +35,7 @@ import {
   loadDetailsByShowId,
   loadShowsByIds,
   loadWatchStatusByShow,
-} from "./ask-plotlist";
+} from "./discovery";
 import { hmacSha256, safeEqual } from "./crypto";
 import { getServerEnv } from "./env";
 import { ApiError } from "./errors";
@@ -43,6 +44,7 @@ import { userHasPro } from "./pro";
 import { getProfileAudience, getUserById } from "./privacy";
 import { consumeQuota, enforceRateLimit, peekQuota, rateLimitKey } from "./rate-limit";
 import {
+  getFacetsForShows,
   getTasteProfile,
   queryVectorCandidates,
   fetchShowVectors,
@@ -94,10 +96,6 @@ export const BLEND_FREE_SESSIONS_PER_MONTH = 2;
 const BLEND_QUOTA_WINDOW_MS = 31 * 24 * 60 * 60 * 1000;
 
 const RETRIEVAL_TOP_K = 100;
-// Candidates that get per-person fairness scoring (2 Vectorize getByIds
-// calls each way); deeper candidates score by centroid alone.
-const FAIRNESS_WINDOW = 60;
-const DETAILS_LOAD_LIMIT = 40;
 const RANK_LIMIT = 12;
 const EXPLAIN_CANDIDATE_LIMIT = 10;
 const ANCHOR_TITLE_LIMIT = 6;
@@ -222,7 +220,9 @@ export async function getBlend(viewer: UserRow, input: BlendInput): Promise<Blen
   }
   // Blocked either way or private-without-follow stays undetectable.
   const audience = await getProfileAudience(viewer.id, target);
-  if (!audience.canViewContent) {
+  if (!audience.canViewContent || !canViewTasteHistory(target.profileVisibility, {
+    isOwnProfile: audience.isSelf, viewerFollowsProfile: audience.viewerFollowsProfile,
+  })) {
     throw new ApiError(404, "user_not_found", "User not found");
   }
   if (!vectorsAvailable()) {
@@ -331,10 +331,14 @@ export async function getBlend(viewer: UserRow, input: BlendInput): Promise<Blen
     return !watchedBeyondWatchlist(match.showId);
   });
 
-  // Fairness: score the top window by each person's own affinity so a pick
-  // that thrills one and bores the other sinks.
-  const fairnessIds = surviving.slice(0, FAIRNESS_WINDOW).map((match) => match.showId);
-  const showVectors = await fetchShowVectors(fairnessIds);
+  // Score every eligible show for both people. The old cutoff compared
+  // exact scores at the head against approximate scores in the tail.
+  const ids = surviving.map((match) => match.showId);
+  const [showVectors, detailsByShowId, facets] = await Promise.all([
+    fetchShowVectors(ids),
+    loadDetailsByShowId(ids.map((id) => showsById.get(id)!)),
+    getFacetsForShows(ids),
+  ]);
   const pairCandidates: BlendPairCandidate[] = surviving.map((match) => {
     const vector = showVectors.get(match.showId);
     return {
@@ -348,10 +352,6 @@ export async function getBlend(viewer: UserRow, input: BlendInput): Promise<Blen
     scoreBlendCandidates(pairCandidates).map((entry) => [entry.showId, entry.semanticScore]),
   );
 
-  const detailRows = surviving
-    .slice(0, DETAILS_LOAD_LIMIT)
-    .map((match) => showsById.get(match.showId)!);
-  const detailsByShowId = await loadDetailsByShowId(detailRows);
   const sharedProviderSet = new Set(sharedProviders);
   const onSharedService = (showId: string) =>
     (detailsByShowId.get(showId)?.providerKeys ?? []).some((key) =>
@@ -369,6 +369,7 @@ export async function getBlend(viewer: UserRow, input: BlendInput): Promise<Blen
         popularity: row.tmdbPopularity,
         year: row.year,
         genreIds: row.genreIds,
+        facetKeys: facets.get(row.id)?.map((facet) => facet.key),
       };
     }),
   ).map((candidate) => {
@@ -404,10 +405,9 @@ export async function getBlend(viewer: UserRow, input: BlendInput): Promise<Blen
         onPartnerWatchlist: partnerStatusByShow.get(item.showId) === "watchlist",
       };
     });
-  const candidateIds = new Set(explainCandidates.map((candidate) => candidate.showId));
 
   let duoLine: string | null = null;
-  let orderedPicks: Array<{ showId: string; reason: string }> = [];
+  let reasons: unknown;
   if (explainCandidates.length > 0) {
     try {
       const { viewerAnchors, partnerAnchors } = await loadAnchorTitles(
@@ -431,29 +431,14 @@ export async function getBlend(viewer: UserRow, input: BlendInput): Promise<Blen
         typeof explained.duoLine === "string" && explained.duoLine.trim().length > 0
           ? explained.duoLine.trim().slice(0, 160)
           : null;
-      orderedPicks = (explained.picks ?? [])
-        .filter(
-          (pick) =>
-            candidateIds.has(pick.showId) &&
-            typeof pick.reason === "string" &&
-            pick.reason.trim().length > 0,
-        )
-        .slice(0, MAX_BLEND_PICKS);
+      reasons = explained.picks;
     } catch (error) {
       console.warn("[blend] explain failed; falling back to ranked picks", error);
     }
   }
-  if (orderedPicks.length < MIN_BLEND_PICKS) {
-    const already = new Set(orderedPicks.map((pick) => pick.showId));
-    for (const item of ranked) {
-      if (orderedPicks.length >= MAX_BLEND_PICKS) break;
-      if (already.has(item.showId)) continue;
-      orderedPicks.push({
-        showId: item.showId,
-        reason: `Squarely where your taste and ${partnerName}'s overlap`,
-      });
-    }
-  }
+  const orderedPicks = explainedPicks(ranked, reasons, MAX_BLEND_PICKS, (id) =>
+    onSharedService(id) ? "Available on a service you both have" : `A match for you and ${partnerName}`,
+  );
 
   const picks: BlendPick[] = orderedPicks.map((pick) => {
     const row = showsById.get(pick.showId)!;
