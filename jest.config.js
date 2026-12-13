@@ -6,6 +6,10 @@ process.env.TZ = "UTC";
 /** @type {import('jest').Config} */
 module.exports = {
   preset: "jest-expo/ios",
+  // Transform the ESM decoder used by the router on native and web.
+  transformIgnorePatterns: require("jest-expo/ios/jest-preset").transformIgnorePatterns.map(
+    (pattern) => pattern.replace("(?!(.pnpm|", "(?!(decode-uri-component|.pnpm|"),
+  ),
   roots: ["<rootDir>/tests"],
   setupFilesAfterEnv: ["<rootDir>/tests/setup.ts"],
   testMatch: ["**/*.test.ts", "**/*.test.tsx"],

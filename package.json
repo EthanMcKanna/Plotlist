@@ -4,7 +4,7 @@
   "license": "PolyForm-Noncommercial-1.0.0",
   "main": "index.ts",
   "scripts": {
-    "postinstall": "node scripts/patch-react-native-hermes-startup.mjs",
+    "postinstall": "node scripts/patch-react-native-hermes-startup.mjs && node scripts/adapt-expo-dependencies.mjs",
     "start": "expo start",
     "android": "expo run:android",
     "ios": "expo run:ios",
@@ -26,7 +26,7 @@
     "check:homepage": "npm run build && npm run audit:home-preview-bundle && npm run audit:homepage-freshness-summary && npm run audit:home-current-demand",
     "test": "TZ=UTC jest --runInBand",
     "test:watch": "TZ=UTC jest --watch",
-    "check": "npm run typecheck && npm run lint && npm run test",
+    "check": "npm run typecheck && npm run lint && node scripts/check-expo-dependencies.mjs && npm run test",
     "check:release": "npm run check && npm run audit:prod && npm run check:homepage",
     "smoke:prod": "node scripts/smoke-production.mjs"
   },
@@ -103,7 +103,14 @@
     },
     "ws@7": "7.5.15",
     "ws@8": "8.23.2",
-    "@xmldom/xmldom": "0.8.15"
+    "@xmldom/xmldom": "0.8.15",
+    "decode-uri-component": "0.5.1",
+    "tar": "8.1.8",
+    "image-size": "2.3.0",
+    "glob": "14.0.6",
+    "minimatch": "11.0.13",
+    "test-exclude": "7.0.2",
+    "chromium-edge-launcher": "2.0.1"
   },
   "devDependencies": {
     "@babel/plugin-transform-arrow-functions": "^7.24.0",
@@ -130,5 +137,8 @@
   "private": true,
   "allowScripts": {
     "@sentry/cli@2.55.0": true
+  },
+  "engines": {
+    "node": ">=22.13.0"
   }
 }
