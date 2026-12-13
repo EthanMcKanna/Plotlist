@@ -3241,7 +3241,9 @@ const homeCatalogCategoryPlan: Array<{ category: string; limit: number }> = [
   { category: "breakout_premieres", limit: homeCatalogDiscoveryListLimit },
   { category: "critics_choice", limit: homeCatalogDiscoveryListLimit },
   { category: "quick_picks", limit: homeCatalogDiscoveryListLimit },
-  { category: "airing_today", limit: 20 },
+  // A single TMDB page can be almost entirely long-running daily shows.
+  // Rank two pages on refresh, then keep the existing 20-card response.
+  { category: "airing_today", limit: homeCatalogDiscoveryListLimit },
   { category: "trending_day", limit: homeCatalogDiscoveryListLimit },
   { category: "trending_week", limit: homeCatalogDiscoveryListLimit },
   ...homeCatalogProviderCategories.map((category) => ({
@@ -3353,8 +3355,10 @@ async function getSearchDiscover(args: unknown) {
 async function getHomeCatalog() {
   const results = await loadCatalogLists(homeCatalogCategoryPlan);
   const byCategory = new Map(results.map((result) => [result.category, result] as const));
-  const items = (category: string) =>
-    projectHomeRailShows(byCategory.get(category)?.items ?? []);
+  const items = (category: string, limit?: number) => {
+    const rows = byCategory.get(category)?.items ?? [];
+    return projectHomeRailShows(limit === undefined ? rows : rows.slice(0, limit));
+  };
   const failedCategories = results
     .filter((result) => result.failed)
     .map((result) => result.category);
@@ -3367,7 +3371,7 @@ async function getHomeCatalog() {
     breakoutPremieres: items("breakout_premieres"),
     criticsChoice: items("critics_choice"),
     quickPicks: items("quick_picks"),
-    airingToday: items("airing_today"),
+    airingToday: items("airing_today", 20),
     trendingDay: items("trending_day"),
     trendingWeek: items("trending_week"),
     providers: Object.fromEntries(

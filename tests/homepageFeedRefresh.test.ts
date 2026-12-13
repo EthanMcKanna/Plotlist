@@ -85,6 +85,26 @@ describe("homepage feed refresh summary", () => {
     );
   });
 
+  it("checks returning shows against the actual season date on both discovery and provider shelves", () => {
+    const now = Date.parse("2026-12-13T12:00:00Z");
+    const audit = (releaseDate: string) => {
+      const shows = (prefix: string) => Array.from({ length: 24 }, (_, index) => ({
+        title: `${prefix} ${index}`, year: 2000, releaseDate, posterUrl: "poster.jpg",
+      }));
+      return buildHomepageFeedRefreshCronSummary({
+        risingNow: shows("Trending"),
+        quickPicks: shows("Short"),
+        providers: { max: shows("Provider") },
+      }, now).body.surfaceAudit!.composition.currentSignalCountBySection;
+    };
+    const returning = audit("2026-12-09");
+    const stale = audit("2024-12-09");
+    for (const key of ["heat", "curated:conversation", "curated:short", "quick", "room:max"]) {
+      expect(returning[key]).toBeGreaterThan(0);
+      expect(stale[key]).toBe(0);
+    }
+  });
+
   it("includes the cold-start personal shelf in the cron surface audit", () => {
     const refreshedAt = new Date("2026-05-30T12:00:00Z").getTime();
     const summary = buildHomepageFeedRefreshCronSummary({}, refreshedAt);

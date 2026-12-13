@@ -17,6 +17,7 @@ export type ProviderCatalogItem = {
   externalId?: string | null;
   title: string;
   year?: number | null;
+  releaseDate?: string | null;
   posterUrl?: string | null;
   backdropUrl?: string | null;
   overview?: string | null;
