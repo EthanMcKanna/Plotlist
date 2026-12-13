@@ -254,7 +254,7 @@ export function StatusSelector({
           buttonAnimStyle,
           {
             borderRadius: 16,
-            height: 52,
+            minHeight: 52,
           },
         ]}
       >
@@ -269,8 +269,9 @@ export function StatusSelector({
             alignItems: "center",
             flexDirection: "row",
             gap: 10,
-            height: 52,
+            minHeight: 52,
             paddingHorizontal: 16,
+            paddingVertical: 10,
           }}
         >
           <Ionicons
@@ -279,9 +280,8 @@ export function StatusSelector({
             color={hasStatus ? config!.color : "#9BA1B0"}
           />
           <Text
-            numberOfLines={1}
             style={{
-              fontSize: 15,
+              fontSize: 16,
               fontWeight: "600",
               color: hasStatus ? config!.color : "#F1F3F7",
               flex: 1,
@@ -292,7 +292,7 @@ export function StatusSelector({
           <Ionicons
             name="chevron-down"
             size={16}
-            color={hasStatus ? config!.color : "#5A6070"}
+            color={hasStatus ? config!.color : "#8993A6"}
           />
         </GlassSurface>
       </AnimatedPressable>
@@ -468,7 +468,7 @@ export function StatusSelector({
                                   fontSize: 13,
                                   color: isActive
                                     ? `${cfg.color}99`
-                                    : "#5A6070",
+                                    : "#8993A6",
                                   marginTop: 2,
                                 }}
                               >

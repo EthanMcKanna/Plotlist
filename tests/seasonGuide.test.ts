@@ -1,29 +1,17 @@
 import { describe, expect, it } from "@jest/globals";
 
 import {
-  INITIAL_VISIBLE_SEASONS,
+  episodePage,
   SEASON_DETAILS_RATE_LIMIT_ERROR,
-  getInitialVisibleSeasonCount,
-  getNextVisibleSeasonCount,
   getSeasonLoadErrorMessage,
-  getSeasonToggleLabel,
 } from "../lib/seasonGuide";
 
 describe("seasonGuide helpers", () => {
-  it("uses the initial visible season count", () => {
-    expect(getInitialVisibleSeasonCount(10)).toBe(INITIAL_VISIBLE_SEASONS);
-    expect(getInitialVisibleSeasonCount(2)).toBe(2);
-  });
-
-  it("reveals five more seasons at a time and caps at the total", () => {
-    expect(getNextVisibleSeasonCount(3, 48)).toBe(8);
-    expect(getNextVisibleSeasonCount(8, 48)).toBe(13);
-    expect(getNextVisibleSeasonCount(45, 48)).toBe(48);
-  });
-
-  it("switches the toggle label to show less when fully expanded", () => {
-    expect(getSeasonToggleLabel(3, 48)).toBe("Show 45 more seasons");
-    expect(getSeasonToggleLabel(48, 48)).toBe("Show less");
+  it("keeps very long seasons bounded and clamps pages after refresh", () => {
+    expect(episodePage(25, 1)).toEqual({ page: 1, pages: 3, start: 12, end: 24 });
+    expect(episodePage(25, 2).end).toBe(25);
+    expect(episodePage(12, 2)).toEqual({ page: 0, pages: 1, start: 0, end: 12 });
+    expect(episodePage(0, 0).end).toBe(0);
   });
 
   it("maps season rate limit errors to the friendly retry copy", () => {
