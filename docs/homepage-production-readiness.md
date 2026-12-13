@@ -11,9 +11,14 @@ Run the full homepage release gate before shipping:
 npm run check:release
 ```
 
-This command runs typecheck, lint, Jest, production dependency audit, web export,
+This command runs typecheck, lint, Jest, a full dependency audit, web export,
 the dev-preview bundle audit, the homepage freshness summary audit, and the live
-current-demand chart audit.
+current-demand chart audit. Use Node 22.19 or newer.
+
+After deployment, run `npm run smoke:prod` in the same checkout. It compares the
+live bundle on both web domains with the exported files, checks the composition
+of production Home, and exercises the public discovery and recommendation APIs.
+A cold Vibe request may require one paid embedding.
 
 ## Research Provenance
 
@@ -30,6 +35,24 @@ daily top-10 title is missing from active current-demand seeds.
 
 ## Freshness Evidence
 
+The [US daily TV chart](https://www.justwatch.com/us/streaming-charts?ct=daily&t=shows)
+checked on 2026-12-13 is recorded as `justwatch_us_daily_streaming_charts_dec13`.
+The ten titles span seven platforms and seven primary genres, including one
+documentary. Rank labels apply on the chart date. The evidence expires at the
+start of 2026-12-21 UTC.
+
+To refresh, update `lib/homeEditorialSnapshot.ts` in chart order. Match each TV
+series by title, year and TMDB ID. Verify its US provider and publisher link,
+choose a new dated source ID, then rerun the release gate. Keep historical
+fixtures dated so a returning series cannot inherit its earlier chart rank.
+
+The gate rejects stale charts, incomplete TV data, unsourced titles and
+insufficient coverage across platforms, primary genres or
+nonfiction/reality/news/talk lanes. It accepts rank changes among already
+verified titles.
+
+### July 2026 archive
+
 - Current-demand source: `https://www.justwatch.com/us/streaming-charts?ct=daily&t=shows`
 - Checked-in source id: `justwatch_us_daily_streaming_charts_jul2`
 - Checked at: `2026-07-02`
@@ -37,9 +60,9 @@ daily top-10 title is missing from active current-demand seeds.
 - Current coverage target: at least 10 active current-demand titles across at
   least 5 platforms and 5 primary genres, with nonfiction/reality/news/talk
   coverage.
-- Current checked-in coverage: 19 active current-demand titles across 10
+- Archived coverage: 19 active current-demand titles across 10
   platforms, 8 primary genres, and 2 nonfiction/reality/news/talk titles.
-- Current checked-in daily top 10: Widow's Bay, The Bear, I Will Find You,
+- Archived daily top 10: Widow's Bay, The Bear, I Will Find You,
   FROM, House of the Dragon, X-Men '97, Maximum Pleasure Guaranteed, Elle,
   Silo, and The Agency.
 - Known same-day tail-rank jitter: the same primary top 10 has also appeared
@@ -51,11 +74,7 @@ daily top-10 title is missing from active current-demand seeds.
   current-demand seed, so the live audit accepts that variant without a new
   snapshot.
 
-The release gate fails when the daily chart is stale, when the live JustWatch
-top-10 order drifts outside the checked-in accepted July 2 orders (or includes
-a title that is not an active source-backed current-demand seed), when source
-metadata is missing, or when editorial coverage gets too thin across active
-titles, platforms, primary genres, or nonfiction/reality/news/talk lanes.
+## Coverage thresholds
 
 The checked-in coverage minimums are the release floor. To ratchet the bar up
 for a launch candidate or production incident drill, set

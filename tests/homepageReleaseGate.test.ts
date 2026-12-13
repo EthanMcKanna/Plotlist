@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@jest/globals";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { snapshot } from "../lib/homeEditorialSnapshot";
 
 function getPackageScripts() {
   return JSON.parse(
@@ -43,10 +44,10 @@ describe("homepage release gate", () => {
 
     expect(scripts["audit:prod"]).toBe("npm audit --omit=dev");
     expect(scripts["check:release"]).toBe(
-      "npm run check && npm run audit:prod && npm run check:homepage",
+      "npm run check && npm audit --include=dev && npm run check:homepage",
     );
     expect(scripts["check:release"]).toContain("npm run check");
-    expect(scripts["check:release"]).toContain("npm run audit:prod");
+    expect(scripts["check:release"]).toContain("npm audit --include=dev");
     expect(scripts["check:release"]).toContain("npm run check:homepage");
   });
 
@@ -89,7 +90,9 @@ describe("homepage release gate", () => {
     expect(runbook).toContain("/search");
     expect(runbook).toContain("/calendar");
     expect(runbook).toContain("Phone number");
-    expect(runbook).toContain("justwatch_us_daily_streaming_charts_jul2");
+    expect(runbook).toContain(snapshot.sourceId);
+    expect(runbook).toContain(snapshot.checkedAt);
+    expect(runbook).toContain("npm run smoke:prod");
     expect(runbook).toContain("primary genres");
     expect(runbook).toContain("nonfiction/reality/news/talk lanes");
     expect(runbook).toContain("FROM,");
