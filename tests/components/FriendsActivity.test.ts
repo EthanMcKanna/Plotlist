@@ -75,10 +75,10 @@ describe("getFriendsActivityPeople", () => {
     );
 
     expect(people.map((item) => item.user._id)).toEqual([
+      "follows-you",
+      "mutual",
       "taste-show",
       "taste-genres",
-      "mutual",
-      "follows-you",
     ]);
   });
 

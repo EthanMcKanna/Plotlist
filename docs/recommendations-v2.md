@@ -108,28 +108,50 @@ Rules:
 
 ## Personalization
 
-`api/_lib/recs.ts` builds a **taste profile** per user:
+### Viewer history
 
-- Signals (weight): favorites from onboarding (+1.6), rating ≥ 8 (+1.5),
-  completed (+1.0), watching (+1.2), diary-logged (+0.6 each, capped),
-  planned (+0.35), rating ≤ 4 (−1.2), dropped (−0.8).
-- Recency decay: half-life 180 days on the signal timestamp.
-- Profile = L2-normalized weighted centroid of show vectors (Vectorize
-  `getByIds`) minus 0.35 × negative centroid.
-- Cached in `user_taste_profiles` keyed by signal fingerprint (fnv1a of the
-  sorted signal set + version) — recompute only when signals change.
+`lib/plotlist/tasteSignals.ts` groups evidence by show. Profile and onboarding
+favorites count once. A drop or an explicit series rating below 2.5 out of 5
+overrides passive viewing. Episode ratings form one confidence-weighted
+average when the series has no rating. Diary activity saturates at 0.45 per
+title. Dated evidence decays with a 180-day half-life and a 25% floor.
 
-**Candidate generation** = union of: Vectorize ANN top-100 on the profile
-vector, trending pool (existing home catalog lists), and facet rails from the
-user's top facets. **Ranking** blends: semantic score, Bayesian quality prior
-(vote_average shrunk toward 7.0 by vote_count), freshness, streaming-provider
-match (`users.streaming_providers`), popularity-tier mixing, seen/negative/
-blocked filtering, and greedy genre+facet diversity (MMR-style without
-needing candidate vectors).
+`api/_lib/recs.ts` combines up to 48 positive and 24 negative seeds. The
+negative centroid gains influence with repeated evidence, up to 0.35.
+Disliked themes also reduce facet affinity. The 24-hour D1 profile cache
+uses a fingerprint of the model, embedding version, favorites, statuses,
+ratings and recent diary aggregates. The existing vector index is unchanged.
 
-**Reasons** stay honest: per-seed attribution (cosine of rec vs the user's
-top positive seeds via one `getByIds` call) → "Because you watched X";
-facet matches → "Dark crime thriller".
+### Retrieval and ordering
+
+Home runs one nearest-neighbor query and fetches facet candidates in
+parallel. The ranker blends relative distance with percentile rank within
+the returned neighborhood. Ties share a percentile. It then weighs the
+viewer's strongest matching themes, vote averages shrunk toward 7.0, debut
+year and popularity. Each new pick penalizes similar genres and facets,
+especially those of the previous pick. Facet shelves exclude the entire
+personalized pool and claim titles only when they can render.
+
+When vectors are unavailable or the neighborhood is too small, the same
+history supplies positive and negative genre weights for live catalog and
+popular candidates. Both paths exclude seen shows. The Home client gives
+selected streaming services a small bonus and rotates nearby peers while
+keeping the leading matches stable.
+
+Trending combines recent distinct viewers per activity type with daily,
+weekly and rising lists. New uses premiere dates including returning
+seasons. Acclaimed prioritizes ratings with enough votes. Quick favors
+verified short runtimes and rejects known runtimes over 42 minutes.
+A catalog edit cannot reset a show's release date. A historical editorial
+chart can supply a "today" label only on its snapshot date.
+
+The focused regression suites cover taste separation, sparse histories,
+freshness and query counts. Real-world quality still needs evaluation
+against held-out viewing or engagement data.
+
+```sh
+npm test -- 'tests/(homeRecommendationQuality|recsHomeRails|recsRanking|rpcPerformance)'
+```
 
 ## Request-time surfaces
 

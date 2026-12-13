@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, jest } from "@jest/globals";
 import type { IncomingMessage } from "node:http";
 
 import { runWithBackgroundScope } from "../api/_lib/background";
+import { initVectorizeIndex } from "../worker/vectorize";
 import { initDb } from "../api/_lib/db";
 import { actionHandlers, queryHandlers } from "../api/_lib/rpc";
 import { getRpcEdgeCacheTtl, writeRpcEdgeCache } from "../api/_lib/edge-cache";
@@ -14,6 +15,7 @@ import {
 } from "./fixtures/sqliteD1";
 
 jest.mock("../api/_lib/request-auth", () => ({
+  getOptionalAuthUser: async () => ({ id: "viewer" }),
   requireAuthUser: async () => ({ id: "viewer", favoriteShowIds: [] }),
 }));
 
@@ -79,6 +81,10 @@ describeSqlite("RPC read budgets", () => {
 
   it("caches confirmed navigation ids on refresh and preserves new-show ingest data", async () => {
     addShow(8);
+    sqlite.prepare("insert into tmdb_details_cache values ('detail','tmdb','8',?,0,?)").run(
+      JSON.stringify({ episode_run_time: [24], seasons: [{ season_number: 2, air_date: "2026-12-12" }] }),
+      Date.now() + 60000,
+    );
     const args = { sections: [{ category: "trending_day", page: 1 }] };
     const apiKey = process.env.TMDB_API_KEY;
     process.env.TMDB_API_KEY = "test";
@@ -99,7 +105,7 @@ describeSqlite("RPC read budgets", () => {
       await Promise.all(writes);
       expect(result.trending_day).toHaveLength(2);
       const known = result.trending_day.find((row: any) => row.externalId === "8");
-      expect(known.showId).toBe("s8");
+      expect(known).toMatchObject({ showId: "s8", runtimeMinutes: 24, releaseDate: "2026-12-12", trendRank: 1 });
       expect(known.overview).toBeUndefined();
       const newShow = result.trending_day.find((row: any) => row.externalId === "9");
       expect(newShow.showId).toBeUndefined();
@@ -162,6 +168,77 @@ describeSqlite("RPC read budgets", () => {
     await expect(actionHandlers["shows:getExtendedDetails"]({ req, args })).resolves.toEqual(show.extendedDetails);
     await expect(queryHandlers["shows:get"]({ req, args: { showId: "absent" } })).resolves.toBeNull();
     expect(stats.statements).toBe(4);
+  });
+
+  it("reuses the vector history for a signed fallback and excludes seen aliases and future premieres", async () => {
+    for (let i = 1; i <= 5; i++) addShow(i);
+    const now = Date.now();
+    const year = new Date(now).getUTCFullYear();
+    sqlite.prepare("update shows set poster_url = 'p', year = ?, tmdb_popularity = 50").run(year);
+    sqlite.exec("update shows set genre_ids = '[35]' where id in ('s1','s3')");
+    sqlite.exec(`insert into users (id,username,favorite_show_ids,created_at)
+      values ('viewer','viewer','["s1"]',0)`);
+    sqlite.prepare("insert into watch_states values ('drop','viewer','s2','dropped',?)").run(now);
+    for (const name of ["rising_now", "breakout_premieres", "critics_choice", "trending_day"]) {
+      cacheList(name, 30);
+    }
+    const seenAndFuture = [1, 2, 5].map((id) => ({
+      externalSource: "tmdb", externalId: String(id), title: "Alias " + id, year, posterUrl: "p",
+      releaseDate: id === 5 ? new Date(now + 86400000).toISOString().slice(0, 10) : undefined,
+    }));
+    sqlite.prepare("update tmdb_list_cache set results = ?").run(JSON.stringify(seenAndFuture));
+    initVectorizeIndex({
+      async query() { return { matches: [] }; },
+      async getByIds() { return []; },
+      async upsert() {},
+      async deleteByIds() {},
+    });
+    try {
+      const result: any = await actionHandlers["embeddings:getPersonalizedRecommendations"]({
+        req, args: { limit: 10, limitPerRail: 8, utcOffsetMinutes: 0 },
+      });
+      expect(result.forYou.map((item: any) => item.show._id)).toEqual(["s3", "s4"]);
+      expect(result.rails).toEqual([]);
+      // Four signal reads, profile, seed facets, genres, popular pool and lists.
+      expect(stats.statements).toBe(9);
+    } finally {
+      initVectorizeIndex(null);
+    }
+  });
+
+  it("ranks independent recent viewers ahead of binges, old spikes and future activity", async () => {
+    for (let i = 1; i <= 5; i++) addShow(i);
+    const log = sqlite.prepare("insert into watch_logs (id,user_id,show_id,watched_at) values (?,?,?,?)");
+    const now = Date.now();
+    for (let i = 0; i < 50; i++) log.run(`b${i}`, "binger", "s1", now);
+    for (let i = 0; i < 4; i++) {
+      log.run(`r${i}`, `person${i}`, "s2", now);
+      log.run(`o${i}`, `person${i}`, "s3", now - 72 * 3_600_000);
+      log.run(`f${i}`, `person${i}`, "s4", now + 86_400_000);
+      sqlite.prepare("insert into watch_states values (?,?,'s5','dropped',?)").run(`d${i}`, `user${i}`, now);
+    }
+    const result: any = await queryHandlers["trending:shows"]({ req, args: { limit: 3 } });
+    expect(result[0].show._id).toBe("s2");
+    expect(result.find((item: any) => item.show._id === "s1").logCount).toBe(50);
+    expect(result.map((item: any) => item.show._id).sort()).toEqual(["s1", "s2", "s3"]);
+  });
+
+  it("preserves distinct shows and tomorrow's drops during a same-day season dump", async () => {
+    const today = "2026-12-13";
+    for (let i = 1; i <= 3; i++) {
+      addShow(i);
+      sqlite.prepare("insert into watch_states values (?,'viewer',?,?,0)")
+        .run(`w${i}`, `s${i}`, i === 2 ? "caught_up" : "watchlist");
+    }
+    const add = sqlite.prepare("insert into release_events values (?,?,?,?,1,?,'Title',0,0,0,0)");
+    for (let i = 1; i <= 20; i++) add.run(`e${i}`, "s1", today, Date.parse(today), i);
+    add.run("return", "s2", today, Date.parse(today), 1);
+    add.run("tomorrow", "s3", "2026-12-14", Date.parse("2026-12-14"), 1);
+    const result: any = await queryHandlers["releaseCalendar:getHomePreview"]({ req, args: { today } });
+    expect(result.totalTonight).toBe(21);
+    expect(result.tonightGroups[0].items[0].show._id).toBe("s2");
+    expect(result.tonightGroups[0].items[1].episodeNumber).toBe(1);
+    expect(result.upcomingGroups[1].items[0].show._id).toBe("s3");
   });
 
   it("only reads providers for airing shows, including stale tracked shows with no events in refresh", async () => {

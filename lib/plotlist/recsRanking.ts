@@ -16,6 +16,7 @@ export type ScoredCandidate = {
   year?: number | null;
   genreIds?: number[] | null;
   facetKeys?: string[];
+  facetAffinity?: number;
   coWatch?: boolean;
 };
 
@@ -58,7 +59,8 @@ export function signalWeightForWatchStatus(status: string): number {
 
 // reviews.rating is on a 0–5 scale.
 export function signalWeightForRating(rating: number): number {
-  if (rating >= 4) return 1.5;
+  if (rating >= 4.5) return 1.9;
+  if (rating >= 4) return 1.4;
   if (rating >= 3.5) return 0.8;
   if (rating >= 3) return 0.3;
   if (rating >= 2.5) return 0;
@@ -92,7 +94,8 @@ export function freshnessScore(year?: number | null, nowYear?: number) {
   const currentYear = nowYear ?? new Date().getUTCFullYear();
   if (!year) return 0.3;
   const age = currentYear - year;
-  if (age <= 0) return 1;
+  if (age < 0) return 0;
+  if (age === 0) return 1;
   if (age === 1) return 0.85;
   if (age <= 3) return 0.65;
   if (age <= 7) return 0.45;
@@ -104,105 +107,128 @@ function popularityScore(popularity?: number | null) {
   return Math.min(1, Math.log1p(Math.max(0, popularity ?? 0)) / Math.log1p(500));
 }
 
-function overlap<T>(left: Iterable<T> | null | undefined, right: Set<T>) {
-  let shared = 0;
-  for (const value of left ?? []) {
-    if (right.has(value)) shared += 1;
+// A faceted match is strongest when both the viewer and the candidate
+// express that interest. Bound secondary matches so a long tag list cannot win.
+export function facetAffinity(
+  facets: Array<{ key: string; score: number }>,
+  preferences: ReadonlyMap<string, number>,
+) {
+  let first = 0;
+  let second = 0;
+  for (const facet of facets) {
+    const match = (preferences.get(facet.key) ?? 0) * facet.score;
+    if (match > first) {
+      second = first;
+      first = match;
+    } else if (match > second) second = match;
   }
-  return shared;
+  return Math.min(1, first + second * 0.2);
 }
 
-// Vectorize returns approximate (compressed) similarity scores — a vector
-// queried against itself lands around 0.7, not 1.0 — so absolute thresholds
-// are meaningless while ordering is reliable. Rescale a candidate set's
-// scores onto [floor, ceil] so the ranking blend sees a consistent range.
+// Approximate vector distances are compressed. Blend each score's position
+// in this neighborhood with its relative distance. A single outlier cannot
+// flatten all the useful distinctions in the middle. Ties share a midrank.
 export function normalizeSemanticScores<T extends { semanticScore: number }>(
   candidates: T[],
   floor = 0.35,
   ceil = 0.95,
 ): T[] {
-  if (candidates.length === 0) return candidates;
-  let min = Infinity;
-  let max = -Infinity;
-  for (const candidate of candidates) {
-    min = Math.min(min, candidate.semanticScore);
-    max = Math.max(max, candidate.semanticScore);
+  if (!candidates.length) return candidates;
+  const values = candidates.map((item) => item.semanticScore).sort((a, b) => a - b);
+  const last = values.length - 1;
+  const span = values[last] - values[0];
+  const byScore = new Map<number, number>();
+  for (let start = 0; start <= last; ) {
+    let end = start;
+    while (end < last && values[end + 1] === values[start]) end++;
+    const position = span <= 1e-9 ? 0.5 :
+      0.6 * (start + end) / (2 * last) + 0.4 * (values[start] - values[0]) / span;
+    byScore.set(values[start], floor + position * (ceil - floor));
+    start = end + 1;
   }
-  const span = max - min;
   return candidates.map((candidate) => ({
     ...candidate,
-    semanticScore:
-      span <= 1e-9
-        ? (floor + ceil) / 2
-        : floor + ((candidate.semanticScore - min) / span) * (ceil - floor),
+    semanticScore: byScore.get(candidate.semanticScore)!,
   }));
 }
 
 export type RankOptions = {
   limit: number;
   excludeShowIds?: Set<string>;
-  // Greedy MMR-style diversity: each pick penalizes later candidates that
-  // share genres/facets with what's already selected.
   diversityStrength?: number;
   semanticWeight?: number;
   nowYear?: number;
 };
 
-// Blends semantic similarity with quality/freshness/popularity priors and a
-// co-watch agreement boost, then greedily diversifies. Works for both
-// profile-based For-You ranking and per-show similar lists.
+function similarity<T>(left: Set<T>, right: Set<T>) {
+  if (!left.size || !right.size) return 0;
+  let shared = 0;
+  for (const value of left) if (right.has(value)) shared++;
+  return shared / (left.size + right.size - shared);
+}
+
+// Score relevance once, then maintain maximum similarity to any pick and
+// discourage consecutive near-duplicates. A drama and a comedy already
+// somewhere in the list do not make every comedy-drama a duplicate.
 export function rankCandidates(
   candidates: ScoredCandidate[],
   options: RankOptions,
 ): RankedRecommendation[] {
-  const diversityStrength = options.diversityStrength ?? 0.16;
-  const semanticWeight = options.semanticWeight ?? 0.52;
-
-  const base = candidates
-    .filter((candidate) => !options.excludeShowIds?.has(candidate.showId))
-    .map((candidate) => {
-      const quality = qualityPrior(candidate.voteAverage, candidate.voteCount);
-      const fresh = freshnessScore(candidate.year, options.nowYear);
-      const pop = popularityScore(candidate.popularity);
-      const coWatchBoost = candidate.coWatch ? 0.08 : 0;
-      const finalScore =
-        candidate.semanticScore * semanticWeight +
-        quality * 0.24 +
-        fresh * 0.1 +
-        pop * 0.06 +
-        coWatchBoost;
-      const reasons: string[] = [];
-      if (candidate.semanticScore >= 0.7) reasons.push("taste");
-      if (quality >= 0.62) reasons.push("quality");
-      if (pop >= 0.7) reasons.push("heat");
-      if (fresh >= 0.85) reasons.push("fresh");
-      return { ...candidate, finalScore, reasons };
-    })
-    .sort((left, right) => right.finalScore - left.finalScore);
-
-  // Greedy diversity pass over the score-ordered pool.
+  const diversity = options.diversityStrength ?? 0.16;
+  const semanticWeight = options.semanticWeight ?? 0.58;
+  const nowYear = options.nowYear ?? new Date().getUTCFullYear();
+  const unique = new Map<string, ScoredCandidate>();
+  for (const candidate of candidates) {
+    if (options.excludeShowIds?.has(candidate.showId) || !Number.isFinite(candidate.semanticScore)) continue;
+    if ((unique.get(candidate.showId)?.semanticScore ?? -Infinity) < candidate.semanticScore) {
+      unique.set(candidate.showId, candidate);
+    }
+  }
+  const pool = Array.from(unique.values(), (candidate) => {
+    const quality = qualityPrior(candidate.voteAverage, candidate.voteCount);
+    const fresh = freshnessScore(candidate.year, nowYear);
+    const pop = popularityScore(candidate.popularity);
+    const affinity = candidate.facetAffinity;
+    const relevance = affinity === undefined
+      ? candidate.semanticScore
+      : 0.78 * candidate.semanticScore + 0.22 * affinity;
+    const prior = 0.64 * quality + 0.25 * fresh + 0.11 * pop;
+    const finalScore = semanticWeight * relevance + (1 - semanticWeight) * prior +
+      (candidate.coWatch ? 0.08 : 0);
+    const reasons: string[] = [];
+    if (relevance >= 0.7) reasons.push("taste");
+    if (quality >= 0.62) reasons.push("quality");
+    if (pop >= 0.7) reasons.push("heat");
+    if (fresh >= 0.85) reasons.push("fresh");
+    return {
+      item: { ...candidate, finalScore, reasons },
+      genres: new Set(candidate.genreIds),
+      facets: new Set(candidate.facetKeys),
+      maxSimilarity: 0,
+    };
+  });
   const picked: RankedRecommendation[] = [];
-  const pickedGenres = new Set<number>();
-  const pickedFacets = new Set<string>();
-  const pool = [...base];
-  while (picked.length < options.limit && pool.length > 0) {
-    let bestIndex = 0;
-    let bestScore = -Infinity;
-    for (let index = 0; index < pool.length; index += 1) {
-      const candidate = pool[index];
-      const genrePenalty = overlap(candidate.genreIds, pickedGenres) * 0.02;
-      const facetPenalty = overlap(candidate.facetKeys, pickedFacets) * 0.035;
-      const adjusted =
-        candidate.finalScore - (genrePenalty + facetPenalty) * (diversityStrength / 0.16);
-      if (adjusted > bestScore) {
-        bestScore = adjusted;
-        bestIndex = index;
+  let previous: (typeof pool)[number] | undefined;
+  while (picked.length < options.limit && pool.length) {
+    let best = 0;
+    let highest = -Infinity;
+    for (let index = 0; index < pool.length; index++) {
+      const entry = pool[index];
+      let near = 0;
+      if (previous && diversity) {
+        const genres = similarity(entry.genres, previous.genres);
+        const facets = similarity(entry.facets, previous.facets);
+        near = 0.35 * genres + 0.65 * facets;
+        entry.maxSimilarity = Math.max(near, entry.maxSimilarity);
+      }
+      const score = entry.item.finalScore - diversity * (0.65 * entry.maxSimilarity + 0.35 * near);
+      if (score > highest) {
+        best = index;
+        highest = score;
       }
     }
-    const [chosen] = pool.splice(bestIndex, 1);
-    picked.push(chosen);
-    (chosen.genreIds ?? []).forEach((genreId) => pickedGenres.add(genreId));
-    (chosen.facetKeys ?? []).forEach((facetKey) => pickedFacets.add(facetKey));
+    [previous] = pool.splice(best, 1);
+    picked.push(previous.item);
   }
   return picked;
 }
@@ -215,15 +241,18 @@ export function aggregateProfileFacets(
 ): Array<{ key: string; score: number }> {
   const totals = new Map<string, number>();
   for (const seed of seeds) {
-    if (seed.weight <= 0) continue;
+    // A dislike says less about every theme of the show than an explicit
+    // favorite does. Repeated dislikes can still suppress an entire theme.
+    const weight = seed.weight < 0 ? 0.5 * seed.weight : seed.weight;
     for (const facet of seed.facets) {
-      totals.set(facet.key, (totals.get(facet.key) ?? 0) + facet.score * seed.weight);
+      totals.set(facet.key, (totals.get(facet.key) ?? 0) + facet.score * weight);
     }
   }
   const max = Math.max(1e-6, ...totals.values());
   return Array.from(totals.entries())
+    .filter(([, score]) => score > 0)
     .map(([key, score]) => ({ key, score: Number((score / max).toFixed(4)) }))
-    .sort((left, right) => right.score - left.score)
+    .sort((left, right) => right.score - left.score || left.key.localeCompare(right.key))
     .slice(0, limit);
 }
 
@@ -308,6 +337,7 @@ export function dedupeRailItems<T extends { _id: string; rank?: number }>(
   items: readonly T[],
   used: Set<string>,
   limit: number,
+  minimum = 1,
 ): T[] {
   const kept: T[] = [];
   for (const item of items) {
@@ -315,6 +345,11 @@ export function dedupeRailItems<T extends { _id: string; rank?: number }>(
     if (used.has(item._id)) continue;
     used.add(item._id);
     kept.push({ ...item, rank: kept.length + 1 });
+  }
+  if (kept.length < minimum) {
+    // The rail will be hidden. Release its candidates to later rails.
+    for (const item of kept) used.delete(item._id);
+    return [];
   }
   return kept;
 }

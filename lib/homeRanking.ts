@@ -1,4 +1,5 @@
-import { hasExplicitCurrentHomeSignal } from "./homeCurrentSignal";
+import { getHomeSignalReleaseDistanceDays, hasExplicitCurrentHomeSignal } from "./homeCurrentSignal";
+import { qualityPrior } from "./plotlist/recsRanking";
 
 export type HomeRankableShow = {
   _id?: string | null;
@@ -16,6 +17,11 @@ export type HomeRankableShow = {
   tmdbVoteCount?: number | null;
   homeSignal?: string | null;
   updatedAt?: number | null;
+  releaseDate?: string | null;
+  runtimeMinutes?: number | null;
+  trendRank?: number;
+  momentum?: number;
+  personalRank?: number;
 };
 
 export type HomeReasonSignal = "quality" | "heat" | "fresh" | "taste";
@@ -25,7 +31,11 @@ export type HomeRankedShow<T extends HomeRankableShow> = T & {
   homeReasons: HomeReasonSignal[];
 };
 
+export type HomeLane = "discovery" | "personal" | "hero" | "heat" | "fresh" | "critics" | "quick" | "provider";
+
 export type HomeRankingOptions = {
+  lane?: HomeLane;
+  availableIds?: ReadonlySet<string>;
   /** Stop after this many picks, scoring against the entire pool. */
   limit?: number;
   now?: number;
@@ -36,8 +46,6 @@ export type HomeRankingOptions = {
   diversityStrength?: number;
   preferFresh?: boolean;
 };
-
-const RECENT_WINDOW_MS = 120 * 24 * 60 * 60 * 1000;
 
 export function getHomeShowKey(show: HomeRankableShow | null | undefined) {
   if (!show) return null;
@@ -60,52 +68,78 @@ function clamp01(value: number) {
   return Math.max(0, Math.min(1, value));
 }
 
-function qualityScore(show: HomeRankableShow) {
-  const average = show.tmdbVoteAverage ?? 0;
-  const count = show.tmdbVoteCount ?? 0;
-  if (average <= 0 || count <= 0) return 0.35;
-  const confidence = count / (count + 450);
-  const normalized = clamp01((average - 5.2) / 4.2);
-  return clamp01(normalized * confidence + 0.34 * (1 - confidence));
+function freshnessScore(show: HomeRankableShow, now: number, year: number) {
+  // A catalog write is not a release. Only air dates, current editorial
+  // context and (as a weak prior) the debut year contribute here.
+  const days = getHomeSignalReleaseDistanceDays(show, now);
+  if (days !== null) {
+    if (days > 45) return 0;
+    if (days > 0) return 0.94 * 0.5 ** (days / 55);
+    return 0.5 ** (-days / 75);
+  }
+  if (hasExplicitCurrentHomeSignal(show, { now })) return 0.95;
+  if (!show.year || show.year > year) return 0;
+  return 0.68 * 0.5 ** ((year - show.year) / 1.7);
 }
 
-function popularityScore(show: HomeRankableShow, maxPopularity: number) {
-  const popularity = Math.max(0, show.tmdbPopularity ?? 0);
-  if (popularity <= 0 || maxPopularity <= 0) return 0;
-  return clamp01(Math.log1p(popularity) / Math.log1p(maxPopularity));
-}
-
-function freshnessScore(show: HomeRankableShow, now: number) {
-  const updatedAt = show.updatedAt ?? null;
-  const currentYear = new Date(now).getUTCFullYear();
-  const updateFreshness =
-    typeof updatedAt === "number"
-      ? clamp01(1 - Math.max(0, now - updatedAt) / RECENT_WINDOW_MS)
-      : 0;
-  const year = show.year ?? 0;
-  const yearFreshness =
-    year >= currentYear
-      ? 0.86
-      : year === currentYear - 1
-        ? 0.62
-        : year === currentYear - 2
-          ? 0.3
-          : 0;
-  const editorialFreshness = hasExplicitCurrentHomeSignal(show, { now }) ? 1 : 0;
-  return Math.max(updateFreshness, yearFreshness, editorialFreshness);
-}
-
-function agePenalty(show: HomeRankableShow, now: number) {
-  if (!show.year) return 0;
-  const currentYear = new Date(now).getUTCFullYear();
-  return clamp01((currentYear - show.year - 8) / 18);
-}
-
-function tasteScore(show: HomeRankableShow, genreWeights: Record<string, number>) {
+function tasteScore(show: HomeRankableShow, weights: Record<string, number>) {
   const genres = show.genreIds ?? [];
-  if (genres.length === 0) return 0;
-  const raw = genres.reduce((sum, genreId) => sum + (genreWeights[String(genreId)] ?? 0), 0);
-  return clamp01(raw / Math.max(1, Math.sqrt(genres.length)));
+  const raw = genres.reduce((sum, id) => sum + (weights[id] ?? 0), 0);
+  return Math.max(-1, Math.min(1, raw / Math.sqrt(Math.max(1, genres.length))));
+}
+
+// A service match is a tie-breaker. Missing provider data is common, so it
+// must never push the strongest recommendations to the end of the shelf.
+function scoreShow(show: HomeRankableShow, options: HomeRankingOptions, now: number, year: number) {
+  const quality = qualityPrior(show.tmdbVoteAverage, show.tmdbVoteCount);
+  const pop = clamp01(Math.log1p(Math.max(0, show.tmdbPopularity ?? 0)) /
+    Math.log1p(Math.min(1000, Math.max(150, options.maxPopularity ?? 500))));
+  const fresh = freshnessScore(show, now, year);
+  const taste = options.genreWeights ? tasteScore(show, options.genreWeights) : 0;
+  const match = show.personalRank ? 1 / (1 + (show.personalRank - 1) / 8) : 0;
+  const heat = show.momentum ?? (show.trendRank ? 1 / (1 + (show.trendRank - 1) / 8) : 0);
+  const minutes = show.runtimeMinutes;
+  const short = minutes && minutes > 0 ? clamp01((48 - minutes) / 26) : 0.32;
+  const available = show.externalId != null && options.availableIds?.has(String(show.externalId));
+  const lane = options.lane ?? (options.preferFresh ? "provider" : "discovery");
+  let score: number;
+  switch (lane) {
+    case "personal":
+      // Use the ordinal position after server diversification, not the raw
+      // embedding similarity. Preserve a strong long-tail match.
+      score = match
+        ? 0.85 * match + 0.1 * quality + 0.05 * fresh
+        : 0.33 * taste + 0.34 * quality + 0.22 * fresh + 0.11 * pop;
+      if (available) score += 0.03;
+      break;
+    case "heat":
+      score = 0.49 * heat + 0.22 * pop + 0.18 * quality + 0.11 * fresh;
+      break;
+    case "fresh":
+      score = 0.58 * fresh + 0.29 * quality + 0.13 * pop;
+      break;
+    case "critics":
+      score = 0.84 * quality + 0.12 * fresh + 0.04 * pop;
+      break;
+    case "quick":
+      score = 0.36 * short + 0.39 * quality + 0.18 * fresh + 0.07 * pop;
+      break;
+    case "hero":
+      score = 0.27 * quality + 0.29 * fresh + 0.16 * pop +
+        0.19 * Math.max(match, heat) + (show.backdropUrl ? 0.09 : 0);
+      break;
+    case "provider":
+      score = 0.43 * quality + 0.35 * fresh + 0.22 * pop + 0.26 * taste;
+      break;
+    default:
+      score = 0.46 * quality + 0.26 * pop + 0.28 * fresh + 0.28 * taste;
+  }
+  const reasons: HomeReasonSignal[] = [];
+  if (quality >= 0.62) reasons.push("quality");
+  if (heat >= 0.5 || pop >= 0.72) reasons.push("heat");
+  if (fresh >= 0.65) reasons.push("fresh");
+  if (taste >= 0.35 || match) reasons.push("taste");
+  return { score, reasons };
 }
 
 function genreOverlap(leftGenres: Set<number>, rightGenres: number[]) {
@@ -117,30 +151,6 @@ function genreOverlap(leftGenres: Set<number>, rightGenres: number[]) {
   return shared / Math.max(leftGenres.size, rightGenres.length);
 }
 
-function scoreShow(show: HomeRankableShow, options: Required<Pick<HomeRankingOptions, "now">> & HomeRankingOptions) {
-  const genreWeights = options.genreWeights ?? {};
-  const maxPopularity = options.maxPopularity ?? Math.max(1, show.tmdbPopularity ?? 1);
-  const quality = qualityScore(show);
-  const popularity = popularityScore(show, maxPopularity);
-  const freshness = freshnessScore(show, options.now);
-  const taste = tasteScore(show, genreWeights);
-  const hasTaste = Object.keys(genreWeights).length > 0;
-  const freshPreference = options.preferFresh ? freshness * 0.14 - agePenalty(show, options.now) * 0.16 : 0;
-  const score =
-    quality * 0.34 +
-    popularity * 0.24 +
-    freshness * 0.18 +
-    (hasTaste ? taste * 0.24 : 0) +
-    freshPreference;
-  const reasons = [
-    quality >= 0.62 ? "quality" : null,
-    popularity >= 0.72 ? "heat" : null,
-    freshness >= 0.65 ? "fresh" : null,
-    taste >= 0.35 ? "taste" : null,
-  ].filter((reason): reason is HomeReasonSignal => Boolean(reason));
-  return { score, reasons };
-}
-
 export function rankHomeShows<T extends HomeRankableShow>(
   candidates: T[],
   options: HomeRankingOptions = {},
@@ -148,27 +158,22 @@ export function rankHomeShows<T extends HomeRankableShow>(
   const now = options.now ?? Date.now();
   const seenKeys = new Set(options.seenKeys ?? []);
   const seedKeys = new Set(options.seedKeys ?? []);
-  const maxPopularity =
-    options.maxPopularity ??
-    Math.max(
-      1,
-      candidates.reduce(
-        (max, show) => Math.max(max, show.tmdbPopularity ?? 0),
-        0,
-      ),
-    );
+  const year = new Date(now).getFullYear();
+  const externalKeys = new Set<string>();
   const unique = new Map<string, T>();
 
   candidates.forEach((show) => {
     if (!show.title || !show.posterUrl) return;
     const key = getHomeShowKey(show);
+    const external = show.externalId == null ? null : `${show.externalSource ?? "tmdb"}:${show.externalId}`;
     if (!key || seenKeys.has(key) || unique.has(key)) return;
+    if (external && (seenKeys.has(external) || externalKeys.has(external))) return;
+    if (external) externalKeys.add(external);
     unique.set(key, show);
   });
 
-  const scoringOptions = { ...options, now, maxPopularity };
   const scored = Array.from(unique.values()).map((show, order) => {
-    const { score, reasons } = scoreShow(show, scoringOptions);
+    const { score, reasons } = scoreShow(show, options, now, year);
     const key = getHomeShowKey(show);
     const seedBoost = key && seedKeys.has(key) ? 0.08 : 0;
     return {
@@ -197,13 +202,12 @@ export function rankHomeShows<T extends HomeRankableShow>(
       const candidate = remaining[index];
       // Only the latest pick can increase this candidate's maximum.
       // Comparing with the entire prefix again made a full ranking cubic.
-      if (lastPick && diversityStrength !== 0) {
-        candidate.maxOverlap = Math.max(
-          candidate.maxOverlap,
-          genreOverlap(candidate.genreSet, lastPick.genreList),
-        );
-      }
-      const diversifiedScore = candidate.score - candidate.maxOverlap * diversityStrength;
+      const near = lastPick && diversityStrength !== 0
+        ? genreOverlap(candidate.genreSet, lastPick.genreList)
+        : 0;
+      candidate.maxOverlap = Math.max(candidate.maxOverlap, near);
+      const diversifiedScore = candidate.score -
+        (candidate.maxOverlap * 0.8 + near * 0.2) * diversityStrength;
       // Exact ties fall back to original score order so removal order below
       // can never change the output.
       if (

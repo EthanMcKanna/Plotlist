@@ -10,6 +10,7 @@ import {
 } from "./homeRailIdentity";
 
 export type HomeFreshRailRankItem = {
+  releaseDate?: string | null;
   signal?: string | null;
   homeSignal?: string | null;
   homeScore?: number | null;
@@ -28,7 +29,7 @@ function getFreshRailReleaseScore(
   show: HomeFreshRailRankItem,
   now?: Date | string | number,
 ) {
-  if (!hasReleaseWindowHomeSignal(show)) return Number.NEGATIVE_INFINITY;
+  if (!hasReleaseWindowHomeSignal(show)) return 0;
   const distance = getHomeSignalReleaseDistanceDays(show, now);
   if (distance === null) {
     return hasExplicitCurrentHomeSignal(show, { now }) ? 54 : 0;
@@ -48,6 +49,7 @@ function getFreshRailReleaseScore(
   if (distance > 14 && distance <= 45) {
     return 76 - distance;
   }
+  if (distance >= -90 && distance < -21) return 30 + distance / 4;
   return -Math.abs(distance);
 }
 

@@ -7,13 +7,14 @@
 // Gemini key, or the show vectors are missing, callers fall back to the
 // legacy heuristic paths in rpc.ts. See docs/recommendations-v2.md.
 
-import { and, eq, gte, inArray } from "drizzle-orm";
+import { and, eq, gte, inArray, sql } from "drizzle-orm";
 
 import {
   facetDefs,
   reviews,
   showFacets,
   shows,
+  users,
   userTastePreferences,
   userTasteProfiles,
   watchLogs,
@@ -34,11 +35,10 @@ import {
 import {
   accumulateSignals,
   aggregateProfileFacets,
-  signalWeightForRating,
-  signalWeightForWatchStatus,
   tasteMatchPercent,
-  type TasteSignal,
 } from "../../lib/plotlist/recsRanking";
+
+import { buildTasteSignals } from "../../lib/plotlist/tasteSignals";
 
 const GET_BY_IDS_CHUNK = 20;
 const PROFILE_MAX_SEEDS = 48;
@@ -79,80 +79,43 @@ export async function fetchShowVectors(showIds: string[]): Promise<Map<string, n
   return result;
 }
 
-async function gatherSignals(userId: string) {
-  const logsSince = Date.now() - 365 * 24 * 60 * 60 * 1000;
-  // Only the columns the signals read — review text and log notes stay in
-  // D1. The narrower selects resolve through the same indexes as full rows,
-  // so row order (and with it signal accumulation order) is unchanged.
-  const [states, reviewRows, logs, prefs] = await Promise.all([
-    db
-      .select({
-        showId: watchStates.showId,
-        status: watchStates.status,
-        updatedAt: watchStates.updatedAt,
-      })
-      .from(watchStates)
-      .where(eq(watchStates.userId, userId)),
-    db
-      .select({ showId: reviews.showId, rating: reviews.rating, createdAt: reviews.createdAt })
-      .from(reviews)
-      .where(eq(reviews.authorId, userId)),
-    db
-      .select({ showId: watchLogs.showId, watchedAt: watchLogs.watchedAt })
-      .from(watchLogs)
-      .where(and(eq(watchLogs.userId, userId), gte(watchLogs.watchedAt, logsSince))),
-    db
-      .select({ favoriteShowIds: userTastePreferences.favoriteShowIds })
-      .from(userTastePreferences)
-      .where(eq(userTastePreferences.userId, userId))
-      .limit(1),
-  ]);
-
+export async function gatherSignals(userId: string) {
   const now = Date.now();
-  const signals: TasteSignal[] = [];
-  const seenShowIds = new Set<string>();
-
-  for (const state of states) {
-    seenShowIds.add(state.showId);
-    signals.push({
-      showId: state.showId,
-      weight: signalWeightForWatchStatus(state.status),
-      at: state.updatedAt,
-    });
-  }
-  for (const review of reviewRows) {
-    seenShowIds.add(review.showId);
-    signals.push({
-      showId: review.showId,
-      weight: signalWeightForRating(review.rating),
-      at: review.createdAt,
-    });
-  }
-  // Diary logs: mild positive reinforcement, capped so one binge doesn't
-  // dominate the profile.
-  const logCounts = new Map<string, { count: number; at: number }>();
-  for (const log of logs) {
-    seenShowIds.add(log.showId);
-    const entry = logCounts.get(log.showId) ?? { count: 0, at: 0 };
-    entry.count += 1;
-    entry.at = Math.max(entry.at, log.watchedAt);
-    logCounts.set(log.showId, entry);
-  }
-  for (const [showId, entry] of logCounts) {
-    signals.push({ showId, weight: Math.min(entry.count, 3) * 0.2, at: entry.at });
-  }
-  for (const favoriteId of prefs[0]?.favoriteShowIds ?? []) {
-    seenShowIds.add(favoriteId);
-    signals.push({ showId: favoriteId, weight: 1.6, at: now });
-  }
-
+  const logsSince = now - 365 * 86_400_000;
+  const [states, ratings, logs, prefs] = await Promise.all([
+    db.select({
+      showId: watchStates.showId, status: watchStates.status, updatedAt: watchStates.updatedAt,
+    }).from(watchStates).where(eq(watchStates.userId, userId)),
+    db.select({
+      showId: reviews.showId,
+      rating: reviews.rating,
+      at: sql<number>`coalesce(${reviews.updatedAt}, ${reviews.createdAt})`,
+      episode: sql<boolean>`${reviews.episodeNumber} is not null`.mapWith(Boolean),
+    }).from(reviews).where(eq(reviews.authorId, userId)),
+    db.select({
+      showId: watchLogs.showId,
+      count: sql<number>`count(*)`,
+      at: sql<number>`max(${watchLogs.watchedAt})`,
+    }).from(watchLogs)
+      .where(and(eq(watchLogs.userId, userId), gte(watchLogs.watchedAt, logsSince)))
+      .groupBy(watchLogs.showId),
+    db.select({ ids: userTastePreferences.favoriteShowIds })
+      .from(userTastePreferences).where(eq(userTastePreferences.userId, userId))
+      .unionAll(db.select({ ids: sql<string[]>`coalesce(${users.favoriteShowIds}, '[]')`.mapWith(userTastePreferences.favoriteShowIds) }).from(users).where(eq(users.id, userId))),
+  ]);
+  const favorites = Array.from(new Set(prefs.flatMap((pref) => pref.ids ?? []))).sort();
+  const { signals, seenShowIds } = buildTasteSignals({ states, reviews: ratings, logs, favorites }, now);
+  // Include every input that changes the vector. A favorite's effective
+  // timestamp is "now", so fingerprint its id rather than the current clock.
   const fingerprint = buildRecommendationSignalFingerprint({
-    watchSignals: states.map((state) => `${state.showId}:${state.status}`),
-    reviewSignals: reviewRows.map((review) => `${review.showId}:${review.rating}`),
-    themeKey: (prefs[0]?.favoriteShowIds ?? []).slice().sort().join(","),
+    watchSignals: [
+      ...states.map((s) => `status:${s.showId}:${s.status}:${s.updatedAt}`),
+      ...logs.map((l) => `log:${l.showId}:${l.count}:${l.at}`),
+    ],
+    reviewSignals: ratings.map((r) => `${r.showId}:${r.episode}:${r.rating}:${r.at}`),
+    themeKey: `taste-v3:${favorites.join(",")}`,
     embeddingVersion: EMBEDDING_VERSION,
   });
-
   return { signals, seenShowIds, fingerprint, now };
 }
 
@@ -185,13 +148,16 @@ export async function getFacetsForShows(showIds: string[]) {
 
 // Builds (or serves from user_taste_profiles cache) the user's taste vector.
 // Returns null when the user has no usable signals or vectors are missing.
-export async function getTasteProfile(userId: string): Promise<TasteProfile | null> {
+export async function getTasteProfile(
+  userId: string,
+  history?: ReturnType<typeof gatherSignals>,
+): Promise<TasteProfile | null> {
   if (!vectorsAvailable()) return null;
 
   // The cached profile row doesn't depend on the signal scan — read both in
   // one wave and compare fingerprints afterwards.
   const [{ signals, seenShowIds, fingerprint, now }, cached] = await Promise.all([
-    gatherSignals(userId),
+    history ?? gatherSignals(userId),
     db
       .select()
       .from(userTasteProfiles)
@@ -220,10 +186,11 @@ export async function getTasteProfile(userId: string): Promise<TasteProfile | nu
   const byShow = accumulateSignals(signals, now);
   const positives = Array.from(byShow.entries())
     .filter(([, weight]) => weight > 0.05)
-    .sort((left, right) => right[1] - left[1])
+    .sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))
     .slice(0, PROFILE_MAX_SEEDS);
   const negatives = Array.from(byShow.entries())
     .filter(([, weight]) => weight < -0.1)
+    .sort((left, right) => left[1] - right[1] || left[0].localeCompare(right[0]))
     .slice(0, 24);
   if (positives.length === 0) return null;
 
@@ -236,9 +203,10 @@ export async function getTasteProfile(userId: string): Promise<TasteProfile | nu
   // profile buildable — an early `return null` below behaves exactly as
   // before, and the no-op catch keeps an unused failure from surfacing as an
   // unhandled rejection.
-  const facetsBySeedPromise = loadFacetsForShows(positiveSeeds.map((seed) => seed.showId));
-  facetsBySeedPromise.catch(() => {});
+  // At most 48 positives and 24 negatives fit in a single D1 lookup.
   const vectorIds = [...positives.map(([id]) => id), ...negatives.map(([id]) => id)];
+  const facetsBySeedPromise = loadFacetsForShows(vectorIds);
+  facetsBySeedPromise.catch(() => {});
   const vectors = await fetchShowVectors(vectorIds);
   const positiveVectors = positives
     .map(([showId, weight]) => {
@@ -258,16 +226,19 @@ export async function getTasteProfile(userId: string): Promise<TasteProfile | nu
     .filter((entry): entry is { vector: number[]; weight: number } => entry !== null);
   const negativeCentroid = negativeVectors.length > 0 ? weightedCentroid(negativeVectors) : null;
 
+  // A single old drop should have less leverage than a sustained pattern.
+  const negativeMass = negativeVectors.reduce((sum, item) => sum + item.weight, 0);
+  const damping = NEGATIVE_CENTROID_DAMPING * negativeMass / (negativeMass + 2);
   const combined = positiveCentroid.map((value, index) =>
-    negativeCentroid ? value - NEGATIVE_CENTROID_DAMPING * negativeCentroid[index] : value,
+    negativeCentroid ? value - damping * negativeCentroid[index] : value,
   );
   const profileVector = normalizeVector(combined);
 
   const facetsBySeed = await facetsBySeedPromise;
   const topFacets = aggregateProfileFacets(
-    positiveSeeds.map((seed) => ({
-      weight: seed.weight,
-      facets: facetsBySeed.get(seed.showId) ?? [],
+    [...positives, ...negatives].map(([showId, weight]) => ({
+      weight,
+      facets: facetsBySeed.get(showId) ?? [],
     })),
   );
   const negativeShowIds = negatives.map(([showId]) => showId);

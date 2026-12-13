@@ -2964,7 +2964,15 @@ export function getHomeEditorialSeedItemsByRationale(
     .map((entry) => entry.item);
 }
 
-export function getHomeEditorialDailyChartRank(title: string | null | undefined) {
+export function getHomeEditorialDailyChartRank(
+  title: string | null | undefined,
+  now?: Date | string | number,
+) {
+  // Historical audits inspect the pinned chart without a clock. Live
+  // labels claiming a rank "today" require a same-day snapshot.
+  if (now !== undefined && getSeedDay(now) !== getSeedDay(HOME_EDITORIAL_JUSTWATCH_DAILY_TV_CHART.checkedAt)) {
+    return null;
+  }
   const titleKey = title?.trim().toLowerCase().replace(/\s+/g, " ");
   if (!titleKey) return null;
   return HOME_EDITORIAL_JUSTWATCH_DAILY_TV_CHART_RANK_BY_TITLE.get(titleKey) ?? null;
@@ -3008,7 +3016,8 @@ function computeHomeEditorialDemandConfidenceScore(title: string) {
   return sourceScore + officialScore + currentScore + signalScore + chartPositionScore;
 }
 
-export function getHomeEditorialDemandConfidenceScore(title: string) {
+export function getHomeEditorialDemandConfidenceScore(title: string, now?: Date | string | number) {
+  if (now !== undefined && !getActiveFreshGroupSeedTitle(title, now)) return 0;
   let score = demandConfidenceScoreCache.get(title);
   if (score === undefined) {
     score = computeHomeEditorialDemandConfidenceScore(title);

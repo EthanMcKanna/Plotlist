@@ -22,7 +22,10 @@ export const HOME_RAIL_SHOW_FIELDS = [
   "homeSignal",
   "editorialTier",
   "homeScore",
-  // Ranking's recency term reads updatedAt; it is a single number.
+  "releaseDate",
+  "runtimeMinutes",
+  "trendRank",
+  // Retained for earlier client builds.
   "updatedAt",
 ] as const;
 
@@ -42,6 +45,9 @@ export type HomeRailShow = {
   homeSignal?: string | null;
   editorialTier?: "verified_current" | null;
   homeScore?: number | null;
+  releaseDate?: string | null;
+  runtimeMinutes?: number | null;
+  trendRank?: number;
   updatedAt?: number | null;
 };
 

@@ -159,7 +159,7 @@ export function getContinueWatchingRecencyScore(
   item: ContinueWatchingOrderable,
   now = Date.now(),
 ) {
-  const lastWatchedAt = toFiniteNumber(item.lastWatchedAt);
+  const lastWatchedAt = Math.min(now, toFiniteNumber(item.lastWatchedAt));
   if (typeof item.sortTimestamp === "number" && Number.isFinite(item.sortTimestamp)) {
     return Math.max(lastWatchedAt, Math.min(item.sortTimestamp, now));
   }
@@ -195,11 +195,11 @@ export function compareContinueWatchingOrder(
     getContinueWatchingRecencyScore(left, now);
   if (recencyDelta !== 0) return recencyDelta;
 
-  // Same-moment ties: the episode that aired today edges ahead.
-  return (
-    Number(Boolean(right.nextEpisodeReleasedToday)) -
-    Number(Boolean(left.nextEpisodeReleasedToday))
-  );
+  // Batch releases often share a midnight timestamp. Prefer the show
+  // the viewer actually watched most recently among same-day drops.
+  return Number(Boolean(right.nextEpisodeReleasedToday)) -
+    Number(Boolean(left.nextEpisodeReleasedToday)) ||
+    Math.min(now, toFiniteNumber(right.lastWatchedAt)) - Math.min(now, toFiniteNumber(left.lastWatchedAt));
 }
 
 export function rankContinueWatchingItems<T extends ContinueWatchingOrderable>(
@@ -215,6 +215,7 @@ export function rankContinueWatchingItems<T extends ContinueWatchingOrderable>(
       tier: getContinueWatchingOrderTier(item, now),
       upcomingSortDate: toFiniteNumber(getUpcomingSortDate(item, now)),
       recencyScore: getContinueWatchingRecencyScore(item, now),
+      watchedAt: Math.min(now, toFiniteNumber(item.lastWatchedAt)),
       releasedToday: Number(Boolean(item.nextEpisodeReleasedToday)),
     }))
     .sort((left, right) => {
@@ -231,7 +232,7 @@ export function rankContinueWatchingItems<T extends ContinueWatchingOrderable>(
 
       const releasedTodayDelta = right.releasedToday - left.releasedToday;
       if (releasedTodayDelta !== 0) return releasedTodayDelta;
-      return left.index - right.index;
+      return right.watchedAt - left.watchedAt || left.index - right.index;
     })
     .map(({ item }) => item);
 }

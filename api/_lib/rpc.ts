@@ -102,9 +102,10 @@ import {
   getSmartListsV2,
   vibeSearchShows,
 } from "./recs-handlers";
-import { computeTasteMatchPercentsForViewer } from "./recs";
+import { computeTasteMatchPercentsForViewer, gatherSignals } from "./recs";
+import { accumulateSignals } from "../../lib/plotlist/recsRanking";
 import { DISCOVER_FETCH_LIMIT, SEARCH_DISCOVER_SECTIONS } from "../../lib/searchDiscover";
-import { rankHomeShows } from "../../lib/homeRanking";
+import { rankHomeShows, type HomeLane, type HomeRankableShow } from "../../lib/homeRanking";
 import {
   getTmdbListPageNumbers,
   projectHomeRailRankedItems,
@@ -295,6 +296,7 @@ const optionalLimitArgs = z.object({
 });
 
 const homeRecommendationsArgs = optionalLimitArgs.extend({
+  utcOffsetMinutes: z.number().int().min(-840).max(840).optional(),
   limitPerRail: z.number().int().positive().optional(),
 });
 
@@ -3124,41 +3126,46 @@ async function refreshTmdbListCache(
   const providerEditorialSeeds = providerIds[category]
     ? getHomeEditorialProviderSeedItems(category as HomeEditorialProviderKey)
     : [];
-  const rankedResults = rankHomeShows(
-    [
-      ...editorialSeeds,
-      ...providerEditorialSeeds,
-      ...tmdbResults.map(catalogFromTmdb),
-    ]
-      .filter((item) => item.title && item.posterUrl)
-      .slice(0, Math.max(limit * 2, limit)),
-    {
-      // Provider validation can drop candidates, so keep its full pool.
-      limit: providerIds[category] ? undefined : limit,
-      diversityStrength: category === "hidden_gems" ? 0.24 : 0.16,
-      preferFresh:
-        category === "quick_picks" ||
-        category === "rising_now" ||
-        category === "breakout_premieres" ||
-        Boolean(providerIds[category]),
-    },
-  );
-  // The bulk upsert already looks up catalog rows. Keep confirmed ids in
-  // the list cache so opening a known card needs no write. Never publish
-  // a speculative id for an insert that may lose an upsert race.
+  const candidates: (HomeRankableShow & { title: string; externalId: string })[] = [
+    ...editorialSeeds,
+    ...providerEditorialSeeds,
+    ...tmdbResults.map((result: any, index: number) => ({
+      ...catalogFromTmdb(result),
+      ...(result.first_air_date ? { releaseDate: result.first_air_date } : {}),
+      ...(category.startsWith("trending_") ? { trendRank: index + 1 } : {}),
+    })),
+  ].filter((item) => item.title && item.posterUrl).slice(0, limit * 2);
+  // Reuse the upsert lookup to hydrate runtime and season-premiere dates
+  // before truncation. A refresh needs no extra provider or per-show calls.
   const [filtered, existing] = await Promise.all([
-    providerIds[category]
-      ? filterCatalogItemsToResolvedProvider(category, rankedResults)
-      : rankedResults,
-    findCatalogRows(rankedResults).catch((error) => {
+    providerIds[category] ? filterCatalogItemsToResolvedProvider(category, candidates) : candidates,
+    findCatalogRows(candidates).catch((error) => {
       console.warn("[home-catalog] Catalog lookup failed", category, error);
       return null;
     }),
   ]);
-  const results = filtered.slice(0, limit).map((item) => {
+  const enriched = filtered.map((item) => {
     const row = existing?.get(catalogRowKey(item));
-    return row ? { ...item, showId: row.id } : item;
+    if (!row) return item;
+    const { runtimeMinutes, premiereDate } = row;
+    return {
+      ...item,
+      showId: row.id,
+      ...(runtimeMinutes && runtimeMinutes > 0 ? { runtimeMinutes } : {}),
+      ...(premiereDate && (!item.releaseDate || premiereDate > item.releaseDate)
+        ? { releaseDate: premiereDate } : {}),
+    };
   });
+  const lane: HomeLane = providerIds[category] ? "provider"
+    : category === "critics_choice" || category === "top_rated" ? "critics"
+    : category === "quick_picks" ? "quick"
+    : category.startsWith("trending_") || category === "rising_now" ? "heat"
+    : ["fresh_premieres", "breakout_premieres", "airing_today"].includes(category) ? "fresh"
+    : "discovery";
+  const results = rankHomeShows(
+    enriched.filter((item) => lane !== "quick" || !item.runtimeMinutes || item.runtimeMinutes <= 42),
+    { lane, limit, diversityStrength: category === "hidden_gems" ? 0.2 : 0.1 },
+  );
   if (existing) {
     const catalogUpsert = writeCatalogRows(results, existing).catch((error) => {
       console.warn("[home-catalog] Failed to upsert catalog shows", category, error);
@@ -3170,7 +3177,8 @@ async function refreshTmdbListCache(
     }
   }
   const now = Date.now();
-  const expiresAt = now + 6 * 60 * 60 * 1000;
+  const live = category === "airing_today" || category === "trending_day" || category === "rising_now";
+  const expiresAt = now + (live ? 1 : 6) * 60 * 60 * 1000;
   if (cachedRow) {
     await db.update(tmdbListCache).set({ results, fetchedAt: now, expiresAt }).where(eq(tmdbListCache.id, cachedRow.id));
   } else {
@@ -3379,109 +3387,70 @@ async function getShowsWithCachedArtworkById(showIds: string[]) {
   return new Map(rows.map((show, index) => [show.id, docs[index]] as const));
 }
 
-function isCurrentHomeCandidate(show: { year?: number | null; updatedAt?: number | null } | null | undefined) {
-  if (!show) return false;
-  const currentYear = new Date().getUTCFullYear();
-  if (typeof show.year === "number") {
-    return show.year >= currentYear - 7;
-  }
-  if (typeof show.updatedAt === "number") {
-    return Date.now() - show.updatedAt <= 180 * 24 * 60 * 60 * 1000;
-  }
-  return false;
-}
-
-async function buildHomeTasteProfile(userId: string | null | undefined) {
-  if (!userId) {
-    return { genreWeights: {}, seenKeys: new Set<string>(), seedKeys: new Set<string>() };
-  }
-
-  const since = Date.now() - 180 * 24 * 60 * 60 * 1000;
-  const [states, logs, reviewRows, prefs] = await Promise.all([
-    db.select({ showId: watchStates.showId, status: watchStates.status }).from(watchStates).where(eq(watchStates.userId, userId)),
-    db.select({ showId: watchLogs.showId }).from(watchLogs).where(and(eq(watchLogs.userId, userId), gte(watchLogs.watchedAt, since))),
-    db.select({ showId: reviews.showId, rating: reviews.rating }).from(reviews).where(eq(reviews.authorId, userId)),
-    db.select({ favoriteShowIds: userTastePreferences.favoriteShowIds }).from(userTastePreferences).where(eq(userTastePreferences.userId, userId)).limit(1),
-  ]);
-
-  const signalIds = Array.from(
-    new Set([
-      ...states.map((row) => row.showId),
-      ...logs.map((row) => row.showId),
-      ...reviewRows.map((row) => row.showId),
-      ...(prefs[0]?.favoriteShowIds ?? []),
-    ]),
-  );
-  const signalShows = await queryInChunks(signalIds, (chunk) =>
-    db.select({ id: shows.id, genreIds: shows.genreIds }).from(shows).where(inArray(shows.id, chunk)),
-  );
-  const showById = new Map(signalShows.map((show) => [show.id, show]));
+async function buildHomeTasteProfile(history: ReturnType<typeof gatherSignals> | undefined) {
   const genreWeights: Record<string, number> = {};
   const seenKeys = new Set<string>();
-  const seedKeys = new Set<string>();
-
-  const addGenres = (showId: string, weight: number, markSeed = false) => {
-    const show = showById.get(showId);
-    if (!show) return;
+  if (!history) return { genreWeights, seenKeys };
+  const { seenShowIds, signals, now } = await history;
+  const weights = accumulateSignals(signals, now);
+  const signalShows = await queryInChunks([...seenShowIds], (chunk) =>
+    db.select({
+      id: shows.id, genreIds: shows.genreIds,
+      source: shows.externalSource, externalId: shows.externalId,
+    }).from(shows).where(inArray(shows.id, chunk)),
+  );
+  for (const show of signalShows) {
     seenKeys.add(show.id);
-    if (markSeed) seedKeys.add(show.id);
-    (show.genreIds ?? []).forEach((genreId) => {
-      const genreKey = String(genreId);
-      genreWeights[genreKey] = (genreWeights[genreKey] ?? 0) + weight;
-    });
-  };
-
-  states.forEach((row) => {
-    // Unmigrated rows can still hold legacy "completed", hence the loose type.
-    const watchedThrough = ["completed", "finished", "caught_up"].includes(
-      row.status as string,
-    );
-    addGenres(row.showId, watchedThrough ? 0.9 : 0.55, row.status === "watchlist");
-  });
-  logs.forEach((row) => addGenres(row.showId, 0.7));
-  reviewRows.forEach((row) => addGenres(row.showId, Math.max(0.25, row.rating / 5)));
-  (prefs[0]?.favoriteShowIds ?? []).forEach((showId) => addGenres(showId, 1.4, true));
-
-  const maxWeight = Math.max(1, ...Object.values(genreWeights));
-  Object.keys(genreWeights).forEach((genreId) => {
-    genreWeights[genreId] = Number((genreWeights[genreId] / maxWeight).toFixed(4));
-  });
-
-  return { genreWeights, seenKeys, seedKeys };
+    seenKeys.add(`${show.source}:${show.externalId}`);
+    const genres = show.genreIds ?? [];
+    const weight = (weights.get(show.id) ?? 0) / Math.sqrt(Math.max(1, genres.length));
+    for (const genre of genres) genreWeights[genre] = (genreWeights[genre] ?? 0) + weight;
+  }
+  // Saturate broad genres without letting one tentative save dominate.
+  for (const genre in genreWeights) genreWeights[genre] = Math.tanh(genreWeights[genre] / 3);
+  return { genreWeights, seenKeys };
 }
 
-async function fallbackHomeRecommendations(userId: string | undefined, limit: number) {
-  const candidateLimit = Math.max(limit * 8, 80);
-  const [profile, popularRows, freshRows, risingNow, breakoutPremieres, criticsChoice] = await Promise.all([
-    buildHomeTasteProfile(userId),
-    db
-      .select()
-      .from(shows)
+async function fallbackHomeRecommendations(
+  history: ReturnType<typeof gatherSignals> | undefined,
+  limit: number,
+  utcOffsetMinutes?: number,
+) {
+  const { today } = getUserLocalDayContext(Date.now(), utcOffsetMinutes);
+  const year = Number(today.slice(0, 4));
+  const [profile, popularRows, lists] = await Promise.all([
+    buildHomeTasteProfile(history),
+    db.select({
+      _id: shows.id, externalSource: shows.externalSource, externalId: shows.externalId,
+      title: shows.title, year: shows.year, posterUrl: shows.posterUrl, backdropUrl: shows.backdropUrl,
+      genreIds: shows.genreIds, tmdbPopularity: shows.tmdbPopularity,
+      tmdbVoteAverage: shows.tmdbVoteAverage, tmdbVoteCount: shows.tmdbVoteCount,
+    }).from(shows)
       .orderBy(desc(shows.tmdbPopularity), desc(shows.tmdbVoteCount), desc(shows.updatedAt))
-      .limit(candidateLimit),
-    db
-      .select()
-      .from(shows)
-      .orderBy(desc(shows.updatedAt), desc(shows.tmdbVoteAverage), desc(shows.tmdbVoteCount))
-      .limit(Math.min(candidateLimit, 120)),
-    getTmdbList("rising_now", 24, 1).catch(() => []),
-    getTmdbList("breakout_premieres", 24, 1).catch(() => []),
-    getTmdbList("critics_choice", 24, 1).catch(() => []),
+      .limit(Math.max(limit * 8, 80)),
+    // Use the exact lists already refreshed by the home cron, including
+    // returning series, instead of treating recent maintenance as a premiere.
+    loadCatalogLists(homeCatalogCategoryPlan.filter(({ category }) =>
+      ["rising_now", "breakout_premieres", "critics_choice", "trending_day"].includes(category),
+    )),
   ]);
+  // Keep dates from the live lists even when a sparse catalog row for
+  // the same show would otherwise reintroduce an unreleased title.
+  const catalog = lists.flatMap((list) => list.items);
+  const listed = new Set(catalog.map((item) => item.externalId));
   const ranked = rankHomeShows(
     [
-      ...risingNow,
-      ...breakoutPremieres,
-      ...criticsChoice,
-      ...freshRows.map(showToDoc).filter(Boolean),
-      ...popularRows.map(showToDoc).filter(Boolean),
-    ].filter(isCurrentHomeCandidate),
+      ...catalog,
+      ...popularRows.filter((row) => !listed.has(row.externalId)),
+    ].filter((show) => show && show.year <= year &&
+      (show.year >= year - 7 || show.releaseDate?.slice(0, 4) === String(year)) &&
+      (!show.releaseDate || show.releaseDate <= today)),
     {
+      lane: "personal",
+      now: Date.parse(today),
       genreWeights: profile.genreWeights,
       seenKeys: profile.seenKeys,
-      seedKeys: profile.seedKeys,
-      diversityStrength: 0.23,
-      preferFresh: true,
+      diversityStrength: 0.12,
       limit,
     },
   );
@@ -3542,8 +3511,26 @@ async function findCatalogRows(items: any[]) {
         );
         return chunkForSqlParams(ids, 1).map((chunk) =>
           db
-            .select()
+            .select({
+              ...getTableColumns(shows),
+              runtimeMinutes: sql<number | null>`coalesce(
+                json_extract(${tmdbDetailsCache.payload}, '$.episode_run_time[0]'),
+                json_extract(${tmdbDetailsCache.payload}, '$.episodeRunTime'),
+                json_extract(${tmdbDetailsCache.payload}, '$.last_episode_to_air.runtime')
+              )`,
+              // The latest season start remains valid past episode one.
+              // TMDB's seasons array is in season order with specials first.
+              premiereDate: sql<string | null>`case
+                when json_extract(${tmdbDetailsCache.payload}, '$.seasons[#-1].season_number') > 0
+                then json_extract(${tmdbDetailsCache.payload}, '$.seasons[#-1].air_date')
+              end`,
+            })
             .from(shows)
+            .leftJoin(tmdbDetailsCache, and(
+              eq(shows.externalSource, "tmdb"),
+              eq(tmdbDetailsCache.externalSource, shows.externalSource),
+              eq(tmdbDetailsCache.externalId, shows.externalId),
+            ))
             .where(and(eq(shows.externalSource, source), inArray(shows.externalId, chunk))),
         );
       }),
@@ -6086,22 +6073,44 @@ export const queryHandlers: Record<string, RpcHandler> = {
       })
       .parse(args ?? {});
     const limit = Math.min(parsed.limit ?? 10, 50);
-    const since = Date.now() - Math.min(parsed.windowHours ?? 96, 24 * 14) * 60 * 60 * 1000;
+    const now = Date.now();
+    const windowMs = Math.max(1, Math.min(parsed.windowHours ?? 96, 24 * 14)) * 3_600_000;
+    const since = now - windowMs;
+    const recent = now - windowMs / 4;
     const [recentReviews, recentLogs, recentStates] = await Promise.all([
       db
-        .select({ showId: reviews.showId, total: count() })
+        .select({
+          showId: reviews.showId, total: count(),
+          viewers: sql<number>`count(distinct ${reviews.authorId})`,
+          recent: sql<number>`count(distinct case when ${reviews.createdAt} >= ${recent} then ${reviews.authorId} end)`,
+        })
         .from(reviews)
-        .where(gte(reviews.createdAt, since))
+        .where(and(
+          gte(reviews.createdAt, since), sql`${reviews.createdAt} <= ${now}`,
+        ))
         .groupBy(reviews.showId),
       db
-        .select({ showId: watchLogs.showId, total: count() })
+        .select({
+          showId: watchLogs.showId, total: count(),
+          viewers: sql<number>`count(distinct ${watchLogs.userId})`,
+          recent: sql<number>`count(distinct case when ${watchLogs.watchedAt} >= ${recent} then ${watchLogs.userId} end)`,
+        })
         .from(watchLogs)
-        .where(gte(watchLogs.watchedAt, since))
+        .where(and(
+          gte(watchLogs.watchedAt, since), sql`${watchLogs.watchedAt} <= ${now}`,
+        ))
         .groupBy(watchLogs.showId),
       db
-        .select({ showId: watchStates.showId, total: count() })
+        .select({
+          showId: watchStates.showId, total: count(),
+          viewers: sql<number>`count(distinct ${watchStates.userId})`,
+          recent: sql<number>`count(distinct case when ${watchStates.updatedAt} >= ${recent} then ${watchStates.userId} end)`,
+        })
         .from(watchStates)
-        .where(gte(watchStates.updatedAt, since))
+        .where(and(
+          gte(watchStates.updatedAt, since), sql`${watchStates.updatedAt} <= ${now}`,
+          sql`${watchStates.status} not in ('dropped', 'paused')`,
+        ))
         .groupBy(watchStates.showId),
     ]);
 
@@ -6111,28 +6120,30 @@ export const queryHandlers: Record<string, RpcHandler> = {
     >();
     const addScore = (
       showId: string,
-      total: unknown,
+      row: { total: number; viewers: number; recent: number },
       weight: number,
       field: "reviewCount" | "logCount" | "statusCount",
     ) => {
-      const countValue = Number(total ?? 0);
+      // Each viewer gets one vote per channel. Weight the newest quarter
+      // of the window more heavily, with diminishing returns as reach grows.
+      const reach = Math.log1p(row.viewers) + 1.6 * Math.log1p(row.recent);
       const current = scores.get(showId) ?? {
         score: 0,
         reviewCount: 0,
         logCount: 0,
         statusCount: 0,
       };
-      current.score += countValue * weight;
-      current[field] += countValue;
+      current.score += reach * weight;
+      current[field] += row.total;
       scores.set(showId, current);
     };
 
-    recentReviews.forEach((row) => addScore(row.showId, row.total, 3.5, "reviewCount"));
-    recentLogs.forEach((row) => addScore(row.showId, row.total, 2, "logCount"));
-    recentStates.forEach((row) => addScore(row.showId, row.total, 1.25, "statusCount"));
+    recentReviews.forEach((row) => addScore(row.showId, row, 3.5, "reviewCount"));
+    recentLogs.forEach((row) => addScore(row.showId, row, 2, "logCount"));
+    recentStates.forEach((row) => addScore(row.showId, row, 1.25, "statusCount"));
 
     const rankedIds = Array.from(scores.entries())
-      .sort(([, left], [, right]) => right.score - left.score)
+      .sort(([a, left], [b, right]) => right.score - left.score || a.localeCompare(b))
       .map(([showId]) => showId);
     const showMap = await getShowsWithCachedArtworkById(rankedIds.slice(0, limit * 2));
     const ranked = rankedIds
@@ -6247,13 +6258,16 @@ export const queryHandlers: Record<string, RpcHandler> = {
         .where(eq(userTastePreferences.userId, user.id))
         .limit(1),
     ]);
-    const showIds = getReleaseCalendarShowIds({
-      states,
-      favoriteShowIds: mergeUniqueShowIds(
-        user.favoriteShowIds,
-        tasteRows[0]?.favoriteShowIds,
-      ),
-    }).slice(0, RELEASE_CALENDAR_MAX_ITEMS);
+    const favoriteShowIds = mergeUniqueShowIds(user.favoriteShowIds, tasteRows[0]?.favoriteShowIds);
+    const favorites = new Set(favoriteShowIds);
+    const homePriority = new Map<string, number>(favoriteShowIds.map((id) => [id, 2]));
+    for (const { showId, status } of states) {
+      const active = status === "caught_up" ? 4 : status === "watching" ? 3 : 0;
+      homePriority.set(showId, active + (favorites.has(showId) ? 2 : 0));
+    }
+    const showIds = getReleaseCalendarShowIds({ states, favoriteShowIds })
+      .sort((a, b) => (homePriority.get(b) ?? 0) - (homePriority.get(a) ?? 0))
+      .slice(0, RELEASE_CALENDAR_MAX_ITEMS);
     if (!showIds.length) {
       return {
         tonightGroups: [],
@@ -6270,20 +6284,17 @@ export const queryHandlers: Record<string, RpcHandler> = {
       : getLocalDateString();
     const { sources, staleShowIds } = await loadCalendarSources(showIds, today, RELEASE_CALENDAR_MAX_ITEMS);
     const tonightData = buildReleaseCalendarData({
-      shows: sources,
-      today,
-      view: "tonight",
-      limit: 8,
+      shows: sources, today, view: "tonight", limit: 8, homePriority,
     });
+    // Reserve space for future dates even when a box set drops tonight.
     const upcomingData = buildReleaseCalendarData({
-      shows: sources,
-      today,
-      view: "upcoming",
-      limit: 16,
+      shows: sources, today, view: "upcoming", limit: tonightData.totalItems + 8, homePriority,
     });
     return {
       tonightGroups: tonightData.groups,
-      upcomingGroups: upcomingData.groups,
+      upcomingGroups: upcomingData.groups.map((group) =>
+        group.airDate === today ? { ...group, items: group.items.slice(0, 8) } : group,
+      ),
       totalTonight: tonightData.totalItems,
       totalUpcoming: upcomingData.totalItems,
       staleShowIds,
@@ -8383,14 +8394,17 @@ export const actionHandlers: Record<string, RpcHandler> = {
     const limit = Math.min(parsed.limit ?? 10, 50);
     const limitPerRail = parsed.limitPerRail && Math.min(parsed.limitPerRail, 20);
     const user = await getOptionalAuthUser(req);
-    const recommendations = await getHomeRecommendationsV2(user?.id, limit, limitPerRail)
+    // Share the same request-local history with the fallback. An empty
+    // vector neighborhood must not trigger a second scan of the diary.
+    const history = user ? gatherSignals(user.id) : undefined;
+    const recommendations = await getHomeRecommendationsV2(user?.id, limit, limitPerRail, history)
       .catch((error) => {
         console.warn("[recs] personalized vector path failed; using fallback", error);
         return null;
       });
     const forYou = recommendations?.forYou
       ? projectHomeRailRankedItems(recommendations.forYou)
-      : await fallbackHomeRecommendations(user?.id, limit);
+      : await fallbackHomeRecommendations(history, limit, parsed.utcOffsetMinutes);
     // Only opted-in clients expect an envelope. Older builds expect an array.
     if (!limitPerRail) return forYou;
     const rails = (recommendations?.rails ?? []).slice(0, 2).map((rail) => ({

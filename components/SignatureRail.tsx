@@ -43,6 +43,9 @@ export type SignatureRailItem = {
   genreLabel?: string | null;
   signal?: string | null;
   rank?: number | null;
+  personalRank?: number;
+  homeScore?: number;
+  releaseDate?: string | null;
   // Known show destination; when set the card renders as a real link on web.
   // Items that still need ingest omit it and keep the onPressItem fallback.
   href?: Href;

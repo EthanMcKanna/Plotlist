@@ -82,9 +82,14 @@ export function rotateHomeRailForEpoch<T>(
   } = {},
 ): T[] {
   const epoch = options.epoch ?? getHomeRotationEpoch(options.now);
-  return rotateHomeItemsForSeed(
-    items,
-    hashHomeRotationSeed(epoch, railKey),
-    options.keepTop ?? 0,
-  );
+  // Explore among peers only. Whole-list rotation could replace the
+  // #2 recommendation with #30, or promote repeats reserved for the tail.
+  const head = Math.max(0, options.keepTop ?? 0);
+  if (items.length <= head + 1) return items;
+  const out = items.slice(0, head);
+  for (let start = head; start < items.length; start += 4) {
+    const peers = items.slice(start, start + 4);
+    out.push(...rotateHomeItemsForSeed(peers, hashHomeRotationSeed(epoch, railKey, start)));
+  }
+  return out;
 }

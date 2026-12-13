@@ -19,10 +19,13 @@ import {
   getTasteProfile,
   queryVectorCandidates,
   searchShowIdsByVibe,
+  type gatherSignals,
   type TasteProfile,
 } from "./recs";
 import {
   dedupeRailItems,
+  facetAffinity,
+  freshnessScore,
   normalizeSemanticScores,
   qualityPrior,
   rankCandidates,
@@ -227,22 +230,23 @@ async function rankPersonalizedCandidates(profile: TasteProfile, limit: number) 
     loadShowsByIds(matchIds),
     getFacetsForShows(matchIds),
   ]);
-  const candidates = matches
-    .map((match) => {
-      const row = showsById.get(match.showId);
-      if (!row || !row.posterUrl || !row.title) return null;
-      return {
-        showId: row.id,
-        semanticScore: match.score,
-        voteAverage: row.tmdbVoteAverage,
-        voteCount: row.tmdbVoteCount,
-        popularity: row.tmdbPopularity,
-        year: row.year,
-        genreIds: row.genreIds,
-        facetKeys: (facetsById.get(row.id) ?? []).map((facet) => facet.key),
-      };
-    })
-    .filter((candidate): candidate is NonNullable<typeof candidate> => candidate !== null);
+  const preferences = new Map(profile.topFacets.map(({ key, score }) => [key, score]));
+  const candidates = matches.flatMap((match) => {
+    const row = showsById.get(match.showId);
+    if (!row?.posterUrl || !row.title) return [];
+    const facets = facetsById.get(row.id) ?? [];
+    return [{
+      showId: row.id,
+      semanticScore: match.score,
+      voteAverage: row.tmdbVoteAverage,
+      voteCount: row.tmdbVoteCount,
+      popularity: row.tmdbPopularity,
+      year: row.year,
+      genreIds: row.genreIds,
+      facetKeys: facets.map((facet) => facet.key),
+      facetAffinity: preferences.size ? facetAffinity(facets, preferences) : undefined,
+    }];
+  });
   if (candidates.length < Math.min(limit, 6)) return null;
 
   const ranked = rankCandidates(normalizeSemanticScores(candidates), {
@@ -327,16 +331,18 @@ async function facetRailItems(
     .from(showFacets)
     .innerJoin(shows, eq(shows.id, showFacets.showId))
     .where(eq(showFacets.facetKey, facetKey))
-    .orderBy(desc(showFacets.score))
+    .orderBy(desc(showFacets.score), showFacets.showId)
     .limit(limit * 5);
 
+  const year = new Date().getUTCFullYear();
   return rows
     .filter((row) => row.show.posterUrl && row.show.title && !excludeIds.has(row.show.id))
     .map((row) => ({
       row,
       blended:
-        row.facetScore * 0.55 +
-        qualityPrior(row.show.tmdbVoteAverage, row.show.tmdbVoteCount) * 0.45,
+        row.facetScore * 0.5 +
+        qualityPrior(row.show.tmdbVoteAverage, row.show.tmdbVoteCount) * 0.37 +
+        freshnessScore(row.show.year, year) * 0.13,
     }))
     .sort((left, right) => right.blended - left.blended)
     .slice(0, limit)
@@ -352,15 +358,14 @@ async function facetRailItems(
     });
 }
 
-// Home never renders reason attribution. Rank once for both sections and
-// reuse the prefix the facet rails historically deduped against. Greedy
-// ranking is prefix-stable for the same vector neighborhood.
+// Rank once for both sections. Home never renders reason attribution.
 export async function getHomeRecommendationsV2(
   userId: string | null | undefined,
   limit: number,
   limitPerRail?: number,
+  history?: ReturnType<typeof gatherSignals>,
 ) {
-  const profile = userId ? await getTasteProfile(userId) : null;
+  const profile = userId ? await getTasteProfile(userId, history) : null;
   if (!profile) return null;
 
   const pool = rankPersonalizedCandidates(profile, limit);
@@ -394,11 +399,8 @@ async function buildFacetRails(
   const rails: Array<{ key: string; title: string; items: unknown[] }> = [];
   const usedShowIds = new Set<string>([...profile.seenShowIds, ...profile.negativeShowIds]);
 
-  // The facet rails still skip the shows For You ranks at this rail size, so
-  // the ranked pool is computed alongside them on the same profile — ranking
-  // only: no reasons, no second profile build. Cross-rail duplicates are
-  // removed afterwards in rail order (each rail over-fetches to absorb the
-  // loss).
+  // Fetch the facet pools alongside the vector search. Each rail
+  // over-fetches to absorb duplicates and keeps its own strongest matches.
   const facetDefs = profile.topFacets
     .slice(0, 3)
     .map((facet) => ({ key: facet.key, def: facetByKey(facet.key) }))
@@ -409,12 +411,12 @@ async function buildFacetRails(
     rankedPool,
     ...facetDefs.map((entry) => facetRailItems(entry.key, limitPerRail * 2, usedShowIds, true)),
   ]);
-  forYouPool?.ranked.slice(0, limitPerRail).forEach((item) => usedShowIds.add(item.showId));
+  forYouPool?.ranked.forEach((item) => usedShowIds.add(item.showId));
 
   for (const [index, entry] of facetDefs.entries()) {
     if (rails.length >= 3) break;
-    const items = dedupeRailItems(facetItems[index], usedShowIds, limitPerRail);
-    if (items.length >= 4) {
+    const items = dedupeRailItems(facetItems[index], usedShowIds, limitPerRail, 4);
+    if (items.length) {
       rails.push({ key: `facet:${entry.key}`, title: entry.def.title, items });
     }
   }

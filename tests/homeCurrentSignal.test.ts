@@ -13,6 +13,15 @@ import {
 const CHECKED_AT = Date.UTC(2026, 4, 28);
 
 describe("home current signal", () => {
+  it("uses the same local calendar day for precise and human-readable release dates", () => {
+    const localNight = new Date(2026, 11, 31, 23, 58);
+    expect(getHomeSignalReleaseDistanceDays({ releaseDate: "2027-01-01" }, localNight)).toBe(1);
+    expect(getHomeSignalReleaseDistanceDays({ signal: "Returns Jan 1" }, localNight)).toBe(1);
+    expect(getHomeSignalReleaseDistanceDays({ releaseDate: "2027-01-01" }, "2027-01-01")).toBe(0);
+    expect(getHomeSignalReleaseDistanceDays({ releaseDate: "2026-03-09" }, new Date(2026, 2, 7, 22))).toBe(2);
+    expect(getHomeSignalReleaseDistanceDays({ releaseDate: "2026-02-30" }, localNight)).toBeNull();
+  });
+
   it("does not mistake generic score or activity copy for a fresh signal", () => {
     expect(isGenericHomeSignal("8.3 TMDB")).toBe(true);
     expect(isGenericHomeSignal("1.2k reviews")).toBe(true);

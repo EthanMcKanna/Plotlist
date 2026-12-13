@@ -38,6 +38,7 @@ export type HomeDiscoverySectionSignal = {
   itemCount: number;
   currentCount?: number;
   explicitCurrentCount?: number;
+  leadStrength?: number;
 };
 
 export type HomeSocialSectionSignal = {
@@ -102,7 +103,11 @@ export function getHomeDiscoverySectionSignal<T extends HomeCurrentSignalItem>(
   items: T[],
   now?: HomeSectionPlanOptions["now"],
 ): HomeDiscoverySectionSignal {
+  const leaders = items.slice(0, 5).flatMap((item) =>
+    typeof item.homeScore === "number" ? [Math.min(1, Math.max(0, item.homeScore))] : [],
+  );
   return {
+    ...(leaders.length ? { leadStrength: leaders.reduce((sum, score) => sum + score, 0) / leaders.length } : {}),
     itemCount: items.length,
     currentCount: items.filter((item) => hasCurrentHomeSignal(item, { now })).length,
     explicitCurrentCount: items.filter((item) =>
@@ -164,9 +169,10 @@ function getDiscoverySectionScore(
 
   return (
     DISCOVERY_BASE_SCORE[kind] +
-    Math.min(itemCount, 10) * 3 +
-    currentCount * 7 +
-    explicitCurrentCount * 5 +
+    Math.min(itemCount, 8) * 3 +
+    Math.min(currentCount, 8) * 7 +
+    Math.min(explicitCurrentCount, 6) * 5 +
+    ((signal?.leadStrength ?? 0.5) - 0.5) * 28 +
     getDaypartBoost(kind, now) +
     getDiscoveryRotationJitter(kind, rotationSeed)
   );

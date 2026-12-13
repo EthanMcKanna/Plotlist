@@ -20,6 +20,7 @@ import {
 } from "./homeEditorialSeeds";
 import { getHomeShowKey, rankHomeShows } from "./homeRanking";
 import {
+  getHomeReferenceYear,
   getHomeSignalReleaseDistanceDays,
   hasChartOnlyHomeSignal,
   hasReleaseWindowHomeSignal,
@@ -28,7 +29,6 @@ import {
 import { sortFreshRailItemsByReleaseProximity } from "./homeFreshRail";
 import {
   rotateHomeRailForEpoch,
-  selectHeroSlidesForEpoch,
 } from "./homeSurfaceRotation";
 import {
   sortProviderRoomItemsForFreshness,
@@ -46,7 +46,6 @@ import {
 import {
   buildStreamingAvailabilityIndex,
   filterSectionsToStreamingProviders,
-  leanItemsToStreamingAvailability,
   normalizeStreamingProviderKeys,
 } from "./streamingProviders";
 import { buildFriendActivity, type FriendActivityEntry } from "./friendsActivity";
@@ -84,6 +83,7 @@ const GENRE_LABELS: Record<number, string> = {
   10768: "War",
 };
 
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const NOISY_TV_GENRE_IDS = new Set([10763, 10764, 10767]);
 const SUPPRESSED_HOME_TITLE_KEYS = new Set([
   // TMDB occasionally surfaces episode-like rows in TV/provider lists.
@@ -135,10 +135,6 @@ export function getHomeDataGeneratedAt(
   return Number.isFinite(timestamp) ? timestamp : Date.now();
 }
 
-function getHomeReferenceYear(now?: Date | string | number) {
-  return new Date(getHomeDataGeneratedAt(now ?? Date.now())).getUTCFullYear();
-}
-
 export type CatalogItem = {
   _id?: string;
   showId?: string;
@@ -156,6 +152,12 @@ export type CatalogItem = {
   homeSignal?: string | null;
   editorialTier?: "verified_current" | null;
   updatedAt?: number | null;
+  runtimeMinutes?: number | null;
+  releaseDate?: string | null;
+  trendRank?: number;
+  momentum?: number;
+  personalRank?: number;
+  homeScore?: number;
 };
 
 type RankedShowItem = {
@@ -457,7 +459,8 @@ export function buildProviderSectionsFromCatalog(
           ),
         {
           seedKeys,
-          diversityStrength: 0.2,
+          lane: "provider",
+          diversityStrength: 0.1,
           preferFresh: true,
           now: getHomeDataGeneratedAt(now),
         },
@@ -560,6 +563,15 @@ export function getHomeShowSignal(
   const show = getShow(item);
   const homeSignal = show?.homeSignal?.trim();
   if (homeSignal) return homeSignal;
+  if (show?.releaseDate) {
+    const distance = getHomeSignalReleaseDistanceDays(show, now);
+    if (distance !== null && distance >= -45 && distance <= 14) {
+      const date = new Date(show.releaseDate);
+      const label = show.year && date.getUTCFullYear() > show.year ? "Season premiere" : "Premiere";
+      const month = MONTHS[date.getUTCMonth()];
+      return `${label} ${month} ${date.getUTCDate()}`;
+    }
+  }
   const editorialSignal = getHomeEditorialSeedItemByTitle(show?.title, now)?.homeSignal?.trim();
   if (editorialSignal) return editorialSignal;
   if (isRanked(item)) {
@@ -689,10 +701,11 @@ function isReliableHeatCandidate(
   show: CatalogItem | null | undefined,
   now?: Date | string | number,
 ) {
-  if (!isEditorialCandidate(show) || !isRecentEnoughForWindow(show, now, 7)) {
+  if (!isEditorialCandidate(show) || !show) return false;
+  if (!isRecentEnoughForWindow(show, now, 7) && !isHomeReleaseWindowNear(show, { now, maxPastDays: 30 })) {
     return false;
   }
-  if (!isAvailableForHeatNow(show, now)) {
+  if (!isAvailableForHomeNow(show, now)) {
     return false;
   }
   if (hasVerifiedCurrentFloor(show, now)) {
@@ -759,6 +772,11 @@ function isFreshRailCandidate(
   now?: Date | string | number,
 ) {
   if (!show) return false;
+  if (show.releaseDate) {
+    const days = getHomeSignalReleaseDistanceDays(show, now);
+    return isEditorialCandidate(show) && days !== null && days >= -90 && days <= 14;
+  }
+  if (show.year && show.year > getHomeReferenceYear(now)) return false;
   if (!isFreshOrReturningCandidate(show, now)) return false;
   if (hasFreshHomeSignal(show) && !hasReleaseWindowHomeSignal(show)) {
     return false;
@@ -772,6 +790,7 @@ function isReliableQualityCandidate(
 ) {
   return Boolean(
     isEditorialCandidate(show) &&
+      isAvailableForHomeNow(show, now) &&
       isRecentEnoughForWindow(show, now, 4) &&
       hasQualitySignal(show, 7.6, 75),
   );
@@ -859,10 +878,12 @@ function hasUndatedLiveHeatSignal(show: CatalogItem | null | undefined) {
   );
 }
 
-function isAvailableForHeatNow(
+function isAvailableForHomeNow(
   show: CatalogItem | null | undefined,
   now?: Date | string | number,
 ) {
+  if (show?.releaseDate) return (getHomeSignalReleaseDistanceDays(show, now) ?? 0) <= 0;
+  if (show?.year && show.year > getHomeReferenceYear(now)) return false;
   if (!hasFreshHomeSignal(show)) return true;
   if (hasChartOnlyHomeSignal(show ?? {}) || hasUndatedLiveHeatSignal(show)) {
     return true;
@@ -875,7 +896,7 @@ function isAvailableForHeatNow(
 function getHeatSignalScore(show: CatalogItem, now?: Date | string | number) {
   const demandBoost = Math.min(
     120,
-    Math.floor(getHomeEditorialDemandConfidenceScore(show.title) / 2),
+    Math.floor(getHomeEditorialDemandConfidenceScore(show.title, now ?? Date.now()) / 2),
   );
   if (hasUndatedLiveHeatSignal(show)) return 140 + demandBoost;
   if (isHomeReleaseWindowNear(show, { now, maxPastDays: 7, maxFutureDays: 14 })) {
@@ -1042,6 +1063,39 @@ function toCatalogCandidates(
     });
 }
 
+// Fuse independent evidence by title. Agreement across charts counts,
+// duplicate rows within one source do not. Popularity backfills from the
+// community endpoint have zero activity and cannot outrank a real spike.
+function mergeHomeTrends(sources: AnyShowItem[][]) {
+  const pool = new Map<string, CatalogItem>();
+  sources.forEach((source, channel) => {
+    const seen = new Set<string>();
+    source.forEach((item, index) => {
+      const show = getShow(item);
+      if (!show?.posterUrl) return;
+      const id = show.externalId != null
+        ? `${show.externalSource ?? "tmdb"}:${show.externalId}` : getHomeDataItemKey(item);
+      if (seen.has(id)) return;
+      seen.add(id);
+      const rank = show.trendRank ?? (isRanked(item) ? item.rank : undefined) ?? index + 1;
+      let weight = [0.76, 0.76, 0.46, 0.39][channel];
+      if (channel === 0 && isRanked(item)) {
+        const active = (item.reviewCount ?? 0) + (item.logCount ?? 0) + (item.statusCount ?? 0);
+        weight = active ? 0.35 + 0.6 * (1 - Math.exp(-(item.score ?? 0) / 10)) : 0.08;
+      }
+      const evidence = weight / (1 + Math.max(0, rank - 1) / 10);
+      const previous = pool.get(id);
+      pool.set(id, {
+        ...show,
+        ...previous,
+        releaseDate: previous?.releaseDate ?? show.releaseDate,
+        momentum: 1 - (1 - (previous?.momentum ?? 0)) * (1 - evidence),
+      });
+    });
+  });
+  return Array.from(pool.values());
+}
+
 export function buildHeatRailCandidates(args: {
   trending: AnyShowItem[];
   dailyTrending: AnyShowItem[];
@@ -1055,24 +1109,19 @@ export function buildHeatRailCandidates(args: {
   const rankingNow = getHomeDataGeneratedAt(args.now);
   const heroSeen = createHeroSeenSet(args.heroSlides);
   const softSeen = createRailSeenSet(args.forYou);
-  const source = [
-    ...args.trending,
-    ...args.dailyTrending,
-    ...args.rising,
-    ...args.weeklyTrending,
-  ];
+  const source = mergeHomeTrends([args.trending, args.dailyTrending, args.rising, args.weeklyTrending]);
   const ranked = rankHomeShows(
     toCatalogCandidates(source, (item) => isReliableHeatCandidate(item, args.now)),
-    { diversityStrength: 0.18, preferFresh: true, now: rankingNow },
+    { diversityStrength: 0.08, lane: "heat", now: rankingNow },
   );
   const candidates = ranked
     .filter((item) => getCatalogDiversityKeys(item).every((key) => !heroSeen.has(key)));
   const curatedDemand = rankHomeShows(
     toCatalogCandidates(args.curatedDemand, (item) =>
       isFreshOrReturningCandidate(item, args.now) &&
-      isAvailableForHeatNow(item, args.now),
+      isAvailableForHomeNow(item, args.now),
     ).filter((item) => getCatalogDiversityKeys(item).every((key) => !heroSeen.has(key))),
-    { diversityStrength: 0.2, preferFresh: true, now: rankingNow },
+    { diversityStrength: 0.1, lane: "heat", now: rankingNow },
   );
   const currentSignals = sortHeatCurrentSignals(
     curatedDemand.filter((item) => hasFreshHomeSignal(item)),
@@ -1132,8 +1181,8 @@ export function buildFreshRailCandidates(args: {
   const buildItems = (source: CatalogItem[]) =>
     {
       const ranked = rankHomeShows(source, {
-        diversityStrength: 0.2,
-        preferFresh: true,
+        diversityStrength: 0.08,
+        lane: "fresh",
         now: rankingNow,
       });
       const distinctFromHero = ranked.filter((item) =>
@@ -1169,42 +1218,36 @@ export function buildForYouRailCandidates(args: {
   forYou: AnyShowItem[];
   fallback: AnyShowItem[];
   heroSlides: HeroSlide[];
+  availableIds?: ReadonlySet<string>;
   now?: Date | string | number;
 }) {
-  const rankingNow = getHomeDataGeneratedAt(args.now);
+  const now = getHomeDataGeneratedAt(args.now);
   const seen = createHeroSeenSet(args.heroSlides);
-  const rankSource = (
-    source: AnyShowItem[],
-    options: { excludeChartOnly?: boolean } = {},
-  ) =>
-    rankHomeShows(
-      dedupeHomeCandidates(source)
-        .map((item) => getShow(item))
-        .filter((item): item is CatalogItem => {
-          if (!item) return false;
-          if (!isEditorialCandidate(item)) return false;
-          if (!isRecentEnoughForWindow(item, args.now, 7)) return false;
-          return !(options.excludeChartOnly && hasChartOnlyHomeSignal(item));
-        }),
-      {
-        seedKeys: args.heroSlides.map((slide) => slide.key),
-        diversityStrength: 0.22,
-        preferFresh: true,
-        now: rankingNow,
-      },
-    ).filter((item) => getCatalogDiversityKeys(item).every((key) => !seen.has(key)));
-
-  const personal = rankSource(args.forYou, { excludeChartOnly: true });
-  if (personal.length >= MIN_POSTER_RAIL_ITEMS) {
-    return personal.slice(0, HOME_RAIL_POOL_LIMIT);
-  }
-  const preferred = rankSource([...args.forYou, ...args.fallback], {
-    excludeChartOnly: true,
+  const eligible = (item: CatalogItem) =>
+    isEditorialCandidate(item) && isAvailableForHomeNow(item, now) &&
+    (isRecentEnoughForWindow(item, now, 7) || Boolean(item.personalRank)) &&
+    getCatalogDiversityKeys(item).every((key) => !seen.has(key));
+  const recommendations = args.forYou.flatMap((item) => {
+    const show = getShow(item);
+    if (!show) return [];
+    return [isRanked(item) && item.rank ? { ...show, personalRank: item.rank } : show];
   });
-  if (preferred.length >= MIN_POSTER_RAIL_ITEMS) {
-    return preferred.slice(0, HOME_RAIL_POOL_LIMIT);
+  const personal = rankHomeShows(
+    dedupeHomeCandidates(recommendations).filter((item) => eligible(item) && !hasChartOnlyHomeSignal(item)),
+    { lane: "personal", availableIds: args.availableIds, now, diversityStrength: 0.045, limit: HOME_RAIL_POOL_LIMIT },
+  );
+  // Server-ranked results have already excluded the viewer's history.
+  // A generic top-up could put a dropped show straight back into For You.
+  if (recommendations.some((item) => item.personalRank) || personal.length >= MIN_POSTER_RAIL_ITEMS) {
+    return personal;
   }
-  return rankSource([...args.forYou, ...args.fallback]).slice(0, HOME_RAIL_POOL_LIMIT);
+  const fallback = rankHomeShows(
+    toCatalogCandidates(args.fallback, eligible),
+    { lane: "discovery", availableIds: args.availableIds, now, diversityStrength: 0.12 },
+  );
+  const preferred = dedupeHomeCandidates([...personal, ...fallback.filter((item) => !hasChartOnlyHomeSignal(item))]);
+  if (preferred.length >= MIN_POSTER_RAIL_ITEMS) return preferred.slice(0, HOME_RAIL_POOL_LIMIT);
+  return dedupeHomeCandidates([...preferred, ...fallback, ...recommendations.filter(eligible)]).slice(0, HOME_RAIL_POOL_LIMIT);
 }
 
 export function buildQualityRailCandidates(args: {
@@ -1228,14 +1271,14 @@ export function buildQualityRailCandidates(args: {
   ) =>
     buildDistinctOrDemotedRailCandidates(
       rankHomeShows(source, {
-        diversityStrength: 0.24,
-        preferFresh: true,
+        diversityStrength: 0.07,
+        lane: "critics",
         now: rankingNow,
       }).filter((item) => getCatalogDiversityKeys(item).every((key) => !heroSeen.has(key))),
       softSeen,
       rankHomeShows(fallbackSource, {
-        diversityStrength: 0.24,
-        preferFresh: true,
+        diversityStrength: 0.07,
+        lane: "critics",
         now: rankingNow,
       }).filter((item) => getCatalogDiversityKeys(item).every((key) => !heroSeen.has(key))),
       MIN_POSTER_RAIL_ITEMS,
@@ -1249,6 +1292,7 @@ export function buildQualityRailCandidates(args: {
     ],
     (item) =>
       isEditorialCandidate(item) &&
+      isAvailableForHomeNow(item, args.now) &&
       isRecentEnoughForWindow(item, args.now, 2) &&
       hasQualitySignal(item, 7.6, 75),
   );
@@ -1300,6 +1344,9 @@ export function toRailItem(
     year: show.year ?? null,
     genreLabel: getGenreLabel(show),
     signal: getHomeShowSignal(item, now),
+    personalRank: show.personalRank,
+    homeScore: show.homeScore,
+    releaseDate: show.releaseDate,
     rank,
   };
 }
@@ -1332,6 +1379,8 @@ export function buildQuickRailItems(args: {
     args.quickRaw,
     (item) =>
       isEditorialCandidate(item) &&
+      (!item.runtimeMinutes || item.runtimeMinutes <= 42) &&
+      isAvailableForHomeNow(item, rankingNow) &&
       isRecentEnoughForWindow(item, args.now, 5) &&
       hasQualitySignal(item, 7.1, 50),
   );
@@ -1339,14 +1388,16 @@ export function buildQuickRailItems(args: {
     [...args.quickSeedRaw, ...args.quickRaw],
     (item) =>
       isEditorialCandidate(item) &&
+      (!item.runtimeMinutes || item.runtimeMinutes <= 42) &&
+      isAvailableForHomeNow(item, rankingNow) &&
       isRecentEnoughForWindow(item, args.now, 5) &&
       hasQualitySignal(item, 7, 50),
   );
   const buildItems = (source: CatalogItem[]) =>
     buildDistinctOrDemotedRailCandidates(
       rankHomeShows(source, {
-        diversityStrength: 0.26,
-        preferFresh: true,
+        diversityStrength: 0.12,
+        lane: "quick",
         now: rankingNow,
       })
         .filter((item) => getCatalogDiversityKeys(item).every((key) => !heroSeen.has(key))),
@@ -1442,9 +1493,9 @@ function getHeroCurrentDemandLeadScore(
   if (!Number.isFinite(releaseScore)) return releaseScore;
   const demandScore = Math.min(
     60,
-    getHomeEditorialDemandConfidenceScore(show.title) / 4,
+    getHomeEditorialDemandConfidenceScore(show.title, now ?? Date.now()) / 4,
   );
-  const dailyChartRank = getHomeEditorialDailyChartRank(show.title);
+  const dailyChartRank = getHomeEditorialDailyChartRank(show.title, now ?? Date.now());
   const dailyChartLeadScore =
     dailyChartRank === null ? 0 : Math.max(0, 14 - dailyChartRank);
   return releaseScore + demandScore + dailyChartLeadScore;
@@ -1453,8 +1504,9 @@ function getHeroCurrentDemandLeadScore(
 function getHeroDailyChartReason(
   title: string | null | undefined,
   signal: string | null | undefined,
+  now: Date | string | number,
 ) {
-  const rank = getHomeEditorialDailyChartRank(title);
+  const rank = getHomeEditorialDailyChartRank(title, now);
   if (rank === null) return null;
   if (signal?.trim().toLowerCase() === `justwatch #${rank}`) return null;
   return `JustWatch #${rank} today`;
@@ -1537,7 +1589,7 @@ export function buildHeroSlides(args: {
       genreIds: show.genreIds ?? null,
       signal,
       eyebrow: eyebrow === "trending" && hasFreshHomeSignal(show) ? "current" : eyebrow,
-      reason: reason ?? getHeroDailyChartReason(show.title, signal),
+      reason: reason ?? getHeroDailyChartReason(show.title, signal, rankingNow),
     });
   };
 
@@ -1547,26 +1599,26 @@ export function buildHeroSlides(args: {
       .filter((item): item is CatalogItem => isLeadCandidate(item, args.now)),
     {
       now: rankingNow,
-      diversityStrength: 0.2,
-      preferFresh: true,
+      diversityStrength: 0.12,
+      lane: "hero",
     },
   );
   const rankedPremieres = rankHomeShows(
     args.premieres.filter((item) => isEditorialCandidate(item)),
-    { diversityStrength: 0.18, preferFresh: true, now: rankingNow },
+    { diversityStrength: 0.1, lane: "hero", now: rankingNow },
   );
   const rankedAiring = rankHomeShows(
     args.airing.filter(
       (item) =>
         isEditorialCandidate(item) && isRecentEnoughForWindow(item, args.now, 4),
     ),
-    { diversityStrength: 0.14, preferFresh: true, now: rankingNow },
+    { diversityStrength: 0.1, lane: "hero", now: rankingNow },
   );
   const rankedTrending = rankHomeShows(
     args.trending
       .map((item) => getShow(item))
       .filter((item): item is CatalogItem => isLeadCandidate(item, args.now)),
-    { diversityStrength: 0.18, preferFresh: true, now: rankingNow },
+    { diversityStrength: 0.1, lane: "hero", now: rankingNow },
   );
 
   const personalizedLead = args.forYou.find((item) => {
@@ -1854,6 +1906,7 @@ export function useHomeData(): HomeData {
     const refreshNow = () => {
       lastRefreshAt = Date.now();
       setEditorialSeedNow(lastRefreshAt);
+      setRefreshKey((current) => current + 1);
     };
     const interval = setInterval(() => {
       // Ticks are skipped while backgrounded; the foreground listener below
@@ -1930,6 +1983,7 @@ export function useHomeData(): HomeData {
         async () => {
           const response = await callAction<any>(api.embeddings.getPersonalizedRecommendations, {
             limit: HOME_RAIL_POOL_LIMIT,
+            utcOffsetMinutes: -new Date().getTimezoneOffset(),
             limitPerRail: TASTE_RAIL_LIMIT_PER_RAIL,
           }, { signal });
           if (!Array.isArray(response)) return response;
@@ -2048,41 +2102,9 @@ export function useHomeData(): HomeData {
     return () => controller.abort();
   }, [hasProfile, refreshKey]);
 
-  // Build hero slides from a curated blend: an 8-candidate pool with a
-  // rotating 5-slide window, so the carousel line-up (including the lead)
-  // changes across visits instead of pinning the same five all day.
-  const heroSlides = useMemo(
-    () =>
-      selectHeroSlidesForEpoch(
-        buildHeroSlides({
-          trending:
-            trendingRaw.length > 0
-              ? trendingRaw
-              : tmdbDailyTrendingRaw.length > 0
-                ? tmdbDailyTrendingRaw
-                : risingRaw.length > 0
-                  ? risingRaw
-                  : tmdbTrendingRaw,
-          forYou: forYouRaw,
-          premieres: [...newOrBackSeedRaw, ...premieresRaw],
-          airing: airingRaw,
-          now: editorialSeedNow,
-          limit: 8,
-        }),
-        { now: editorialSeedNow, count: 5, leadPoolSize: 3 },
-      ),
-    [
-      trendingRaw,
-      tmdbDailyTrendingRaw,
-      risingRaw,
-      tmdbTrendingRaw,
-      forYouRaw,
-      newOrBackSeedRaw,
-      premieresRaw,
-      airingRaw,
-      editorialSeedNow,
-    ],
-  );
+  // The live screen opens with Continue and the schedule. Reserving
+  // titles for the preview-only carousel would hide the best five picks.
+  const heroSlides: HeroSlide[] = EMPTY_ITEMS;
 
   const forYou = useMemo(() => {
     const candidates = buildForYouRailCandidates({
@@ -2094,23 +2116,17 @@ export function useHomeData(): HomeData {
         ...(tmdbTrendingRaw as AnyShowItem[]),
       ],
       heroSlides,
+      availableIds: streamingAvailability,
       now: editorialSeedNow,
     });
-    // Picks lean toward the user's streaming services: candidates known to
-    // stream on them come first, relative order otherwise preserved.
-    const items = leanItemsToStreamingAvailability(
-      candidates,
-      streamingAvailability,
-      (catalog) =>
-        (catalog?.externalSource ?? "tmdb") === "tmdb" ? catalog?.externalId : null,
-    )
+    const items = candidates
       .map((catalog) => toRailItem(catalog, editorialSeedNow))
       .filter((item): item is SignatureRailItem => Boolean(item))
       .slice(0, HOME_RAIL_POOL_LIMIT);
-    // Keep the strongest personal pick leading; rotate the rest per epoch.
+    // Keep the strongest matches anchored even as nearby peers rotate.
     return rotateHomeRailForEpoch(items, "for-you", {
       now: editorialSeedNow,
-      keepTop: 1,
+      keepTop: 3,
     });
   }, [
     forYouRaw,
@@ -2209,7 +2225,7 @@ export function useHomeData(): HomeData {
       .slice(0, HOME_RAIL_POOL_LIMIT);
     return rotateHomeRailForEpoch(items, "critics", {
       now: editorialSeedNow,
-      keepTop: 1,
+      keepTop: 3,
     });
   }, [
     criticsRaw,
@@ -2241,7 +2257,7 @@ export function useHomeData(): HomeData {
     });
     return rotateHomeRailForEpoch(items, "quick", {
       now: editorialSeedNow,
-      keepTop: 1,
+      keepTop: 3,
     });
   }, [
     quickRaw,
@@ -2264,6 +2280,7 @@ export function useHomeData(): HomeData {
         const show = toCatalog(item);
         if (show) {
           index.set(String(getHomeDataItemKey(item)), show);
+          if (show.externalId) index.set(`${show.externalSource ?? "tmdb"}:${show.externalId}`, show);
         }
       });
     };
@@ -2318,6 +2335,7 @@ export function useHomeData(): HomeData {
       .map((rail) => {
         const items = removeOrDemotePreviewedHomeRailItems(
           rail.items
+            .filter((item) => isAvailableForHomeNow(getShow(item), editorialSeedNow))
             .map((item) => toRailItem(item, editorialSeedNow))
             .filter((item): item is SignatureRailItem => item !== null),
           seen,
