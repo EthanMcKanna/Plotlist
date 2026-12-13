@@ -19,6 +19,16 @@ type RpcCacheKind = "query" | "action";
 // v6: cache the entire wire response under a digest of the RPC arguments.
 const CACHE_EPOCH = "v6";
 
+// These responses depend on the updated category ranking and shared
+// interests. Keep the existing cache warm for unrelated RPCs.
+const DISCOVERY_RPCS = new Set([
+  "embeddings:getShowFacets",
+  "embeddings:getSimilarShows",
+  "embeddings:getSmartLists",
+  "embeddings:getFacetPreviews",
+  "embeddings:getFacetShows",
+]);
+
 const CACHEABLE_RPCS: Record<RpcCacheKind, Record<string, number>> = {
   query: {
     "trending:shows": 300,
@@ -92,8 +102,9 @@ function cacheKeyRequest(kind: RpcCacheKind, name: string, args: unknown) {
     if (typeof query === "string") keyArgs = { query: query.trim(), limit: limit === undefined ? 20 : limit };
   }
   const encodedArgs = createHash("sha256").update(stableStringify(keyArgs)).digest("hex");
+  const epoch = DISCOVERY_RPCS.has(name) ? `${CACHE_EPOCH}-discovery2` : CACHE_EPOCH;
   return new Request(
-    `https://rpc-cache.plotlist.internal/${CACHE_EPOCH}/${kind}/${encodeURIComponent(name)}?args=${encodedArgs}`,
+    `https://rpc-cache.plotlist.internal/${epoch}/${kind}/${encodeURIComponent(name)}?args=${encodedArgs}`,
     { method: "GET" },
   );
 }

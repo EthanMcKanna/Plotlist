@@ -8,7 +8,7 @@ import { initDb } from "../api/_lib/db";
 import { discoverShows } from "../api/_lib/discovery";
 import { loadMemoryHistory, searchMemory } from "../api/_lib/memory-search";
 import { runVibeListRefreshTick } from "../api/_lib/vibe-lists";
-import { actionHandlers } from "../api/_lib/rpc";
+import { actionHandlers, queryHandlers } from "../api/_lib/rpc";
 import { initVectorizeIndex } from "../worker/vectorize";
 import { createD1Binding, createMigratedSqlite, sqliteAvailable, type SqliteDatabase } from "./fixtures/sqliteD1";
 
@@ -205,6 +205,43 @@ describeSqlite("embedding discovery against the migrated catalog", () => {
     expect(sqlite.prepare("select show_id from list_items order by position desc limit 1").all()[0].show_id).toBe("s48");
     expect(await runVibeListRefreshTick(now + 86400000)).toMatchObject({ added: 0 });
     expect(annCalls).toBe(1);
+  });
+
+  it("returns only verified overlap with each ranked neighbor, without another vector search", async () => {
+    sqlite.exec(`
+      update shows set genre_ids='[18,35]' where id in ('s0','s2');
+      insert into show_facets values
+        ('a','s0','dark-comedy',0.97,1,0), ('b','s0','french-series',0.99,2,0),
+        ('c','s1','french-series',0.99,1,0), ('d','s2','dark-comedy',0.97,1,0),
+        ('e','s2','slow-burn',0.91,2,0);
+    `);
+    const result = await actionHandlers["embeddings:getSimilarShows"]({
+      req, args: { showId: "s0", limit: 10 },
+    }) as { showId: string; sharedFacetKeys: string[] }[];
+    expect(result[0]).toMatchObject({ showId: "s2", sharedFacetKeys: ["dark-comedy"] });
+    expect(result.find((item) => item.showId === "s1")?.sharedFacetKeys).toEqual(["french-series"]);
+    expect(result.find((item) => item.showId === "s3")?.sharedFacetKeys).toEqual([]);
+    expect(annCalls).toBe(1);
+  });
+
+  it("distinguishes a comedy from a documentary about comedy across details, browse and previews", async () => {
+    sqlite.exec(`
+      update shows set genre_ids='[99]', poster_url='documentary' where id='s1';
+      update shows set genre_ids='[35]', poster_url='comedy' where id='s2';
+      insert into show_facets values
+        ('a','s1','dark-comedy',0.99,1,0), ('b','s2','dark-comedy',0.94,1,0),
+        ('c','s1','docuseries',0.98,2,0), ('d','s3','dark-comedy',0.98,1,0);
+    `);
+    const page = await actionHandlers["embeddings:getFacetShows"]({
+      req, args: { facetKey: "dark-comedy", limit: 3 },
+    }) as { items: { _id: string }[] };
+    expect(page.items.map((item) => item._id)).toEqual(["s2", "s3"]);
+    const previews = await actionHandlers["embeddings:getFacetPreviews"]({
+      req, args: { facetKeys: ["dark-comedy"] },
+    });
+    expect(previews).toEqual([{ key: "dark-comedy", posters: ["comedy", "p"] }]);
+    const details = await queryHandlers["embeddings:getShowFacets"]({ req, args: { showId: "s1" } });
+    expect(details).toEqual([{ key: "docuseries", score: 0.98 }]);
   });
 
   it("suppresses bare duplicate records while retaining remakes, foreign editions and real namesakes", async () => {

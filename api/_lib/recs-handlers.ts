@@ -10,6 +10,7 @@ import { and, count, desc, eq, inArray, sql } from "drizzle-orm";
 
 import { showFacets, shows, tmdbDetailsCache } from "../../db/schema";
 import { db } from "./db";
+import { facetFit } from "./facet-fit";
 import { preferEstablishedShows } from "./catalog-duplicates";
 import { discoverShows, loadShowsByIds } from "./discovery";
 import {
@@ -30,6 +31,7 @@ import {
   rankCandidates,
 } from "../../lib/plotlist/recsRanking";
 import { FACET_DEFS, FACET_GROUPS, facetByKey } from "../../lib/plotlist/facets";
+import { relatedEvidence } from "../../lib/plotlist/discoveryFacets";
 import { mapGenreIdsToNames } from "../../lib/plotlist/embeddingUtils";
 
 type ShowRow = typeof shows.$inferSelect;
@@ -77,7 +79,7 @@ async function loadCoWatchExternalIds(externalId: string): Promise<Set<string>> 
 // ANN neighbors blended with TMDB's co-watch recommendations (from the cached
 // details payload). Returns the exact legacy item contract:
 // {_id, showId, externalId, title, posterUrl, voteAverage, overview,
-//  sharedGenres, show} — plus score.
+//  sharedGenres, show} — plus score and the strongest shared categories.
 export async function getSimilarShowsV2(source: ShowRow, limit: number) {
   const matches = await getSimilarShowIdsByVector(source.id, 60);
   if (!matches || matches.length === 0) return null;
@@ -90,13 +92,16 @@ export async function getSimilarShowsV2(source: ShowRow, limit: number) {
   ]);
 
   const uniqueIds = new Set(preferEstablishedShows([...showsById.values()], source).map((row) => row.id));
-  const sourceFacets = new Map((facetsById.get(source.id) ?? []).map(({ key, score }) => [key, score]));
+  const sourceFacets = (facetsById.get(source.id) ?? []).filter(({ key }) => facetFit(key, source) === 1);
+  const shared = new Map<string, string[]>();
   const candidates = matches
     .filter((match) => uniqueIds.has(match.showId))
     .map((match) => {
       const row = showsById.get(match.showId);
-      if (!row || !row.posterUrl || !row.title) return null;
-      const facets = facetsById.get(row.id) ?? [];
+      if (!row || !row.posterUrl || !row.title || row.externalId === source.externalId) return null;
+      const facets = (facetsById.get(row.id) ?? []).filter(({ key }) => facetFit(key, row) === 1);
+      const evidence = relatedEvidence(sourceFacets, facets);
+      shared.set(row.id, evidence.keys);
       return {
         showId: row.id,
         semanticScore: match.score,
@@ -106,7 +111,7 @@ export async function getSimilarShowsV2(source: ShowRow, limit: number) {
         year: row.year,
         genreIds: row.genreIds,
         facetKeys: facets.map((facet) => facet.key),
-        facetAffinity: sourceFacets.size && facets.length ? facetAffinity(facets, sourceFacets) : undefined,
+        facetAffinity: sourceFacets.length ? evidence.affinity : undefined,
         coWatch: coWatchExternalIds.has(row.externalId),
       };
     })
@@ -137,6 +142,7 @@ export async function getSimilarShowsV2(source: ShowRow, limit: number) {
           : undefined,
       overview: row.overview ?? null,
       sharedGenres,
+      sharedFacetKeys: shared.get(row.id) ?? [],
       score: Number(item.finalScore.toFixed(4)),
       show: toShowDoc(row) ?? undefined,
     };
@@ -302,6 +308,8 @@ const homeFacetColumns = {
   posterUrl: shows.posterUrl,
   backdropUrl: shows.backdropUrl,
   genreIds: shows.genreIds,
+  originCountries: shows.originCountries,
+  originalLanguage: shows.originalLanguage,
   tmdbPopularity: shows.tmdbPopularity,
   tmdbVoteAverage: shows.tmdbVoteAverage,
   tmdbVoteCount: shows.tmdbVoteCount,
@@ -312,23 +320,24 @@ const homeFacetColumns = {
 type FacetRankRow = {
   facetScore: number;
   show: Pick<ShowRow,
-    "id" | "title" | "posterUrl" | "tmdbVoteAverage" | "tmdbVoteCount" | "tmdbPopularity" | "year" | "genreIds"
+    "id" | "title" | "posterUrl" | "tmdbVoteAverage" | "tmdbVoteCount" | "tmdbPopularity" | "year" | "genreIds" | "originCountries" | "originalLanguage"
   >;
 };
 
-function rankFacetRows(rows: FacetRankRow[], limit: number, excludeIds: Set<string>) {
+function rankFacetRows(key: string, rows: FacetRankRow[], limit: number, excludeIds: Set<string>) {
   const year = new Date().getUTCFullYear();
   const pool = rows
     .filter((row) => row.show.posterUrl && row.show.title && !excludeIds.has(row.show.id))
     .map(({ show, facetScore }) => ({
-      showId: show.id, semanticScore: facetScore,
+      showId: show.id, semanticScore: facetScore, fit: facetFit(key, show),
       voteAverage: show.tmdbVoteAverage, voteCount: show.tmdbVoteCount,
       popularity: show.tmdbPopularity, year: show.year, genreIds: show.genreIds,
-    }));
+    }))
+    .filter(({ fit }) => fit > 0);
   // Assigned facets are already calibrated. Preserve that absolute evidence
   // while separating ties among near-saturated scores and varying genres.
   const candidates = normalizeSemanticScores(pool).map((entry, i) => ({
-    ...entry, semanticScore: 0.65 * pool[i].semanticScore + 0.35 * entry.semanticScore,
+    ...entry, semanticScore: entry.fit * (0.65 * pool[i].semanticScore + 0.35 * entry.semanticScore),
   }));
   return rankCandidates(candidates, {
     limit, semanticWeight: 0.62, diversityStrength: 0.13, nowYear: year,
@@ -350,7 +359,7 @@ async function facetRailItems(
     .limit(limit * 5);
 
   const rowsById = new Map(rows.map((row) => [row.show.id, row]));
-  return rankFacetRows(rows, limit, excludeIds).map((pick, index) => {
+  return rankFacetRows(facetKey, rows, limit, excludeIds).map((pick, index) => {
     const { show } = rowsById.get(pick.showId)!;
     const score = Number(pick.finalScore.toFixed(4));
     return {
@@ -529,17 +538,30 @@ export async function getFacetBrowse() {
 // highest-affinity first. Pure D1 read — no vectors needed at request time,
 // so this works even when the Vectorize binding is absent.
 export async function getShowFacets(showId: string) {
-  const facetsByShow = await getFacetsForShows([showId]);
-  const entries = facetsByShow.get(showId) ?? [];
-  return entries
-    .filter((entry) => facetByKey(entry.key))
-    .map((entry) => ({ key: entry.key, score: entry.score }));
+  const entries = await db.select({
+    key: showFacets.facetKey, score: showFacets.score,
+    genreIds: shows.genreIds, originCountries: shows.originCountries, originalLanguage: shows.originalLanguage,
+  }).from(showFacets).innerJoin(shows, eq(shows.id, showFacets.showId))
+    .where(eq(showFacets.showId, showId))
+    .orderBy(desc(showFacets.score), showFacets.facetKey);
+  return entries.filter((entry) => facetFit(entry.key, entry) === 1)
+    .map(({ key, score }) => ({ key, score }));
 }
 
 export async function getFacetShows(facetKey: string, limit: number) {
   const def = facetByKey(facetKey);
   if (!def) return null;
-  const items = await facetRailItems(facetKey, limit, new Set());
+  // Rank on compact columns. Hydrate only the visible shortlist, with
+  // its other category assignments in one indexed read, never per tap.
+  const picks = await facetRailItems(facetKey, limit, new Set(), true);
+  const ids = picks.map(({ _id }) => _id);
+  const [docs, facets] = await Promise.all([loadShowsByIds(ids), getFacetsForShows(ids)]);
+  const items = picks.map((item) => ({
+    ...item,
+    show: { ...docs.get(item._id), ...item.show },
+    facetKeys: (facets.get(item._id) ?? []).map(({ key }) => key)
+      .filter((key) => key !== facetKey && facetFit(key, item.show) === 1).slice(0, 7),
+  }));
   return { key: def.key, title: def.title, description: def.description, items };
 }
 
@@ -555,6 +577,7 @@ export async function getFacetPreviews(facetKeys: string[]) {
       facetScore: sql<number>`pool.score`,
       show: {
         id: shows.id, title: shows.title, posterUrl: shows.posterUrl,
+        originCountries: shows.originCountries, originalLanguage: shows.originalLanguage,
         tmdbVoteAverage: shows.tmdbVoteAverage, tmdbVoteCount: shows.tmdbVoteCount,
         tmdbPopularity: shows.tmdbPopularity, year: shows.year, genreIds: shows.genreIds,
       },
@@ -576,7 +599,7 @@ export async function getFacetPreviews(facetKeys: string[]) {
   return validKeys.map((key) => {
     const group = groups.get(key) ?? [];
     const postersById = new Map(group.map(({ show }) => [show.id, show.posterUrl]));
-    const posters = rankFacetRows(group, limit, new Set())
+    const posters = rankFacetRows(key, group, limit, new Set())
       .map((item) => postersById.get(item.showId))
       .filter((url): url is string => Boolean(url));
     return { key, posters };
